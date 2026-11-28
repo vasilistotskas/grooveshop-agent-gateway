@@ -68,7 +68,9 @@ func (b *Budget) Allow(ctx context.Context, schema string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := b.rdb.Set(ctx, budgetKey(schema),
+	// NX: a report's post-write answer (Record) may have landed while
+	// Django was asked; it is the fresher one and must not be replaced.
+	if err := b.rdb.SetNX(ctx, budgetKey(schema),
 		budgetValue(status.Exhausted), b.ttl).Err(); err != nil {
 		return false, err
 	}

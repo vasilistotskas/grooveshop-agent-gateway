@@ -95,10 +95,20 @@ func (h *handlerFakeRedis) ProcessHook(next redis.ProcessHook) redis.ProcessHook
 			return nil
 		case "set":
 			key := args[1].(string)
+			nx := len(args) > 5 && args[5] == "nx"
 			h.mu.Lock()
-			h.kv[key] = fmt.Sprint(args[2])
+			_, exists := h.kv[key]
+			written := !nx || !exists
+			if written {
+				h.kv[key] = fmt.Sprint(args[2])
+			}
 			h.mu.Unlock()
-			cmd.(*redis.StatusCmd).SetVal("OK")
+			switch c := cmd.(type) {
+			case *redis.StatusCmd:
+				c.SetVal("OK")
+			case *redis.BoolCmd:
+				c.SetVal(written)
+			}
 			return nil
 		default:
 			return fmt.Errorf("handlerFakeRedis: unsupported command %q", cmd.Name())

@@ -101,7 +101,6 @@ func (f *fakeRedis) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 			c.SetVal(e.val)
 			return nil
 		case "set":
-			c := cmd.(*redis.StatusCmd)
 			key := args[1].(string)
 			val := fmt.Sprint(args[2])
 			n := args[4].(int64)
@@ -114,10 +113,20 @@ func (f *fakeRedis) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 			default:
 				return fmt.Errorf("unexpected SET option %v", args[3])
 			}
+			nx := len(args) > 5 && args[5] == "nx"
 			f.mu.Lock()
-			f.kv[key] = fakeRedisEntry{val: val, ttl: ttl}
+			_, exists := f.kv[key]
+			written := !nx || !exists
+			if written {
+				f.kv[key] = fakeRedisEntry{val: val, ttl: ttl}
+			}
 			f.mu.Unlock()
-			c.SetVal("OK")
+			switch c := cmd.(type) {
+			case *redis.StatusCmd:
+				c.SetVal("OK")
+			case *redis.BoolCmd:
+				c.SetVal(written)
+			}
 			return nil
 		default:
 			return fmt.Errorf("fakeRedis: unsupported command %q", cmd.Name())
@@ -233,4 +242,28 @@ func TestBudgetRecordSetsRedisAndSkipsZeroUsage(t *testing.T) {
 	}, dj.lastReport)
 	assert.Equal(t, fakeRedisEntry{val: budgetExhausted, ttl: 45 * time.Second},
 		fr.kv["ag:demostore:ai:budget"])
+}
+
+func TestBudgetAllowNeverReplacesAFresherReportAnswer(t *testing.T) {
+	fr := newFakeRedis(t)
+	rdb := fr.client()
+	key := budgetKey("acme")
+	dj := &fakeBudgetClient{
+		usageFn: func(context.Context, string) (django.AIBudget, error) {
+			// A report on another pod crosses the budget while Django is
+			// asked, and stores its post-write answer first.
+			fr.mu.Lock()
+			fr.kv[key] = fakeRedisEntry{val: budgetExhausted, ttl: time.Minute}
+			fr.mu.Unlock()
+			return django.AIBudget{Exhausted: false}, nil
+		},
+	}
+	b := NewBudget(rdb, dj, time.Minute)
+
+	_, err := b.Allow(t.Context(), "acme")
+	require.NoError(t, err)
+
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	assert.Equal(t, budgetExhausted, fr.kv[key].val)
 }
