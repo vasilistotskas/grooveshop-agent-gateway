@@ -14,7 +14,7 @@ internal endpoints and the operational routes:
 | Path | Surface |
 |---|---|
 | `POST /mcp` | MCP server (stateless streamable HTTP): the UCP checkout capability's five canonical tools + `get_order` + ergonomic commerce tools + account tools (`my_orders`, `my_loyalty_points`, `my_favourites`); a tool whose store feature is off is neither listed nor callable. A platform's RFC 9421 signature is verified on any request that carries one, and `get_order` takes only signed ones (`mcpsrv.VerifyPlatformSignature`) |
-| `POST /mcp/admin` | Store-admin MCP server (`internal/adminmcp`): the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages, by role, read only. Every call needs a staff bearer from Django's staff issuer on `STAFF_CONNECT_HOST`; `GET /.well-known/oauth-protected-resource/mcp/admin` names it |
+| `POST /mcp/admin` | Store-admin MCP server (`internal/adminmcp`): the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages, and edits page-builder drafts (never publishes), by role. Every call needs a staff bearer from Django's staff issuer on `STAFF_CONNECT_HOST`; `GET /.well-known/oauth-protected-resource/mcp/admin` names it |
 | `GET /mcp/server-card` | MCP Server Card (SEP-2127): identity and remotes only — no tools, which clients read from `tools/list`. Name/title/version match `initialize` (`mcpsrv.IdentityFor`) |
 | `GET /.well-known/ard.json` | Agentic Resource Discovery manifest (ARD v0.91, `application/json`): one entry for the MCP server, with the card's title/description, the tool names the store's `tools/list` serves as `capabilities` and `representativeQueries` |
 | `GET /.well-known/ai-catalog.json` | AI Catalog (`application/ai-catalog+json`): the same entry as `ard.json`, name and description included, because Lighthouse validates this document against the ARD schema |
@@ -96,7 +96,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/config` | Env config, fail-fast `Load()`: a value that would boot and then misbehave refuses to boot. Per-tenant values come from Django `tenant/resolve` at request time, never env | `config.md` |
 | `internal/server` | Mux assembly; new route groups register here | `httpmw-obs.md`, `acp.md` |
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
-| `internal/adminmcp` | `/mcp/admin`, the store's own team, read only | `adminmcp.md` |
+| `internal/adminmcp` | `/mcp/admin`, the store's own team (reads + page-builder draft writes, never publishes) | `adminmcp.md` |
 | `internal/ai` | Shared OpenAI-compatible model client and per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |
@@ -248,11 +248,21 @@ Each step names the guard that fails when it is skipped.
 - **A staff tool** (`internal/adminmcp/server.go`): `mcptool.Add` with
   `mcptool.ReadOnly`, called through `handlers.call` with its read scope
   (refused before Django is asked), against a route under
-  `/api/v1/agent/staff/*`; customer-written text comes back
-  `mcptool.Untrusted`. Only read tools: a write tool needs the owner's
-  approval first. Guards: `TestEveryToolOnlyReads`,
+  `/api/v1/agent/staff/*` or `/api/v1/builder/*`; customer-written text,
+  page copy, link labels and media alt text come back `mcptool.Untrusted`.
+  **A draft-writing builder tool** (approved by the owner, 2026-11-26):
+  `mcptool.Adds` or `mcptool.Changes`, gated on `ScopeBuilderWrite`,
+  validating against the store's `GET /builder/catalogue` schema before
+  sending `If-Match` with the caller's revision (never retrying 409, never
+  calling a publish/schedule/delete route). Any other write tool needs the
+  owner's approval first. Guards: `TestEveryToolReadsOrWritesADraft`,
+  `TestNoToolReachesARouteThatPublishes`,
+  `TestEveryWriteSendsTheRevisionItWasGiven`,
+  `TestARevisionConflictIsReportedAndNotRetried`,
+  `TestSettingsAreCheckedAgainstTheBlockSchemaFirst`,
   `TestAScopeNotGrantedIsRefusedWithoutAskingTheStore`,
-  `TestCustomerTextComesBackMarkedUntrusted`, the admin
+  `TestCustomerTextComesBackMarkedUntrusted`,
+  `TestBuilderTextComesBackMarkedUntrusted`, the admin
   `TestToolOutputsListNothingAsEmptyArrays`. `.claude/rules/adminmcp.md`.
 
 ## Django consumer contract

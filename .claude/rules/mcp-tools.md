@@ -60,11 +60,16 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
 - Business failures in MCP tools surface as `CallToolResult{IsError:
   true}` with actionable text. A Django failure goes through
   `upstreamErr`, which renders an `mcptool.ToolError` as JSON text:
-  Django's `code` and its `detail` (or its validation `fields`) for a
-  refusal, `retryAfterSeconds` for a throttle, and a `hint`. A 403 is
-  reported as `not_found` on /mcp and the chat, and as `not_allowed` on
-  /mcp/admin, where the person needs to know it is their role
-  (`.claude/rules/adminmcp.md`). A 5xx or network failure is only
+  Django's `code` and its `detail` (or its validation `fields`), optional
+  `problems` (`[]mcptool.Problem{Page, Path, Code, Message}` for `invalid`
+  and `invalid_document`), `retryAfterSeconds` for a throttle, and a `hint`.
+  A 403 is reported as `not_found` on /mcp and the chat, and on /mcp/admin
+  as `agent_cannot_publish` when Django returns that code, else `not_allowed`
+  (the person needs to know it is their role, `.claude/rules/adminmcp.md`).
+  On /mcp/admin, a 409 `revision_conflict` maps `*django.BuilderRevisionConflict`
+  to code `revision_conflict` with current revision, actor and time in the
+  hint, and a 400 `invalid_document` maps `*django.BuilderDocumentInvalid`
+  into `problems`. A 5xx or network failure is only
   `unavailable`: no upstream text beyond what Django wrote for a client.
   The other failures an agent acts on by their kind are `ToolError`s
   too: no linked account (`unauthorized`), a token without the tool's

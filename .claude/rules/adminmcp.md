@@ -2,6 +2,7 @@
 paths:
   - "internal/adminmcp/**"
   - "internal/django/client_staff.go"
+  - "internal/django/client_builder.go"
 ---
 
 # Store-admin MCP server (`/mcp/admin`)
@@ -17,19 +18,42 @@ Loads when working on the staff server. It must not import
   app reads goes to its provider. Without it `RequireStaff` and the
   resource metadata answer 404 (`TestAStoreWithAccessOffServesNothing`),
   and a store without customer accounts still serves its staff. `RequireStaff` refuses a call without a staff
-  bearer (401 + RFC 9728 challenge naming every read scope and
+  bearer (401 + RFC 9728 challenge naming every scope in `Scopes` and
   `/.well-known/oauth-protected-resource/mcp/admin`), verifies one against
   Django `/agent/staff/me` (`identity.Verifier`, refused through
   `identity.Refuse`) and
-  forwards it to `/api/v1/agent/staff/*`, which checks the scope, the role
-  and the team on every call. A scope not granted or not open to the role
-  is refused before Django is asked; a 403 from Django is reported as
-  `not_allowed` here (the person needs to know it is their role), unlike
-  `/mcp`, and a 404 is checked against `/agent/staff/me` first, so a store
-  that switched access off answers `access_off`, never "no data".
-  Customer-written text comes back as `{untrusted: true, source, text}`
-  (`mcptool.Untrusted`). Staff tokens come from Django's staff
-  issuer, never the store's own (that one signs in customers), and are
-  bound to the store's `/mcp/admin` on its primary domain. Every tool is
-  read only; a write tool needs the owner's approval first
-  (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
+  forwards it to `/api/v1/agent/staff/*` and `/api/v1/builder/*`, which check
+  the scope, the role and the team on every call. A scope not granted or not
+  open to the role is refused before Django is asked; a 403 from Django is
+  reported as `agent_cannot_publish` when Django's code is
+  `agent_cannot_publish`, else `not_allowed` here (the person needs to know
+  it is their role), unlike `/mcp`. A 404 is checked against
+  `/agent/staff/me` first, so a store that switched access off answers
+  `access_off`, never "no data".
+  Customer-written text, page copy, link labels and media alt text come back
+  as `{untrusted: true, source, text}` (`mcptool.Untrusted`). Staff tokens
+  come from Django's staff issuer, never the store's own (that one signs in
+  customers), and are bound to the store's `/mcp/admin` on its primary
+  domain.
+- **Draft-writing page-builder tools** (owner approved 2026-11-26): the
+  store-admin server serves read tools (`admin:builder:read`, STAFF may read)
+  and draft-writing tools (`admin:builder:write`, ADMIN/OWNER only;
+  `add_section`, `update_section`, `move_section`, `remove_section`,
+  `set_texts`, `set_theme`, `restore_version`, plus `preview_link`).
+  - **Never publishes**: no tool calls a publish, rollback, schedule or
+    delete-page route (`TestNoToolReachesARouteThatPublishes`). A person
+    publishes in the editor.
+  - **Revision concurrency**: every draft write requires the model's
+    `revision` and sends it verbatim as `If-Match` (never substituting the
+    revision just read); `preview_link` sends both `documents` and
+    `revisions`. A 409 `revision_conflict` is reported once and never retried
+    (`TestEveryWriteSendsTheRevisionItWasGiven`,
+    `TestARevisionConflictIsReportedAndNotRetried`).
+  - **Catalogue and schema check**: block definitions and limits come from
+    Django `GET /builder/catalogue` (cached in memory per schema for 5 min,
+    dropped on `unknown_block_type` / `unknown_block_version` /
+    `block_version_outdated`). Settings are validated against the block's or
+    theme's JSON Schema before any PUT (`TestSettingsAreCheckedAgainstTheBlockSchemaFirst`).
+  - **No presence**: the gateway never sends builder presence heartbeats.
+  - Any other write tool outside page-builder drafts still needs the owner's
+    approval first (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
