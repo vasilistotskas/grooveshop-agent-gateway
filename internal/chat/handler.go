@@ -194,17 +194,15 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 func (s *Service) reportUsage(
 	ctx context.Context, t *tenant.Tenant, usage ai.Usage,
 ) {
-	if usage.TotalTokens > 0 || usage.PromptTokens+usage.CompletionTokens > 0 {
-		s.log.DebugContext(ctx, "chat turn model usage",
-			slog.String("provider", t.AIProfile.Provider),
-			slog.String("model", t.AIProfile.Model),
-			slog.Int64("prompt_tokens", usage.PromptTokens),
-			slog.Int64("completion_tokens", usage.CompletionTokens),
-			slog.Int64("total_tokens", usage.TotalTokens))
-	}
 	if usage.PromptTokens+usage.CompletionTokens <= 0 {
 		return
 	}
+	s.log.DebugContext(ctx, "chat turn model usage",
+		slog.String("provider", t.AIProfile.Provider),
+		slog.String("model", t.AIProfile.Model),
+		slog.Int64("prompt_tokens", usage.PromptTokens),
+		slog.Int64("completion_tokens", usage.CompletionTokens),
+		slog.Int64("total_tokens", usage.TotalTokens))
 	reportCtx, cancel := context.WithTimeout(
 		context.WithoutCancel(ctx), s.cfg.UpstreamTimeout)
 	defer cancel()

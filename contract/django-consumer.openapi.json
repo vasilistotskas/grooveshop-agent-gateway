@@ -1,6 +1,52 @@
 {
   "components": {
     "schemas": {
+      "AIBudget": {
+        "properties": {
+          "exhausted": {
+            "type": "boolean"
+          },
+          "monthTokens": {
+            "type": "integer"
+          },
+          "monthlyTokenBudget": {
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exhausted",
+          "monthTokens"
+        ],
+        "type": "object"
+      },
+      "AIUsageReportRequest": {
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "schemaName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "inputTokens",
+          "model",
+          "outputTokens",
+          "schemaName"
+        ],
+        "type": "object"
+      },
       "AcsStation": {
         "properties": {
           "addressLine1": {
@@ -2968,52 +3014,6 @@
         ],
         "type": "object"
       },
-      "TenantAIUsage": {
-        "properties": {
-          "exhausted": {
-            "type": "boolean"
-          },
-          "monthTokens": {
-            "type": "integer"
-          },
-          "monthlyTokenBudget": {
-            "nullable": true,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "exhausted",
-          "monthTokens"
-        ],
-        "type": "object"
-      },
-      "TenantAIUsageReportRequest": {
-        "properties": {
-          "feature": {
-            "type": "string"
-          },
-          "inputTokens": {
-            "type": "integer"
-          },
-          "model": {
-            "type": "string"
-          },
-          "outputTokens": {
-            "type": "integer"
-          },
-          "schemaName": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "feature",
-          "inputTokens",
-          "model",
-          "outputTokens",
-          "schemaName"
-        ],
-        "type": "object"
-      },
       "TenantConfig": {
         "properties": {
           "agentCommerceEnabled": {
@@ -4568,7 +4568,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TenantAIUsage"
+                  "$ref": "#/components/schemas/AIBudget"
                 }
               }
             },
@@ -4582,7 +4582,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TenantAIUsageReportRequest"
+                "$ref": "#/components/schemas/AIUsageReportRequest"
               }
             }
           },
@@ -4593,7 +4593,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TenantAIUsage"
+                  "$ref": "#/components/schemas/AIBudget"
                 }
               }
             },

@@ -85,7 +85,7 @@ var djangoContract = []contractCall{
 		path: "/tenant/ai-usage", status: http.StatusOK,
 		query: []contractParam{{"schemaName", true}},
 		out:   reflect.TypeFor[AIBudget](),
-		names: map[string]string{"AIBudget": "TenantAIUsage"},
+		names: map[string]string{"AIBudget": "AIBudget"},
 	},
 	{
 		fn: "ReportAIUsage", method: http.MethodPost,
@@ -93,8 +93,8 @@ var djangoContract = []contractCall{
 		body: reflect.TypeFor[AIUsageReport](),
 		out:  reflect.TypeFor[AIBudget](),
 		names: map[string]string{
-			"AIUsageReport": "TenantAIUsageReportRequest",
-			"AIBudget":      "TenantAIUsage",
+			"AIUsageReport": "AIUsageReportRequest",
+			"AIBudget":      "AIBudget",
 		},
 	},
 	{
