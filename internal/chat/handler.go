@@ -15,6 +15,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
@@ -23,11 +24,13 @@ type Service struct {
 	server *mcp.Server
 	store  *Store
 	quota  *Quota
+	budget *ai.Budget
 	// ai shares one HTTP connection pool across tenants while configuring
 	// each call with the store's own provider base URL, model and API key
 	// from tenant/resolve.
-	ai  *ai.Client
-	log *slog.Logger
+	ai      *ai.Client
+	log     *slog.Logger
+	metrics *obs.Metrics
 }
 
 // New builds the chat service. Every model call uses the store's own
@@ -36,16 +39,18 @@ type Service struct {
 // HTTP client).
 func New(
 	cfg config.Config, server *mcp.Server, store *Store, quota *Quota,
-	log *slog.Logger,
+	budget *ai.Budget, log *slog.Logger, metrics *obs.Metrics,
 	opts ...option.RequestOption,
 ) *Service {
 	return &Service{
-		cfg:    cfg,
-		server: server,
-		store:  store,
-		quota:  quota,
-		ai:     ai.New(cfg.AllowLocalWebhooks, opts...),
-		log:    log,
+		cfg:     cfg,
+		server:  server,
+		store:   store,
+		quota:   quota,
+		budget:  budget,
+		ai:      ai.New(cfg.AllowLocalWebhooks, opts...),
+		log:     log,
+		metrics: metrics,
 	}
 }
 
@@ -110,6 +115,19 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusTooManyRequests, msgRateLimited)
 		return
 	}
+	allowed, err := s.budget.Allow(r.Context(), t.SchemaName)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "chat AI budget check failed",
+			slog.String("error", err.Error()))
+		fail(http.StatusServiceUnavailable, msgUnavailable)
+		return
+	}
+	if !allowed {
+		s.log.InfoContext(r.Context(),
+			"chat turn refused by the store's AI budget")
+		fail(http.StatusForbidden, msgAIPaused)
+		return
+	}
 
 	// A token turn drops a guest cart the stored conversation names; the
 	// conversation is stored without it however the turn ends.
@@ -157,6 +175,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.endFailed(r.Context(), t, lang, conv, sse, cart, filled, dropped,
 			err)
+		s.reportUsage(r.Context(), t, res.usage)
 		return
 	}
 
@@ -166,6 +185,35 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	)
 	s.save(r.Context(), t, conv)
 	sse.event("done", doneEvent{ConversationID: conv.ID, turnCart: cart})
+	s.reportUsage(r.Context(), t, res.usage)
+}
+
+// reportUsage logs the turn's summed token usage and records it in Django
+// on a detached context bounded by UpstreamTimeout, after the final SSE
+// event has been written so it adds no latency to the answer.
+func (s *Service) reportUsage(
+	ctx context.Context, t *tenant.Tenant, usage ai.Usage,
+) {
+	if usage.PromptTokens+usage.CompletionTokens <= 0 {
+		return
+	}
+	s.log.DebugContext(ctx, "chat turn model usage",
+		slog.String("provider", t.AIProfile.Provider),
+		slog.String("model", t.AIProfile.Model),
+		slog.Int64("prompt_tokens", usage.PromptTokens),
+		slog.Int64("completion_tokens", usage.CompletionTokens),
+		slog.Int64("total_tokens", usage.TotalTokens))
+	reportCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx), s.cfg.UpstreamTimeout)
+	defer cancel()
+	if err := s.budget.Record(reportCtx, t.SchemaName, ai.FeatureChat,
+		t.AIProfile.Model, usage); err != nil {
+		s.log.ErrorContext(ctx, "AI usage report failed",
+			slog.String("error", err.Error()))
+		if s.metrics != nil {
+			s.metrics.AIUsageReportFailures.Inc()
+		}
+	}
 }
 
 // endFailed ends a turn that failed. Whoever still reads the stream gets

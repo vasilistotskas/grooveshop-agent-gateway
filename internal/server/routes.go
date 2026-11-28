@@ -16,6 +16,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/acp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/adminmcp"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/chat"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
@@ -214,12 +215,15 @@ func New(d Deps) http.Handler {
 	// serve — the shopper sees the store name through the system prompt
 	// instead — so one shared instance is correct here. It carries every
 	// tool; the bridge offers each store only its own (mcpsrv.Offered).
+	aiBudget := ai.NewBudget(d.Redis, d.Django, d.Cfg.AIBudgetCheckTTL)
 	chatSvc := chat.New(d.Cfg,
 		mcpsrv.NewChatServer(mcpDeps),
 		chat.NewStore(d.Redis, d.Cfg.ConversationTTL, d.Cfg.ChatMaxTurns),
 		chat.NewQuota(d.Redis,
 			d.Cfg.ChatStoreTurnsPerHour, d.Cfg.ChatVisitorTurnsPerDay),
+		aiBudget,
 		d.Log,
+		d.Metrics,
 		d.ChatOpts...,
 	)
 	// The chat surface pays per token — it gets its own, stricter

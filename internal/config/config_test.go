@@ -130,6 +130,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 120, cfg.RateLimitPerMin)
 	assert.Equal(t, 40, cfg.RateLimitBurst)
 	assert.Equal(t, time.Minute, cfg.ChatTurnTimeout)
+	assert.Equal(t, time.Minute, cfg.AIBudgetCheckTTL)
 }
 
 func TestLoadMissingRequired(t *testing.T) {
@@ -187,6 +188,7 @@ func TestLoadRejectsNonPositiveValues(t *testing.T) {
 		"FEED_STALE_TTL":            "0h",
 		"ORDER_CREATE_ATTEMPTS":     "0",
 		"ORDER_CREATE_RETRY_DELAY":  "0s",
+		"AI_BUDGET_CHECK_TTL":       "0s",
 	} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)

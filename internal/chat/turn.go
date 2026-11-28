@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,6 +31,8 @@ type turnResult struct {
 	cartID string
 	// cartMutated: the store accepted a cart change.
 	cartMutated bool
+	// usage is the summed token count across every model call in the turn.
+	usage ai.Usage
 }
 
 // runTurn executes one assistant turn: the model looping over the commerce
@@ -53,10 +54,14 @@ func (s *Service) runTurn(
 		return turnResult{}, fmt.Errorf("chat: bridge: %w", err)
 	}
 	defer br.close()
-	// However the turn ends, it reports the cart as its tools left it.
+	var usage ai.Usage
+	// However the turn ends, it reports the cart as its tools left it and
+	// the token usage accumulated across its model calls so far.
 	result := func(text string) turnResult {
 		cartID, mutated := br.cartState()
-		return turnResult{text: text, cartID: cartID, cartMutated: mutated}
+		return turnResult{
+			text: text, cartID: cartID, cartMutated: mutated, usage: usage,
+		}
 	}
 
 	tools, err := br.tools(ctx, t.Features)
@@ -88,7 +93,6 @@ func (s *Service) runTurn(
 	defer cancel()
 
 	var reply strings.Builder
-	var usage ai.Usage
 	for iteration := range s.cfg.ChatMaxIterations {
 		last := iteration == s.cfg.ChatMaxIterations-1
 		params := openai.ChatCompletionNewParams{
@@ -110,10 +114,10 @@ func (s *Service) runTurn(
 
 		acc, signatures, err := s.streamCompletion(
 			turnCtx, t.AIProfile, params, &reply, sse)
+		usage = usage.Add(ai.UsageFrom(acc))
 		if err != nil {
 			return result(""), err
 		}
-		usage = usage.Add(ai.UsageFrom(acc))
 		if len(acc.Choices) == 0 {
 			break
 		}
@@ -138,15 +142,6 @@ func (s *Service) runTurn(
 		if err != nil {
 			return result(""), err
 		}
-	}
-
-	if usage.TotalTokens > 0 {
-		s.log.DebugContext(ctx, "chat turn model usage",
-			slog.String("provider", t.AIProfile.Provider),
-			slog.String("model", t.AIProfile.Model),
-			slog.Int64("prompt_tokens", usage.PromptTokens),
-			slog.Int64("completion_tokens", usage.CompletionTokens),
-			slog.Int64("total_tokens", usage.TotalTokens))
 	}
 
 	// The model can exhaust the iteration budget still asking for tools, or
@@ -189,7 +184,9 @@ func (s *Service) streamCompletion(
 		// would act on a partial request.
 		if !acc.AddChunk(chunk) {
 			_ = stream.Close()
-			return nil, nil, errors.New(
+			// The usage counted so far is still reported; the error keeps
+			// the partial request's tool calls from running.
+			return &acc, nil, errors.New(
 				"chat: model stream sent a chunk that cannot be " +
 					"accumulated")
 		}
@@ -206,7 +203,7 @@ func (s *Service) streamCompletion(
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, nil, err
+		return &acc, nil, err
 	}
 	return &acc, signatures, nil
 }

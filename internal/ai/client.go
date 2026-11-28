@@ -212,7 +212,8 @@ func ProfileReady(p *django.AIProfile) bool {
 // SupportsStreamUsage reports whether provider accepts OpenAI's
 // stream_options.include_usage field on /chat/completions. Mistral's
 // /v1/chat/completions request schema defines no stream_options field
-// (https://docs.mistral.ai/api/endpoint/chat).
+// (https://docs.mistral.ai/api/endpoint/chat); its stream chunks carry
+// usage without one (CompletionChunk.usage in mistralai/client-python).
 // Standard OpenAI-compatible endpoints — including Anthropic
 // (https://platform.claude.com/docs/en/api/openai-sdk) — support it.
 func SupportsStreamUsage(provider string) bool {

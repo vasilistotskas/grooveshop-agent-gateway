@@ -1,6 +1,52 @@
 {
   "components": {
     "schemas": {
+      "AIBudget": {
+        "properties": {
+          "exhausted": {
+            "type": "boolean"
+          },
+          "monthTokens": {
+            "type": "integer"
+          },
+          "monthlyTokenBudget": {
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exhausted",
+          "monthTokens"
+        ],
+        "type": "object"
+      },
+      "AIUsageReportRequest": {
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "schemaName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "inputTokens",
+          "model",
+          "outputTokens",
+          "schemaName"
+        ],
+        "type": "object"
+      },
       "AcsStation": {
         "properties": {
           "addressLine1": {
@@ -4503,6 +4549,58 @@
           }
         },
         "summary": "django.Client.ShippingOptions"
+      }
+    },
+    "/api/v1/tenant/ai-usage": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "schemaName",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIBudget"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.AIUsage"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIUsageReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIBudget"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.ReportAIUsage"
       }
     },
     "/api/v1/tenant/resolve": {

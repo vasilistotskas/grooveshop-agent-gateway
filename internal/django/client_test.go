@@ -245,3 +245,76 @@ func TestAPIErrorSentinels(t *testing.T) {
 		assert.ErrorIs(t, err, tc.want, "status %d", tc.status)
 	}
 }
+
+func TestAIUsage(t *testing.T) {
+	var gotHost, gotToken, gotSchema string
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodGet, r.Method)
+			assert.Equal(t, "/api/v1/tenant/ai-usage", r.URL.Path)
+			gotHost = r.Header.Get("X-Forwarded-Host")
+			gotToken = r.Header.Get("X-Internal-Token")
+			gotSchema = r.URL.Query().Get("schemaName")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(fixture(t, "tenant_ai_usage_budget.json"))
+		}))
+	defer srv.Close()
+
+	got, err := newTestClient(t, srv.URL).AIUsage(t.Context(), "demostore")
+	require.NoError(t, err)
+	assert.Equal(t, "api.example.test", gotHost)
+	assert.Equal(t, "test-secret", gotToken)
+	assert.Equal(t, "demostore", gotSchema)
+	assert.Equal(t, int64(1234), got.MonthTokens)
+	require.NotNil(t, got.MonthlyTokenBudget)
+	assert.Equal(t, int64(50000), *got.MonthlyTokenBudget)
+	assert.False(t, got.Exhausted)
+}
+
+func TestReportAIUsage(t *testing.T) {
+	var gotHost, gotToken string
+	var gotBody AIUsageReport
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "/api/v1/tenant/ai-usage", r.URL.Path)
+			gotHost = r.Header.Get("X-Forwarded-Host")
+			gotToken = r.Header.Get("X-Internal-Token")
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(
+				`{"monthTokens":50000,"monthlyTokenBudget":50000,"exhausted":true}`))
+		}))
+	defer srv.Close()
+
+	want := AIUsageReport{
+		SchemaName:   "demostore",
+		Feature:      "chat",
+		Model:        "gemini-3.5-flash-lite",
+		InputTokens:  120,
+		OutputTokens: 45,
+	}
+	got, err := newTestClient(t, srv.URL).ReportAIUsage(t.Context(), want)
+	require.NoError(t, err)
+	assert.Equal(t, "api.example.test", gotHost)
+	assert.Equal(t, "test-secret", gotToken)
+	assert.Equal(t, want, gotBody)
+	assert.True(t, got.Exhausted)
+}
+
+func TestReportAIUsageDoesNotRetry(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+	defer srv.Close()
+
+	_, err := newTestClient(t, srv.URL).ReportAIUsage(t.Context(), AIUsageReport{
+		SchemaName: "demostore", Feature: "chat", Model: "m",
+		InputTokens: 10, OutputTokens: 5,
+	})
+	require.Error(t, err)
+	assert.EqualValues(t, 1, calls.Load())
+}

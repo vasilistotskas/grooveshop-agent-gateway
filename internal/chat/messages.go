@@ -16,6 +16,7 @@ const (
 	msgMessageTooLong = "message_too_long"
 	msgConversation   = "conversation_finished"
 	msgUnavailable    = "unavailable"
+	msgAIPaused       = "ai_paused"
 )
 
 // messages maps language → key → text. Deliberately not an i18n library:
@@ -42,6 +43,7 @@ var messages = map[string]map[string]string{
 			"νέα.",
 		msgUnavailable: "Ο βοηθός δεν είναι διαθέσιμος αυτή τη στιγμή — " +
 			"δοκίμασε ξανά σε λίγο.",
+		msgAIPaused: "Ο βοηθός δεν είναι διαθέσιμος αυτή τη στιγμή.",
 	},
 	"en": {
 		msgRefusal: "Sorry, I can't help with that request. I can help " +
@@ -61,6 +63,7 @@ var messages = map[string]map[string]string{
 		msgConversation:   "This conversation is finished — start a new one.",
 		msgUnavailable: "The assistant is unavailable right now — please " +
 			"try again in a little while.",
+		msgAIPaused: "The assistant is not available right now.",
 	},
 }
 

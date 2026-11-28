@@ -11,15 +11,16 @@ import (
 type Metrics struct {
 	Registry *prometheus.Registry
 
-	HTTPRequests     *prometheus.CounterVec
-	HTTPDuration     *prometheus.HistogramVec
-	UpstreamRequests *prometheus.CounterVec
-	UpstreamDuration *prometheus.HistogramVec
-	TenantCache      *prometheus.CounterVec
-	ToolCalls        *prometheus.CounterVec
-	OrderWebhooks    *prometheus.CounterVec
-	RateLimited      prometheus.Counter
-	FeedFailures     prometheus.Counter
+	HTTPRequests          *prometheus.CounterVec
+	HTTPDuration          *prometheus.HistogramVec
+	UpstreamRequests      *prometheus.CounterVec
+	UpstreamDuration      *prometheus.HistogramVec
+	TenantCache           *prometheus.CounterVec
+	ToolCalls             *prometheus.CounterVec
+	OrderWebhooks         *prometheus.CounterVec
+	RateLimited           prometheus.Counter
+	FeedFailures          prometheus.Counter
+	AIUsageReportFailures prometheus.Counter
 }
 
 func NewMetrics() *Metrics {
@@ -66,6 +67,10 @@ func NewMetrics() *Metrics {
 			Name: "gateway_feed_generation_failures_total",
 			Help: "Product feed generations that failed, any store.",
 		}),
+		AIUsageReportFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "gateway_ai_usage_report_failures_total",
+			Help: "AI token usage reports to Django that failed, any store.",
+		}),
 	}
 	reg.MustRegister(
 		collectors.NewGoCollector(),
@@ -79,6 +84,7 @@ func NewMetrics() *Metrics {
 		m.OrderWebhooks,
 		m.RateLimited,
 		m.FeedFailures,
+		m.AIUsageReportFailures,
 	)
 	return m
 }

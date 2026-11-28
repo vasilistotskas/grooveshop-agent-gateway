@@ -154,17 +154,18 @@ cross-repo change. The code wins over this page.
 
 ## Spend
 
-Chat spend is bounded in three layers:
+Chat spend is bounded in four layers:
 
 - Traefik's `rate-limit-chat`, per IP.
 - The gateway's per-pod `(host, client)` limiter (`CHAT_RATE_LIMIT_*`).
 - The Redis turn quota in `internal/chat/quota.go`, shared by every pod and counted only for valid turns, before any model call:
   - `CHAT_STORE_TURNS_PER_HOUR` per store per clock hour;
   - `CHAT_VISITOR_TURNS_PER_DAY` per client per store per UTC day.
+- The store's monthly AI token budget (`internal/ai/budget.go`), checked right after the turn quota succeeds and before any model call. Django (`GET /api/v1/tenant/ai-usage`) is the single record; Redis (`ag:{schema}:ai:budget`) caches its `ok`/`exhausted` answer for `AI_BUDGET_CHECK_TTL` (default 60s). An exhausted store gets HTTP 403 with the localized `ai_paused` message (a Redis or Django failure fails closed with 503). After every turn that reached the model (finished or failed), and after the final SSE event (`done` or `error`) is written, the gateway reports the summed input+output tokens to Django (`POST /api/v1/tenant/ai-usage`) on `context.WithoutCancel` bounded by `UPSTREAM_TIMEOUT` and refreshes the Redis cache from Django's post-write answer ("exhausted" always wins until it expires: it is written over anything, "ok" only where nothing is cached, with `SET NX`, so an older "ok" from a cache fill or a report that finished out of order never reopens a store Django refused; a raised budget or a new month takes effect when the entry expires); a report failure is logged at error and counted on `gateway_ai_usage_report_failures_total`. The tokens are what the provider reported, and a provider reports a call's usage only in its stream's last chunk: a model call cut before it (the shopper stops or leaves, `CHAT_TURN_TIMEOUT`, the shutdown cut) counts nothing, though the provider bills its prompt; the turn's finished calls still count. The turn quota above bounds that unmetered spend.
 
 The gateway's "client" is `httpmw.ClientBucket`, the one key both use: an IPv4 address (IPv4-mapped IPv6 included), or an IPv6 address's /64.
 
-A refused turn spends from neither budget and gets the store's localized `rate_limited` message with a 429 and a `Retry-After` until the full window resets.
+A turn refused by the quota spends from neither quota window and gets the store's localized `rate_limited` message with a 429 and a `Retry-After` until the full window resets. A turn refused by the store's AI budget has already spent a quota turn and gets 403 `ai_paused`.
 
 Inside a turn (`chat.runTurn`):
 
