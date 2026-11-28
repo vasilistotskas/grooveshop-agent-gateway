@@ -266,11 +266,25 @@ func themeScaleFrom(source string) map[string]string {
 
 // withScaleColour updates primary, secondary or neutral in scheme with its
 // source and computed scale. When primary changes and actionLinked is true,
-// action is updated to the catalogue's actionShade for that scheme.
+// action is updated to the catalogue's actionShade for that scheme; it
+// returns false without modifying scheme if actionShade is missing or not a
+// valid shade.
 func withScaleColour(
 	scheme map[string]any, colour, source, actionShade string,
-) {
+) bool {
 	scale := themeScaleFrom(source)
+	var actionHex string
+	updateAction := false
+	if colour == "primary" {
+		if linked, ok := scheme["actionLinked"].(bool); ok && linked {
+			hex, ok := scale[actionShade]
+			if !ok {
+				return false
+			}
+			actionHex = hex
+			updateAction = true
+		}
+	}
 	scaleAny := make(map[string]any, len(scale))
 	for k, v := range scale {
 		scaleAny[k] = v
@@ -279,11 +293,8 @@ func withScaleColour(
 		"source": strings.ToLower(source),
 		"scale":  scaleAny,
 	}
-	if colour == "primary" {
-		if linked, ok := scheme["actionLinked"].(bool); ok && linked && actionShade != "" {
-			if hex, ok := scale[actionShade]; ok {
-				scheme["action"] = hex
-			}
-		}
+	if updateAction {
+		scheme["action"] = actionHex
 	}
+	return true
 }

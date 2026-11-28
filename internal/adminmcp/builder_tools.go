@@ -14,24 +14,16 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
-func staffName(s *django.BuilderStaff) *string {
+const (
+	listPagesPageSize = 100
+	listPagesMaxPages = 20
+)
+
+func staffName(s *django.BuilderStaff) *mcptool.Untrusted {
 	if s == nil {
 		return nil
 	}
-	n := s.Name
-	return &n
-}
-
-func storeLanguages(t *tenant.Tenant) []string {
-	if len(t.AvailableLocales) > 0 {
-		out := make([]string, len(t.AvailableLocales))
-		copy(out, t.AvailableLocales)
-		return out
-	}
-	if t.DefaultLocale != "" {
-		return []string{t.DefaultLocale}
-	}
-	return []string{}
+	return mcptool.MarkUntrusted("staff", s.Name)
 }
 
 func (h *handlers) catalogue(
@@ -72,17 +64,18 @@ type ListPagesIn struct {
 }
 
 type PageSummary struct {
-	Key                   string  `json:"key"`
-	Kind                  string  `json:"kind"`
-	Revision              int64   `json:"revision"`
-	Published             bool    `json:"published"`
-	HasUnpublishedChanges bool    `json:"hasUnpublishedChanges"`
-	UpdatedAt             string  `json:"updatedAt"`
-	UpdatedBy             *string `json:"updatedBy"`
+	Key                   string             `json:"key"`
+	Kind                  string             `json:"kind"`
+	Revision              int64              `json:"revision"`
+	Published             bool               `json:"published"`
+	HasUnpublishedChanges bool               `json:"hasUnpublishedChanges"`
+	UpdatedAt             string             `json:"updatedAt"`
+	UpdatedBy             *mcptool.Untrusted `json:"updatedBy"`
 }
 
 type ListPagesOut struct {
-	Pages []PageSummary `json:"pages"`
+	Pages     []PageSummary `json:"pages"`
+	Truncated bool          `json:"truncated,omitempty"`
 }
 
 func (h *handlers) listPages(
@@ -92,22 +85,33 @@ func (h *handlers) listPages(
 	if err != nil {
 		return nil, ListPagesOut{}, err
 	}
-	page, err := h.deps.Django.BuilderDocuments(
-		ctx, t.Domain, lang, staff.Bearer, in.Kind, 100)
-	if err != nil {
-		return nil, ListPagesOut{}, h.upstreamErr(ctx, err, "no pages found")
-	}
-	out := ListPagesOut{Pages: make([]PageSummary, 0, len(page.Results))}
-	for _, d := range page.Results {
-		out.Pages = append(out.Pages, PageSummary{
-			Key:                   d.Key,
-			Kind:                  d.Kind,
-			Revision:              d.DraftRevision,
-			Published:             d.PublishedVersion != nil,
-			HasUnpublishedChanges: d.HasUnpublishedChanges,
-			UpdatedAt:             d.UpdatedAt,
-			UpdatedBy:             staffName(d.UpdatedBy),
-		})
+	out := ListPagesOut{Pages: []PageSummary{}}
+	for pageNum := 1; ; pageNum++ {
+		page, err := h.deps.Django.BuilderDocuments(
+			ctx, t.Domain, lang, staff.Bearer, in.Kind, pageNum, listPagesPageSize)
+		if err != nil {
+			return nil, ListPagesOut{}, h.upstreamErr(ctx, err, "no pages found")
+		}
+		for _, d := range page.Results {
+			out.Pages = append(out.Pages, PageSummary{
+				Key:                   d.Key,
+				Kind:                  d.Kind,
+				Revision:              d.DraftRevision,
+				Published:             d.PublishedVersion != nil,
+				HasUnpublishedChanges: d.HasUnpublishedChanges,
+				UpdatedAt:             d.UpdatedAt,
+				UpdatedBy:             staffName(d.UpdatedBy),
+			})
+		}
+		hasMore := (page.TotalPages > 0 && pageNum < page.TotalPages) ||
+			(page.TotalPages == 0 && int64(len(out.Pages)) < page.Count)
+		if !hasMore || len(page.Results) == 0 {
+			break
+		}
+		if pageNum >= listPagesMaxPages {
+			out.Truncated = true
+			break
+		}
 	}
 	return nil, out, nil
 }
@@ -132,7 +136,7 @@ type PageOutlineOut struct {
 	DefaultLanguage string                                   `json:"defaultLanguage"`
 	Languages       []string                                 `json:"languages"`
 	UpdatedAt       string                                   `json:"updatedAt"`
-	UpdatedBy       *string                                  `json:"updatedBy"`
+	UpdatedBy       *mcptool.Untrusted                       `json:"updatedBy"`
 	Settings        map[string]any                           `json:"settings"`
 	Texts           map[string]map[string]*mcptool.Untrusted `json:"texts"`
 	Sections        []OutlineNode                            `json:"sections"`
@@ -168,21 +172,21 @@ func (h *handlers) getPage(
 		docTranslatable = dk.Translatable
 	}
 	docSettings, docTexts := splitSettingsAndTexts(
-		documentNodeID, draft.Settings, i18n, docTranslatable, t.DefaultLocale)
+		documentNodeID, draft.Settings, i18n, docTranslatable, cat.languages.Base)
 
 	sections := make([]OutlineNode, 0, len(draft.Order))
 	for _, id := range draft.Order {
 		if sec, ok := draft.Sections[id]; ok {
 			sections = append(sections,
-				buildOutlineNode(id, sec, i18n, cat, t.DefaultLocale))
+				buildOutlineNode(id, sec, i18n, cat, cat.languages.Base))
 		}
 	}
 	return nil, PageOutlineOut{
 		Key:             doc.Key,
 		Kind:            doc.Kind,
 		Revision:        doc.DraftRevision,
-		DefaultLanguage: t.DefaultLocale,
-		Languages:       storeLanguages(t),
+		DefaultLanguage: cat.languages.Base,
+		Languages:       cat.allLanguages(),
 		UpdatedAt:       doc.UpdatedAt,
 		UpdatedBy:       staffName(doc.UpdatedBy),
 		Settings:        docSettings,
@@ -348,11 +352,13 @@ func (h *handlers) getBlock(
 		}
 	}
 	var schema map[string]any
-	if len(b.Schema) > 0 {
-		_ = json.Unmarshal(b.Schema, &schema)
+	if len(b.Schema) == 0 {
+		return nil, GetBlockOut{}, catalogueBrokenErr(
+			"the store's block catalogue has no schema for this block; retry shortly")
 	}
-	if schema == nil {
-		schema = map[string]any{}
+	if err := json.Unmarshal(b.Schema, &schema); err != nil || schema == nil {
+		return nil, GetBlockOut{}, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; retry shortly")
 	}
 	translatable := b.Translatable
 	if translatable == nil {
@@ -368,8 +374,15 @@ func (h *handlers) getBlock(
 	}
 	var defPreset map[string]any
 	if p := b.defaultPreset(); p != nil {
-		raw, _ := json.Marshal(p)
-		_ = json.Unmarshal(raw, &defPreset)
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, GetBlockOut{}, catalogueBrokenErr(
+				"the store's block catalogue has an invalid default preset; retry shortly")
+		}
+		if err := json.Unmarshal(raw, &defPreset); err != nil {
+			return nil, GetBlockOut{}, catalogueBrokenErr(
+				"the store's block catalogue has an invalid default preset; retry shortly")
+		}
 	}
 	return nil, GetBlockOut{
 		Type:          b.Type,
@@ -495,7 +508,7 @@ type CheckPageOut struct {
 func (h *handlers) checkPage(
 	ctx context.Context, _ *mcp.CallToolRequest, in CheckPageIn,
 ) (*mcp.CallToolResult, CheckPageOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, CheckPageOut{}, err
 	}
@@ -537,12 +550,12 @@ func (h *handlers) checkPage(
 }
 
 type VersionSummary struct {
-	Number    int64   `json:"number"`
-	Kind      string  `json:"kind"`
-	CreatedAt string  `json:"createdAt"`
-	By        *string `json:"by"`
-	Agent     *string `json:"agent"`
-	Note      string  `json:"note"`
+	Number    int64              `json:"number"`
+	Kind      string             `json:"kind"`
+	CreatedAt string             `json:"createdAt"`
+	By        *mcptool.Untrusted `json:"by"`
+	Agent     *string            `json:"agent"`
+	Note      *mcptool.Untrusted `json:"note,omitempty"`
 }
 
 type ListVersionsOut struct {
@@ -570,7 +583,7 @@ func (h *handlers) listVersions(
 			CreatedAt: v.CreatedAt,
 			By:        staffName(v.CreatedBy),
 			Agent:     v.Agent,
-			Note:      v.Note,
+			Note:      mcptool.MarkUntrusted("staff", v.Note),
 		})
 	}
 	return nil, out, nil
@@ -755,7 +768,7 @@ func (h *handlers) addSection(
 
 	if len(in.Texts) > 0 {
 		if probs := applyTexts(newID, node.Settings, i18n, in.Texts,
-			b.Translatable, t.DefaultLocale, storeLanguages(t)); len(probs) > 0 {
+			b.Translatable, cat.languages.Base, cat.languages.Overlays); len(probs) > 0 {
 			return nil, NodeWriteOut{}, &mcptool.ToolError{
 				Code:     mcptool.CodeInvalid,
 				Problems: probs,
@@ -764,7 +777,12 @@ func (h *handlers) addSection(
 		}
 	}
 
-	if probs := cat.validateSettings("block:"+b.Type, b.Schema, node.Settings); len(probs) > 0 {
+	probs, err := cat.validateSettings("block:"+b.Type, b.Schema, node.Settings)
+	if err != nil {
+		return nil, NodeWriteOut{}, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	if len(probs) > 0 {
 		return nil, NodeWriteOut{}, &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
 			Problems: probs,
@@ -782,7 +800,7 @@ func (h *handlers) addSection(
 	return nil, NodeWriteOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
-		Node:     buildOutlineNode(newID, node, i18n, cat, t.DefaultLocale),
+		Node:     buildOutlineNode(newID, node, i18n, cat, cat.languages.Base),
 	}, nil
 }
 
@@ -828,27 +846,34 @@ func (h *handlers) updateSection(
 	bare := bareBlockType(loc.node.Type)
 	b := cat.byType[bare]
 	if in.Settings != nil {
-		if b != nil {
-			if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
-				return nil, NodeWriteOut{}, &mcptool.ToolError{
-					Code: mcptool.CodeInvalid,
-					Problems: []mcptool.Problem{{
-						Path:    ptr,
-						Code:    "translatable_setting",
-						Message: ptr + " is a translatable text field",
-					}},
-					Hint: "use set_texts to change translatable text fields",
-				}
+		if b == nil {
+			h.cats.drop(t.SchemaName)
+			return nil, NodeWriteOut{}, catalogueBrokenErr(fmt.Sprintf(
+				"block type %q is not in this store's catalogue; nothing was saved; retry shortly",
+				bare))
+		}
+		if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    ptr,
+					Code:    "translatable_setting",
+					Message: ptr + " is a translatable text field",
+				}},
+				Hint: "use set_texts to change translatable text fields",
 			}
 		}
 		merged := mergePatch(loc.node.Settings, in.Settings)
-		if b != nil {
-			if probs := cat.validateSettings("block:"+b.Type, b.Schema, merged); len(probs) > 0 {
-				return nil, NodeWriteOut{}, &mcptool.ToolError{
-					Code:     mcptool.CodeInvalid,
-					Problems: probs,
-					Hint:     "call get_block for the schema",
-				}
+		probs, err := cat.validateSettings("block:"+b.Type, b.Schema, merged)
+		if err != nil {
+			return nil, NodeWriteOut{}, catalogueBrokenErr(
+				"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+		}
+		if len(probs) > 0 {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: probs,
+				Hint:     "call get_block for the schema",
 			}
 		}
 		loc.node.Settings = merged
@@ -864,7 +889,7 @@ func (h *handlers) updateSection(
 	return nil, NodeWriteOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
-		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, t.DefaultLocale),
+		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, cat.languages.Base),
 	}, nil
 }
 
@@ -930,7 +955,7 @@ func (h *handlers) moveSection(
 	return nil, NodeWriteOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
-		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, t.DefaultLocale),
+		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, cat.languages.Base),
 	}, nil
 }
 
@@ -1013,7 +1038,7 @@ type SetTextsOut struct {
 func applyTexts(
 	nodeID string, settings map[string]any, i18n draftI18n,
 	texts map[string]map[string]string, translatable []string,
-	defaultLang string, allowedLangs []string,
+	baseLang string, overlays []string,
 ) []mcptool.Problem {
 	var probs []mcptool.Problem
 	for ptr, byLang := range texts {
@@ -1026,7 +1051,7 @@ func applyTexts(
 			continue
 		}
 		for langCode := range byLang {
-			if !slices.Contains(allowedLangs, langCode) {
+			if langCode != baseLang && !slices.Contains(overlays, langCode) {
 				probs = append(probs, mcptool.Problem{
 					Path:    ptr,
 					Code:    "unknown_locale",
@@ -1040,7 +1065,7 @@ func applyTexts(
 	}
 	for ptr, byLang := range texts {
 		for langCode, val := range byLang {
-			if langCode == defaultLang {
+			if langCode == baseLang {
 				setAtPointer(settings, ptr, val)
 				continue
 			}
@@ -1110,16 +1135,20 @@ func (h *handlers) setTexts(
 		}
 		bare := bareBlockType(loc.node.Type)
 		b := cat.byType[bare]
-		if b != nil {
-			translatable = b.Translatable
-			schemaKey = "block:" + b.Type
-			rawSchema = b.Schema
+		if b == nil {
+			h.cats.drop(t.SchemaName)
+			return nil, SetTextsOut{}, catalogueBrokenErr(fmt.Sprintf(
+				"block type %q is not in this store's catalogue; nothing was saved; retry shortly",
+				bare))
 		}
+		translatable = b.Translatable
+		schemaKey = "block:" + b.Type
+		rawSchema = b.Schema
 		targetSettings = loc.node.Settings
 	}
 
 	if probs := applyTexts(in.ID, targetSettings, i18n, in.Texts,
-		translatable, t.DefaultLocale, storeLanguages(t)); len(probs) > 0 {
+		translatable, cat.languages.Base, cat.languages.Overlays); len(probs) > 0 {
 		return nil, SetTextsOut{}, &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
 			Problems: probs,
@@ -1127,13 +1156,16 @@ func (h *handlers) setTexts(
 		}
 	}
 
-	if len(rawSchema) > 0 {
-		if probs := cat.validateSettings(schemaKey, rawSchema, targetSettings); len(probs) > 0 {
-			return nil, SetTextsOut{}, &mcptool.ToolError{
-				Code:     mcptool.CodeInvalid,
-				Problems: probs,
-				Hint:     "call get_block for the schema",
-			}
+	probs, err := cat.validateSettings(schemaKey, rawSchema, targetSettings)
+	if err != nil {
+		return nil, SetTextsOut{}, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	if len(probs) > 0 {
+		return nil, SetTextsOut{}, &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: probs,
+			Hint:     "call get_block for the schema",
 		}
 	}
 
@@ -1142,7 +1174,7 @@ func (h *handlers) setTexts(
 		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
 	_, renderedTexts := splitSettingsAndTexts(
-		in.ID, targetSettings, i18n, translatable, t.DefaultLocale)
+		in.ID, targetSettings, i18n, translatable, cat.languages.Base)
 	return nil, SetTextsOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
@@ -1188,7 +1220,7 @@ type SetThemeOut struct {
 
 func applyThemeScheme(
 	scheme map[string]any, name string, in *ThemeSchemeIn, actionShade string,
-) []mcptool.Problem {
+) *mcptool.ToolError {
 	var probs []mcptool.Problem
 	checkHex := func(field, val string) bool {
 		if val == "" {
@@ -1205,32 +1237,61 @@ func applyThemeScheme(
 		return true
 	}
 
-	if checkHex("primary", in.Primary) {
-		withScaleColour(scheme, "primary", in.Primary, actionShade)
+	hasPrimary := checkHex("primary", in.Primary)
+	hasSecondary := checkHex("secondary", in.Secondary)
+	hasNeutral := checkHex("neutral", in.Neutral)
+	hasAction := checkHex("action", in.Action)
+	plainFields := []struct {
+		field string
+		val   string
+	}{
+		{"accent", in.Accent},
+		{"success", in.Success},
+		{"warning", in.Warning},
+		{"error", in.Error},
+		{"info", in.Info},
+		{"liked", in.Liked},
 	}
-	if checkHex("secondary", in.Secondary) {
-		withScaleColour(scheme, "secondary", in.Secondary, actionShade)
+	for _, f := range plainFields {
+		checkHex(f.field, f.val)
 	}
-	if checkHex("neutral", in.Neutral) {
-		withScaleColour(scheme, "neutral", in.Neutral, actionShade)
+	if len(probs) > 0 {
+		return &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: probs,
+			Hint:     "provide colours as 6-digit hex strings (#RRGGBB)",
+		}
 	}
-	if checkHex("action", in.Action) {
+
+	if hasAction {
 		scheme["action"] = strings.ToLower(in.Action)
 		scheme["actionLinked"] = false
 	}
-	for field, val := range map[string]string{
-		"accent":  in.Accent,
-		"success": in.Success,
-		"warning": in.Warning,
-		"error":   in.Error,
-		"info":    in.Info,
-		"liked":   in.Liked,
-	} {
-		if checkHex(field, val) {
-			scheme[field] = strings.ToLower(val)
+	if hasPrimary {
+		if !withScaleColour(scheme, "primary", in.Primary, actionShade) {
+			return &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    "/colors/" + name + "/action",
+					Code:    "missing_action_shades",
+					Message: "catalogue has no actionShades for " + name,
+				}},
+				Hint: "the storefront this store runs does not say which shade its action colour takes; update the storefront",
+			}
 		}
 	}
-	return probs
+	if hasSecondary {
+		withScaleColour(scheme, "secondary", in.Secondary, actionShade)
+	}
+	if hasNeutral {
+		withScaleColour(scheme, "neutral", in.Neutral, actionShade)
+	}
+	for _, f := range plainFields {
+		if f.val != "" {
+			scheme[f.field] = strings.ToLower(f.val)
+		}
+	}
+	return nil
 }
 
 func (h *handlers) setTheme(
@@ -1243,6 +1304,11 @@ func (h *handlers) setTheme(
 	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
 	if err != nil {
 		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	themeRoot := cat.documentKinds["theme"]
+	if themeRoot == nil || len(themeRoot.Schema) == 0 {
+		return nil, SetThemeOut{}, catalogueBrokenErr(
+			"the store's catalogue has no theme definition; nothing was saved; retry shortly")
 	}
 	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, "theme")
 	if err != nil {
@@ -1258,14 +1324,12 @@ func (h *handlers) setTheme(
 	}
 
 	settings := cloneMap(draft.Settings)
-	themeRoot := cat.documentKinds["theme"]
 	var lightShade, darkShade string
-	if themeRoot != nil && themeRoot.ActionShades != nil {
+	if themeRoot.ActionShades != nil {
 		lightShade = themeRoot.ActionShades.Light
 		darkShade = themeRoot.ActionShades.Dark
 	}
 
-	var probs []mcptool.Problem
 	if in.Light != nil || in.Dark != nil {
 		colors, _ := settings["colors"].(map[string]any)
 		if colors == nil {
@@ -1278,7 +1342,9 @@ func (h *handlers) setTheme(
 				scheme = map[string]any{}
 				colors["light"] = scheme
 			}
-			probs = append(probs, applyThemeScheme(scheme, "light", in.Light, lightShade)...)
+			if toolErr := applyThemeScheme(scheme, "light", in.Light, lightShade); toolErr != nil {
+				return nil, SetThemeOut{}, toolErr
+			}
 		}
 		if in.Dark != nil {
 			scheme, _ := colors["dark"].(map[string]any)
@@ -1286,14 +1352,9 @@ func (h *handlers) setTheme(
 				scheme = map[string]any{}
 				colors["dark"] = scheme
 			}
-			probs = append(probs, applyThemeScheme(scheme, "dark", in.Dark, darkShade)...)
-		}
-	}
-	if len(probs) > 0 {
-		return nil, SetThemeOut{}, &mcptool.ToolError{
-			Code:     mcptool.CodeInvalid,
-			Problems: probs,
-			Hint:     "provide colours as 6-digit hex strings (#RRGGBB)",
+			if toolErr := applyThemeScheme(scheme, "dark", in.Dark, darkShade); toolErr != nil {
+				return nil, SetThemeOut{}, toolErr
+			}
 		}
 	}
 
@@ -1320,13 +1381,16 @@ func (h *handlers) setTheme(
 		settings["container"] = in.Container
 	}
 
-	if themeRoot != nil && len(themeRoot.Schema) > 0 {
-		if schemaProbs := cat.validateSettings("kind:theme", themeRoot.Schema, settings); len(schemaProbs) > 0 {
-			return nil, SetThemeOut{}, &mcptool.ToolError{
-				Code:     mcptool.CodeInvalid,
-				Problems: schemaProbs,
-				Hint:     "fix the invalid theme fields from the paths",
-			}
+	schemaProbs, err := cat.validateSettings("kind:theme", themeRoot.Schema, settings)
+	if err != nil {
+		return nil, SetThemeOut{}, catalogueBrokenErr(
+			"the store's theme catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	if len(schemaProbs) > 0 {
+		return nil, SetThemeOut{}, &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: schemaProbs,
+			Hint:     "fix the invalid theme fields from the paths",
 		}
 	}
 

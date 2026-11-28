@@ -42,7 +42,8 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 		`{"type":"hero_banner","version":3,"schema":{"type":"object"},"translatable":["/heading"],"refs":{},"linkRefs":[],"kinds":["section"],"children":{"allowed":[]},"presets":[{"id":"default"}]}],` +
 		`"documentKinds":{"page":{"schema":{"type":"object"},"translatable":["/seoTitle"]},"theme":{"schema":{"type":"object"},"translatable":[]}},` +
 		`"templates":["home"]},` +
-		`"limits":{"maxSectionsPerDocument":40,"maxBlocksPerNode":30,"maxDepth":4,"maxDocumentBytes":524288}}`
+		`"limits":{"maxSectionsPerDocument":40,"maxBlocksPerNode":30,"maxDepth":4,"maxDocumentBytes":524288},` +
+		`"languages":{"base":"el","overlays":["en"]}}`
 	answers := map[string]string{
 		"/api/v1/agent/staff/orders":                              `[]`,
 		"/api/v1/agent/staff/orders/7":                            `{"id":7,"uuid":"u","total":0}`,

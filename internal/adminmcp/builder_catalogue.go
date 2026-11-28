@@ -83,12 +83,23 @@ type parsedCatalogue struct {
 	documentKinds map[string]*catalogueDocumentKind
 	templates     []string
 	limits        django.BuilderCatalogueLimits
+	languages     django.BuilderCatalogueLanguages
 
 	schemaMu sync.Mutex
 	schemas  map[string]*jsonschema.Schema
 }
 
+func (p *parsedCatalogue) allLanguages() []string {
+	out := make([]string, 0, 1+len(p.languages.Overlays))
+	out = append(out, p.languages.Base)
+	out = append(out, p.languages.Overlays...)
+	return out
+}
+
 func parseCatalogue(raw *django.BuilderCatalogue) (*parsedCatalogue, error) {
+	if raw.Languages.Base == "" {
+		return nil, errors.New("adminmcp: catalogue is missing languages.base")
+	}
 	p := &parsedCatalogue{
 		hash:          raw.Catalogue.Hash,
 		blocks:        make([]catalogueBlock, 0, len(raw.Catalogue.Blocks)),
@@ -96,6 +107,7 @@ func parseCatalogue(raw *django.BuilderCatalogue) (*parsedCatalogue, error) {
 		documentKinds: map[string]*catalogueDocumentKind{},
 		templates:     raw.Catalogue.Templates,
 		limits:        raw.Limits,
+		languages:     raw.Languages,
 		schemas:       map[string]*jsonschema.Schema{},
 	}
 	for _, bRaw := range raw.Catalogue.Blocks {
@@ -148,25 +160,37 @@ func (p *parsedCatalogue) compileSchema(
 
 func (p *parsedCatalogue) validateSettings(
 	key string, rawSchema json.RawMessage, settings map[string]any,
-) []mcptool.Problem {
-	s, err := p.compileSchema(key, rawSchema)
-	if err != nil || s == nil {
-		return nil
+) ([]mcptool.Problem, error) {
+	trimmed := bytes.TrimSpace(rawSchema)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, fmt.Errorf("adminmcp: catalogue %s has no schema", key)
+	}
+	s, err := p.compileSchema(key, trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("adminmcp: compile schema %s: %w", key, err)
 	}
 	if settings == nil {
 		settings = map[string]any{}
 	}
 	if err := s.Validate(settings); err != nil {
 		if ve, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
-			return collectSchemaProblems(ve)
+			return collectSchemaProblems(ve), nil
 		}
 		return []mcptool.Problem{{
 			Path:    "",
 			Code:    "invalid_settings",
 			Message: err.Error(),
-		}}
+		}}, nil
 	}
-	return nil
+	return nil, nil
+}
+
+func catalogueBrokenErr(hint string) *mcptool.ToolError {
+	return &mcptool.ToolError{
+		Code:       mcptool.CodeUnavailable,
+		RetryAfter: mcptool.UnavailableRetryAfter,
+		Hint:       hint,
+	}
 }
 
 func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {

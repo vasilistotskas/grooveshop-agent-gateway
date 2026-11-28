@@ -240,7 +240,8 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 		Annotations: mcptool.ReadOnly("List builder pages"),
 		Description: "The store's page-builder documents (pages, templates, " +
 			"groups and theme): key, kind, current draft revision, whether " +
-			"published and whether there are unpublished changes.",
+			"published and whether there are unpublished changes." +
+			builderUntrustedNote,
 	}, h.listPages)
 	mcptool.Add(srv, rec, &mcp.Tool{
 		Name:        "get_page",
@@ -290,7 +291,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 		Annotations: mcptool.ReadOnly("List page versions"),
 		Description: "Version history of a page-builder document, newest " +
 			"first, including who saved each version and which AI app " +
-			"created it (if any).",
+			"created it (if any)." + builderUntrustedNote,
 	}, h.listVersions)
 	mcptool.Add(srv, rec, &mcp.Tool{
 		Name:        "preview_link",
@@ -392,12 +393,6 @@ func scopeRefusal(p *django.StaffProfile, scope string) error {
 				"not allow this; tell them, and that the store's owner "+
 				"decides roles", p.RoleDisplay)}
 	case !granted:
-		if scope == ScopeBuilderWrite {
-			return &mcptool.ToolError{Code: mcptool.CodeNotGranted,
-				Hint: `this connection was not given "admin:builder:write"; ` +
-					`disconnect, connect the store again and approve ` +
-					`"Edit drafts of the store's pages"`}
-		}
 		return &mcptool.ToolError{Code: mcptool.CodeNotGranted,
 			Hint: fmt.Sprintf("this connection was not given %q; to use "+
 				"it, disconnect and connect the store again, and approve "+

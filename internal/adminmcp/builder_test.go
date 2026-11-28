@@ -2,12 +2,14 @@ package adminmcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +51,7 @@ type builderFake struct {
 	docBody     []byte
 	themeBody   []byte
 	catBody     []byte
+	docsHandler func(r *http.Request) []byte
 	putStatus   int
 	putRespBody []byte
 	previewResp []byte
@@ -144,7 +147,11 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 				"storeDomain": "shop.acme.test", "scopes": scopes,
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents":
-			_, _ = w.Write(docsFixture)
+			if f.docsHandler != nil {
+				_, _ = w.Write(f.docsHandler(r))
+			} else {
+				_, _ = w.Write(docsFixture)
+			}
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/page:about":
 			_, _ = w.Write(f.docBody)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/theme":
@@ -375,6 +382,48 @@ func TestSettingsAreCheckedAgainstTheBlockSchemaFirst(t *testing.T) {
 	assert.Equal(t, mcptool.CodeInvalid, e.Code)
 	assert.Contains(t, e.Hint, "set_texts")
 	assert.Zero(t, f.putCalls.Load())
+
+	// add_section rejects unknown settings against the block schema before PUT.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "add_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "type": "faq",
+			"settings": map[string]any{"notARealSetting": true},
+		},
+	})
+	require.NoError(t, err)
+	e = toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.NotEmpty(t, e.Problems)
+	assert.Contains(t, e.Hint, "get_block")
+	assert.Zero(t, f.putCalls.Load())
+
+	// set_texts rejects text violating the block schema (maxLength: 200 on faq /heading) before PUT.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_texts",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "faq_1",
+			"texts": map[string]any{"/heading": map[string]any{"el": strings.Repeat("a", 250)}},
+		},
+	})
+	require.NoError(t, err)
+	e = toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.NotEmpty(t, e.Problems)
+	assert.Zero(t, f.putCalls.Load())
+
+	// set_theme rejects an invalid enum value against the theme schema before PUT.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 2, "radius": "not-a-valid-radius",
+		},
+	})
+	require.NoError(t, err)
+	e = toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.NotEmpty(t, e.Problems)
+	assert.Zero(t, f.putCalls.Load())
 }
 
 func TestDjangosDocumentProblemsComeBack(t *testing.T) {
@@ -540,16 +589,33 @@ func TestAStaffRoleReadsButIsRefusedWrites(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, res.IsError)
 
-	// Write is refused before Django is asked.
-	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "remove_section",
-		Arguments: map[string]any{
-			"page": "page:about", "revision": 7, "id": "hero_1",
-		},
-	})
-	require.NoError(t, err)
-	e := toolError(t, res)
-	assert.Equal(t, mcptool.CodeNotAllowed, e.Code)
+	before := len(f.recorded())
+
+	// All eight write tools plus check_page are refused before Django is asked.
+	writes := []struct {
+		name string
+		args map[string]any
+	}{
+		{"check_page", map[string]any{"pages": []string{"page:about"}}},
+		{"preview_link", map[string]any{"pages": []map[string]any{{"page": "page:about", "revision": 7}}}},
+		{"add_section", map[string]any{"page": "page:about", "revision": 7, "type": "hero_banner"}},
+		{"update_section", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true}},
+		{"move_section", map[string]any{"page": "page:about", "revision": 7, "id": "faq_1", "to": 0}},
+		{"remove_section", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1"}},
+		{"set_texts", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1", "texts": map[string]any{"/heading": map[string]any{"el": "Hi"}}}},
+		{"set_theme", map[string]any{"revision": 2, "radius": "0.5rem"}},
+		{"restore_version", map[string]any{"page": "page:about", "revision": 7, "number": 3}},
+	}
+	for _, w := range writes {
+		res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      w.name,
+			Arguments: w.args,
+		})
+		require.NoError(t, err, w.name)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeNotAllowed, e.Code, w.name)
+	}
+	assert.Len(t, f.recorded(), before, "refused tools must not call Django")
 	assert.Zero(t, f.putCalls.Load())
 }
 
@@ -601,6 +667,8 @@ func TestBuilderTextComesBackMarkedUntrusted(t *testing.T) {
 	raw, _ := json.Marshal(res.StructuredContent)
 	var outline PageOutlineOut
 	require.NoError(t, json.Unmarshal(raw, &outline))
+	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "staff", Text: "Alice Owner"},
+		outline.UpdatedBy)
 	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "page", Text: "About us"},
 		outline.Texts["/seoTitle"]["en"])
 	require.Len(t, outline.Sections, 2)
@@ -687,4 +755,266 @@ func TestSetThemeGeneratesScalesAndUpdatesLinkedAction(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw2, &out2))
 	light2 := out2.Settings["colors"].(map[string]any)["light"].(map[string]any)
 	assert.Equal(t, "#1a4485", light2["action"])
+}
+
+func TestBuilderUsesCatalogueLanguagesOverStoreDefault(t *testing.T) {
+	f := newBuilderFake(t)
+	// Store's default locale is "en", while the builder catalogue's base is "el"
+	// with overlay ["en"]. Draft settings must still use "el" and i18n "en".
+	enTenant := acme()
+	enTenant.DefaultLocale = "en"
+	enTenant.AvailableLocales = []string{"en", "el"}
+	session := connect(t, stack(f.serve(t), enTenant))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	raw, _ := json.Marshal(res.StructuredContent)
+	var outline PageOutlineOut
+	require.NoError(t, json.Unmarshal(raw, &outline))
+	assert.Equal(t, "el", outline.DefaultLanguage)
+	assert.Equal(t, []string{"el", "en"}, outline.Languages)
+	require.Len(t, outline.Sections, 2)
+	assert.Equal(t, "Καλώς ήρθατε", outline.Sections[0].Texts["/heading"]["el"].Text)
+	assert.Equal(t, "Welcome", outline.Sections[0].Texts["/heading"]["en"].Text)
+
+	// set_texts writes base ("el") into draft settings and overlay ("en") into i18n.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_texts",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1",
+			"texts": map[string]any{
+				"/heading": map[string]any{"el": "Βασικό", "en": "Overlay"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	var putBody struct {
+		Draft struct {
+			Sections map[string]struct {
+				Settings map[string]any `json:"settings"`
+			} `json:"sections"`
+		} `json:"draft"`
+		I18n map[string]map[string]map[string]any `json:"i18n"`
+	}
+	for _, req := range f.recorded() {
+		if req.Method == http.MethodPut {
+			require.NoError(t, json.Unmarshal([]byte(req.Body), &putBody))
+		}
+	}
+	assert.Equal(t, "Βασικό", putBody.Draft.Sections["hero_1"].Settings["heading"])
+	assert.Equal(t, "Overlay", putBody.I18n["en"]["hero_1"]["/heading"])
+	_, hasBaseOverlay := putBody.I18n["el"]
+	assert.False(t, hasBaseOverlay)
+
+	// A language in neither base nor overlays is refused invalid without PUT.
+	beforePuts := f.putCalls.Load()
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_texts",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1",
+			"texts": map[string]any{"/heading": map[string]any{"fr": "Bonjour"}},
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.Equal(t, beforePuts, f.putCalls.Load())
+}
+
+func TestSetThemeRefusesPrimaryChangeWithoutActionShades(t *testing.T) {
+	f := newBuilderFake(t)
+
+	// Remove actionShades from the catalogue's theme documentKind.
+	var catDoc map[string]any
+	require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+	delete(catDoc["catalogue"].(map[string]any)["documentKinds"].(map[string]any)["theme"].(map[string]any), "actionShades")
+	var err error
+	f.catBody, err = json.Marshal(catDoc)
+	require.NoError(t, err)
+
+	// Set actionLinked: true on light scheme.
+	var themeDoc map[string]any
+	require.NoError(t, json.Unmarshal(f.themeBody, &themeDoc))
+	themeDoc["draft"].(map[string]any)["settings"].(map[string]any)["colors"].(map[string]any)["light"].(map[string]any)["actionLinked"] = true
+	f.themeBody, err = json.Marshal(themeDoc)
+	require.NoError(t, err)
+
+	session := connect(t, stack(f.serve(t), acme()))
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 2,
+			"light":    map[string]any{"primary": "#2b7fff"},
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.Equal(t, "the storefront this store runs does not say which shade its action colour takes; update the storefront", e.Hint)
+	assert.Zero(t, f.putCalls.Load(), "must not save a stale action colour")
+}
+
+func TestBuilderChecksNeverFailOpen(t *testing.T) {
+	t.Run("broken_schema_fails_closed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		var catDoc map[string]any
+		require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+		blocks := catDoc["catalogue"].(map[string]any)["blocks"].([]any)
+		for _, raw := range blocks {
+			b := raw.(map[string]any)
+			if b["type"] == "hero_banner" {
+				// Invalid JSON Schema: "type" must be a string or array of valid types.
+				b["schema"] = map[string]any{"type": "not-a-json-schema-type"}
+			}
+		}
+		var err error
+		f.catBody, err = json.Marshal(catDoc)
+		require.NoError(t, err)
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "update_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "hero_1",
+				"settings": map[string]any{"surface": "muted"},
+			},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("missing_theme_root_fails_closed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		var catDoc map[string]any
+		require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+		delete(catDoc["catalogue"].(map[string]any)["documentKinds"].(map[string]any), "theme")
+		var err error
+		f.catBody, err = json.Marshal(catDoc)
+		require.NoError(t, err)
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "set_theme",
+			Arguments: map[string]any{"revision": 2, "radius": "0.5rem"},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("unknown_node_type_fails_closed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		var catDoc map[string]any
+		require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+		blocks := catDoc["catalogue"].(map[string]any)["blocks"].([]any)
+		filtered := make([]any, 0, len(blocks))
+		for _, raw := range blocks {
+			if raw.(map[string]any)["type"] != "hero_banner" {
+				filtered = append(filtered, raw)
+			}
+		}
+		catDoc["catalogue"].(map[string]any)["blocks"] = filtered
+		var err error
+		f.catBody, err = json.Marshal(catDoc)
+		require.NoError(t, err)
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "update_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "hero_1",
+				"settings": map[string]any{"heading": "bypass attempt"},
+			},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("invalid_block_schema_decode_fails_closed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		var catDoc map[string]any
+		require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+		blocks := catDoc["catalogue"].(map[string]any)["blocks"].([]any)
+		for _, raw := range blocks {
+			b := raw.(map[string]any)
+			if b["type"] == "hero_banner" {
+				// Not a JSON object, so decoding into map[string]any fails.
+				b["schema"] = "not-an-object"
+			}
+		}
+		var err error
+		f.catBody, err = json.Marshal(catDoc)
+		require.NoError(t, err)
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "get_block",
+			Arguments: map[string]any{"type": "hero_banner"},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+	})
+}
+
+func TestListPagesFollowsPaginationAndCaps(t *testing.T) {
+	t.Run("follows_all_pages", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.docsHandler = func(r *http.Request) []byte {
+			p, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			if p <= 1 {
+				return []byte(`{"count":2,"totalPages":2,"results":[` +
+					`{"key":"page:one","kind":"page","draftRevision":1,` +
+					`"updatedAt":"2026-11-28T10:00:00Z","updatedBy":null,` +
+					`"publishedVersion":1,"hasUnpublishedChanges":false}]}`)
+			}
+			return []byte(`{"count":2,"totalPages":2,"results":[` +
+				`{"key":"page:two","kind":"page","draftRevision":2,` +
+				`"updatedAt":"2026-11-28T10:01:00Z","updatedBy":null,` +
+				`"publishedVersion":null,"hasUnpublishedChanges":true}]}`)
+		}
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_pages"})
+		require.NoError(t, err)
+		require.False(t, res.IsError)
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out ListPagesOut
+		require.NoError(t, json.Unmarshal(raw, &out))
+		assert.False(t, out.Truncated)
+		require.Len(t, out.Pages, 2)
+		assert.Equal(t, "page:one", out.Pages[0].Key)
+		assert.Equal(t, "page:two", out.Pages[1].Key)
+	})
+
+	t.Run("caps_and_marks_truncated", func(t *testing.T) {
+		f := newBuilderFake(t)
+		totalPages := listPagesMaxPages + 3
+		f.docsHandler = func(r *http.Request) []byte {
+			p, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			return []byte(fmt.Sprintf(
+				`{"count":%d,"totalPages":%d,"results":[`+
+					`{"key":"page:p%d","kind":"page","draftRevision":1,`+
+					`"updatedAt":"2026-11-28T10:00:00Z","updatedBy":null,`+
+					`"publishedVersion":1,"hasUnpublishedChanges":false}]}`,
+				totalPages, totalPages, p))
+		}
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_pages"})
+		require.NoError(t, err)
+		require.False(t, res.IsError)
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out ListPagesOut
+		require.NoError(t, json.Unmarshal(raw, &out))
+		assert.True(t, out.Truncated)
+		assert.Len(t, out.Pages, listPagesMaxPages)
+	})
 }
