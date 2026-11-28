@@ -1,0 +1,236 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+)
+
+type fakeBudgetClient struct {
+	usageFn  func(ctx context.Context, schema string) (django.AIBudget, error)
+	reportFn func(ctx context.Context, report django.AIUsageReport) (django.AIBudget, error)
+
+	usageCalls  int
+	reportCalls int
+	lastReport  django.AIUsageReport
+}
+
+func (f *fakeBudgetClient) AIUsage(
+	ctx context.Context, schema string,
+) (django.AIBudget, error) {
+	f.usageCalls++
+	return f.usageFn(ctx, schema)
+}
+
+func (f *fakeBudgetClient) ReportAIUsage(
+	ctx context.Context, report django.AIUsageReport,
+) (django.AIBudget, error) {
+	f.reportCalls++
+	f.lastReport = report
+	return f.reportFn(ctx, report)
+}
+
+// fakeRedis answers GET and SET through a go-redis hook, matching
+// internal/tenant/fakeredis_test.go so unit tests need no Redis server.
+type fakeRedis struct {
+	t      *testing.T
+	mu     sync.Mutex
+	kv     map[string]fakeRedisEntry
+	getErr error
+}
+
+type fakeRedisEntry struct {
+	val string
+	ttl time.Duration
+}
+
+func newFakeRedis(t *testing.T) *fakeRedis {
+	t.Helper()
+	return &fakeRedis{t: t, kv: make(map[string]fakeRedisEntry)}
+}
+
+func (f *fakeRedis) client() *redis.Client {
+	rdb := redis.NewClient(&redis.Options{
+		Dialer: func(context.Context, string, string) (net.Conn, error) {
+			f.t.Error("fakeRedis: command reached the network")
+			return nil, net.ErrClosed
+		},
+	})
+	rdb.AddHook(f)
+	f.t.Cleanup(func() { _ = rdb.Close() })
+	return rdb
+}
+
+func (f *fakeRedis) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (f *fakeRedis) ProcessPipelineHook(
+	next redis.ProcessPipelineHook,
+) redis.ProcessPipelineHook {
+	return next
+}
+
+func (f *fakeRedis) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		switch cmd.Name() {
+		case "get":
+			f.mu.Lock()
+			err := f.getErr
+			f.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			c := cmd.(*redis.StringCmd)
+			key := args[1].(string)
+			f.mu.Lock()
+			e, ok := f.kv[key]
+			f.mu.Unlock()
+			if !ok {
+				return redis.Nil
+			}
+			c.SetVal(e.val)
+			return nil
+		case "set":
+			c := cmd.(*redis.StatusCmd)
+			key := args[1].(string)
+			val := fmt.Sprint(args[2])
+			n := args[4].(int64)
+			var ttl time.Duration
+			switch args[3] {
+			case "ex":
+				ttl = time.Duration(n) * time.Second
+			case "px":
+				ttl = time.Duration(n) * time.Millisecond
+			default:
+				return fmt.Errorf("unexpected SET option %v", args[3])
+			}
+			f.mu.Lock()
+			f.kv[key] = fakeRedisEntry{val: val, ttl: ttl}
+			f.mu.Unlock()
+			c.SetVal("OK")
+			return nil
+		default:
+			return fmt.Errorf("fakeRedis: unsupported command %q", cmd.Name())
+		}
+	}
+}
+
+func TestBudgetAllowCacheHitAndMiss(t *testing.T) {
+	fr := newFakeRedis(t)
+	dj := &fakeBudgetClient{
+		usageFn: func(_ context.Context, schema string) (django.AIBudget, error) {
+			assert.Equal(t, "demostore", schema)
+			return django.AIBudget{MonthTokens: 100, Exhausted: false}, nil
+		},
+	}
+	b := NewBudget(fr.client(), dj, time.Minute)
+
+	// Miss -> asks Django and caches "ok".
+	allowed, err := b.Allow(t.Context(), "demostore")
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	assert.Equal(t, 1, dj.usageCalls)
+	assert.Equal(t, fakeRedisEntry{val: budgetOK, ttl: time.Minute},
+		fr.kv["ag:demostore:ai:budget"])
+
+	// Hit -> does not call Django again.
+	allowed, err = b.Allow(t.Context(), "demostore")
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	assert.Equal(t, 1, dj.usageCalls)
+}
+
+func TestBudgetAllowExhausted(t *testing.T) {
+	fr := newFakeRedis(t)
+	dj := &fakeBudgetClient{
+		usageFn: func(context.Context, string) (django.AIBudget, error) {
+			return django.AIBudget{MonthTokens: 50000, Exhausted: true}, nil
+		},
+	}
+	b := NewBudget(fr.client(), dj, 30*time.Second)
+
+	allowed, err := b.Allow(t.Context(), "demostore")
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.Equal(t, fakeRedisEntry{val: budgetExhausted, ttl: 30 * time.Second},
+		fr.kv["ag:demostore:ai:budget"])
+
+	// Cached exhausted hit returns false without calling Django again.
+	allowed, err = b.Allow(t.Context(), "demostore")
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.Equal(t, 1, dj.usageCalls)
+}
+
+func TestBudgetAllowErrorsFailClosed(t *testing.T) {
+	t.Run("django error", func(t *testing.T) {
+		fr := newFakeRedis(t)
+		dj := &fakeBudgetClient{
+			usageFn: func(context.Context, string) (django.AIBudget, error) {
+				return django.AIBudget{}, errors.New("django down")
+			},
+		}
+		b := NewBudget(fr.client(), dj, time.Minute)
+
+		allowed, err := b.Allow(t.Context(), "demostore")
+		require.Error(t, err)
+		assert.False(t, allowed)
+		assert.Empty(t, fr.kv)
+	})
+
+	t.Run("redis error", func(t *testing.T) {
+		fr := newFakeRedis(t)
+		fr.getErr = errors.New("redis down")
+		dj := &fakeBudgetClient{
+			usageFn: func(context.Context, string) (django.AIBudget, error) {
+				t.Fatal("Django must not be called on a Redis error")
+				return django.AIBudget{}, nil
+			},
+		}
+		b := NewBudget(fr.client(), dj, time.Minute)
+
+		allowed, err := b.Allow(t.Context(), "demostore")
+		require.Error(t, err)
+		assert.False(t, allowed)
+	})
+}
+
+func TestBudgetRecordSetsRedisAndSkipsZeroUsage(t *testing.T) {
+	fr := newFakeRedis(t)
+	dj := &fakeBudgetClient{
+		reportFn: func(_ context.Context, r django.AIUsageReport) (django.AIBudget, error) {
+			return django.AIBudget{MonthTokens: 50000, Exhausted: true}, nil
+		},
+	}
+	b := NewBudget(fr.client(), dj, 45*time.Second)
+
+	// Zero usage does nothing: no Django POST, no Redis write.
+	require.NoError(t, b.Record(t.Context(), "demostore", FeatureChat,
+		"gemini-3.5-flash-lite", Usage{}))
+	assert.Equal(t, 0, dj.reportCalls)
+	assert.Empty(t, fr.kv)
+
+	// Non-zero usage POSTs to Django and updates Redis from the answer.
+	require.NoError(t, b.Record(t.Context(), "demostore", FeatureChat,
+		"gemini-3.5-flash-lite", Usage{PromptTokens: 120, CompletionTokens: 45, TotalTokens: 165}))
+	assert.Equal(t, 1, dj.reportCalls)
+	assert.Equal(t, django.AIUsageReport{
+		SchemaName:   "demostore",
+		Feature:      FeatureChat,
+		Model:        "gemini-3.5-flash-lite",
+		InputTokens:  120,
+		OutputTokens: 45,
+	}, dj.lastReport)
+	assert.Equal(t, fakeRedisEntry{val: budgetExhausted, ttl: 45 * time.Second},
+		fr.kv["ag:demostore:ai:budget"])
+}

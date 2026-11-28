@@ -29,7 +29,9 @@ Loads when working on the environment configuration. The code wins over this pag
   `UPSTREAM_TIMEOUT` or more, since every attempt of a completion's
   order shares that one timeout (`checkout.OrderRetry`); any numeric
   setting at zero or below (among them
-  `UCP_SIGNATURE_MAX_AGE`, 5m, and `UCP_SIGNATURE_CLOCK_SKEW`, 1m: the
+  `AI_BUDGET_CHECK_TTL`, 60s: how long Redis caches a store's monthly AI
+  token budget status from Django; `UCP_SIGNATURE_MAX_AGE`, 5m, and
+  `UCP_SIGNATURE_CLOCK_SKEW`, 1m: the
   window a platform's request signature's `created` and `expires` are
   held to, when it carries them). `ENV`
   (production | staging | development | test) is folded into

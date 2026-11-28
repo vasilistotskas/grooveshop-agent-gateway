@@ -99,6 +99,22 @@ func fakeDjangoMux(t *testing.T) http.Handler {
 			}
 			serveFixture(t, w, "tenant_resolve_demostore.json")
 		})
+	mux.HandleFunc("GET /api/v1/tenant/ai-usage",
+		func(w http.ResponseWriter, r *http.Request) {
+			got := r.Header.Get("X-Internal-Token")
+			if got != "test-secret" && got != internalSecret {
+				t.Errorf("tenant/ai-usage missing internal token, got %q", got)
+			}
+			serveFixture(t, w, "tenant_ai_usage_unlimited.json")
+		})
+	mux.HandleFunc("POST /api/v1/tenant/ai-usage",
+		func(w http.ResponseWriter, r *http.Request) {
+			got := r.Header.Get("X-Internal-Token")
+			if got != "test-secret" && got != internalSecret {
+				t.Errorf("tenant/ai-usage missing internal token, got %q", got)
+			}
+			serveFixture(t, w, "tenant_ai_usage_unlimited.json")
+		})
 	route := func(pattern, fixture string) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
 			serveFixture(t, w, fixture)

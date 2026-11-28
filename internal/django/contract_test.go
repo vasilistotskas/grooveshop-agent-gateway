@@ -81,6 +81,23 @@ var djangoContract = []contractCall{
 		},
 	},
 	{
+		fn: "AIUsage", method: http.MethodGet,
+		path: "/tenant/ai-usage", status: http.StatusOK,
+		query: []contractParam{{"schemaName", true}},
+		out:   reflect.TypeFor[AIBudget](),
+		names: map[string]string{"AIBudget": "TenantAIUsage"},
+	},
+	{
+		fn: "ReportAIUsage", method: http.MethodPost,
+		path: "/tenant/ai-usage", status: http.StatusOK,
+		body: reflect.TypeFor[AIUsageReport](),
+		out:  reflect.TypeFor[AIBudget](),
+		names: map[string]string{
+			"AIUsageReport": "TenantAIUsageReportRequest",
+			"AIBudget":      "TenantAIUsage",
+		},
+	},
+	{
 		fn: "AgentMe", method: http.MethodGet,
 		path: "/agent/me", status: http.StatusOK,
 		out:   reflect.TypeFor[AgentProfile](),

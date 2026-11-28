@@ -2968,6 +2968,52 @@
         ],
         "type": "object"
       },
+      "TenantAIUsage": {
+        "properties": {
+          "exhausted": {
+            "type": "boolean"
+          },
+          "monthTokens": {
+            "type": "integer"
+          },
+          "monthlyTokenBudget": {
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exhausted",
+          "monthTokens"
+        ],
+        "type": "object"
+      },
+      "TenantAIUsageReportRequest": {
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "schemaName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "inputTokens",
+          "model",
+          "outputTokens",
+          "schemaName"
+        ],
+        "type": "object"
+      },
       "TenantConfig": {
         "properties": {
           "agentCommerceEnabled": {
@@ -4503,6 +4549,58 @@
           }
         },
         "summary": "django.Client.ShippingOptions"
+      }
+    },
+    "/api/v1/tenant/ai-usage": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "schemaName",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAIUsage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.AIUsage"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantAIUsageReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAIUsage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.ReportAIUsage"
       }
     },
     "/api/v1/tenant/resolve": {

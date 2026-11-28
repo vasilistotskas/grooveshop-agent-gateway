@@ -179,6 +179,9 @@ type Config struct {
 	ChatVisitorTurnsPerDay int
 	ConversationTTL        time.Duration
 	ChatMaxMessageLen      int
+	// AIBudgetCheckTTL is how long Redis caches a store's monthly AI
+	// token budget status (ok or exhausted) from Django.
+	AIBudgetCheckTTL time.Duration
 }
 
 // Load reads the environment and fails fast on missing or malformed
@@ -282,6 +285,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.ConversationTTL, err = positiveOr("CHAT_CONVERSATION_TTL", 24*time.Hour, time.ParseDuration); err != nil {
+		return Config{}, err
+	}
+	if cfg.AIBudgetCheckTTL, err = positiveOr("AI_BUDGET_CHECK_TTL", time.Minute, time.ParseDuration); err != nil {
 		return Config{}, err
 	}
 	if cfg.FeedFreshTTL, err = positiveOr("FEED_FRESH_TTL", 6*time.Hour, time.ParseDuration); err != nil {

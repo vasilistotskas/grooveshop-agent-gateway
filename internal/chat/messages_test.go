@@ -54,7 +54,7 @@ func TestMessageFor(t *testing.T) {
 func TestMessageTablesComplete(t *testing.T) {
 	keys := []string{
 		msgRefusal, msgChatDisabled, msgTurnFailed, msgRateLimited,
-		msgTurnIncomplete,
+		msgTurnIncomplete, msgAIPaused,
 	}
 	for lang, table := range messages {
 		for _, key := range keys {

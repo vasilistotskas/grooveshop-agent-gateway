@@ -200,6 +200,7 @@ func chatGatewayHandler(
 
 		ChatStoreTurnsPerHour:  1000,
 		ChatVisitorTurnsPerDay: 1000,
+		AIBudgetCheckTTL:       time.Minute,
 	}
 	for _, apply := range tune {
 		apply(&cfg)

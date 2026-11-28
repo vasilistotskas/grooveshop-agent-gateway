@@ -329,6 +329,19 @@ func TestDecodeTenantAvailableLocales(t *testing.T) {
 	assert.False(t, c.Serves("de"))
 }
 
+func TestDecodeAIBudget(t *testing.T) {
+	capped := decodeFixture[AIBudget](t, "tenant_ai_usage_budget.json")
+	assert.Equal(t, int64(1234), capped.MonthTokens)
+	require.NotNil(t, capped.MonthlyTokenBudget)
+	assert.Equal(t, int64(50000), *capped.MonthlyTokenBudget)
+	assert.False(t, capped.Exhausted)
+
+	unlimited := decodeFixture[AIBudget](t, "tenant_ai_usage_unlimited.json")
+	assert.Equal(t, int64(1234), unlimited.MonthTokens)
+	assert.Nil(t, unlimited.MonthlyTokenBudget)
+	assert.False(t, unlimited.Exhausted)
+}
+
 // Django's Product.category is SET_NULL: a product whose category was
 // deleted arrives with `"category":null` in the detail, every cart line and
 // every order line, and must decode as "no category", never as category 0.

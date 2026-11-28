@@ -97,7 +97,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/server` | Mux assembly; new route groups register here | `httpmw-obs.md`, `acp.md` |
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
 | `internal/adminmcp` | `/mcp/admin`, the store's own team, read only | `adminmcp.md` |
-| `internal/ai` | Shared OpenAI-compatible model client; calls each store's own provider, model and API key from `TenantConfig.AIProfile` | |
+| `internal/ai` | Shared OpenAI-compatible model client and per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
@@ -324,8 +324,9 @@ not serve. The rule and how to split a change are in
   ACP disabled — every bearer gets 401 from `/acp/*`. `/mcp/admin` is
   not behind the agent-commerce gate: its own gate is the store's
   `staffAiAccess` feature (`.claude/rules/adminmcp.md`).
-- Chat spend is bounded in three layers (Traefik, the gateway's
-  per-(host, client) limiter and a Redis turn quota), and a turn by its
+- Chat spend is bounded in four layers (Traefik, the gateway's
+  per-(host, client) limiter, a Redis turn quota, and the store's
+  monthly AI token budget recorded in Django), and a turn by its
   own limits: `.claude/rules/chat-sse-contract.md`.
 - Infra repo: manifests under `manifests/app-constructs/grooveshop/base/`,
   path rules on the storefront ingress.
