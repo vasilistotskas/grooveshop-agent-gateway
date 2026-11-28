@@ -46,18 +46,19 @@ type contractCall struct {
 	path   string // request.path: relative to djangoAPIPrefix, templated
 	// status is the success status Django documents; 0 when it documents
 	// none (the gateway then discards the body anyway).
-	status int
-	query  []contractParam
-	body   reflect.Type // nil: no request body
-	out    reflect.Type // nil: response body discarded
+	status  int
+	query   []contractParam
+	headers []contractParam
+	body    reflect.Type // nil: no request body
+	out     reflect.Type // nil: response body discarded
 	// names maps a Go type (generic arguments dropped) to the component
 	// name Django's schema.yml gives that shape, so the contract and
 	// schema.yml read alike. Types not named here are inlined.
 	names map[string]string
 }
 
-// contractParam is a query parameter; required means the call sends it
-// every time.
+// contractParam is a query or header parameter; required means the call
+// sends it every time.
 type contractParam struct {
 	name     string
 	required bool
@@ -206,8 +207,10 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderDocuments", method: http.MethodGet,
 		path: "/builder/documents", status: http.StatusOK,
-		query: []contractParam{{"kind", false}, {"pageSize", false}},
-		out:   reflect.TypeFor[Page[BuilderDocumentSummary]](),
+		query: []contractParam{
+			{"kind", false}, {"page", false}, {"pageSize", false},
+		},
+		out: reflect.TypeFor[Page[BuilderDocumentSummary]](),
 		names: map[string]string{
 			"Page":                   "PaginatedDocumentListList",
 			"BuilderDocumentSummary": "DocumentList",
@@ -224,8 +227,9 @@ var djangoContract = []contractCall{
 	{
 		fn: "SaveBuilderDraft", method: http.MethodPut,
 		path: "/builder/documents/{key}/draft", status: http.StatusOK,
-		body: reflect.TypeFor[BuilderDraftWrite](),
-		out:  reflect.TypeFor[BuilderDocumentDetail](),
+		headers: []contractParam{{"If-Match", true}},
+		body:    reflect.TypeFor[BuilderDraftWrite](),
+		out:     reflect.TypeFor[BuilderDocumentDetail](),
 		names: map[string]string{
 			"BuilderDraftWrite":     "DraftWriteRequest",
 			"BuilderDocumentDetail": "DocumentDetail",
@@ -243,9 +247,10 @@ var djangoContract = []contractCall{
 	},
 	{
 		fn: "RestoreBuilderVersion", method: http.MethodPost,
-		path:   "/builder/documents/{key}/versions/{number}/restore",
-		status: http.StatusOK,
-		out:    reflect.TypeFor[BuilderDocumentDetail](),
+		path:    "/builder/documents/{key}/versions/{number}/restore",
+		status:  http.StatusOK,
+		headers: []contractParam{{"If-Match", true}},
+		out:     reflect.TypeFor[BuilderDocumentDetail](),
 		names: map[string]string{
 			"BuilderDocumentDetail": "DocumentDetail",
 		},
@@ -255,8 +260,9 @@ var djangoContract = []contractCall{
 		path: "/builder/catalogue", status: http.StatusOK,
 		out: reflect.TypeFor[BuilderCatalogue](),
 		names: map[string]string{
-			"BuilderCatalogue":       "BuilderCatalogue",
-			"BuilderCatalogueLimits": "CatalogueLimits",
+			"BuilderCatalogue":          "BuilderCatalogue",
+			"BuilderCatalogueLimits":    "CatalogueLimits",
+			"BuilderCatalogueLanguages": "CatalogueLanguages",
 		},
 	},
 	{
@@ -639,6 +645,9 @@ func buildContract(t *testing.T) []byte {
 		for _, q := range c.query {
 			params = append(params, parameter(q.name, "query", q.required))
 		}
+		for _, h := range c.headers {
+			params = append(params, parameter(h.name, "header", h.required))
+		}
 		if len(params) > 0 {
 			op["parameters"] = params
 		}
@@ -920,14 +929,18 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 			continue
 		}
 		want := observedCall{
-			method: c.method,
-			path:   c.path,
-			body:   goTypeString(c.body),
-			out:    goTypeString(c.out),
-			query:  map[string]bool{},
+			method:  c.method,
+			path:    c.path,
+			body:    goTypeString(c.body),
+			out:     goTypeString(c.out),
+			query:   map[string]bool{},
+			headers: map[string]bool{},
 		}
 		for _, q := range c.query {
 			want.query[q.name] = q.required
+		}
+		for _, h := range c.headers {
+			want.headers[h.name] = h.required
 		}
 		assert.Equalf(t, want, obs, "Client.%s: registry entry differs "+
 			"from the call in the code", c.fn)

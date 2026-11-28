@@ -322,12 +322,16 @@
             ],
             "type": "object"
           },
+          "languages": {
+            "$ref": "#/components/schemas/CatalogueLanguages"
+          },
           "limits": {
             "$ref": "#/components/schemas/CatalogueLimits"
           }
         },
         "required": [
           "catalogue",
+          "languages",
           "limits"
         ],
         "type": "object"
@@ -939,6 +943,24 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "CatalogueLanguages": {
+        "properties": {
+          "base": {
+            "type": "string"
+          },
+          "overlays": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "base",
+          "overlays"
+        ],
         "type": "object"
       },
       "CatalogueLimits": {
@@ -4057,6 +4079,14 @@
           },
           {
             "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "pageSize",
             "required": false,
             "schema": {
@@ -4112,6 +4142,14 @@
           {
             "in": "path",
             "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -4192,6 +4230,14 @@
           {
             "in": "path",
             "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"

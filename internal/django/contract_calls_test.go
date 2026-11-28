@@ -21,6 +21,19 @@ type observedCall struct {
 	out    string // Go type decoded into, "" when absent
 	// query maps each query parameter set to whether every call sends it.
 	query map[string]bool
+	// headers maps each non-transport request header set to whether every
+	// call sends it.
+	headers map[string]bool
+}
+
+// transportHeaders are auth and cart-routing headers carried outside the
+// per-endpoint OpenAPI parameter list.
+var transportHeaders = map[string]bool{
+	"Authorization":      true,
+	"X-Internal-Token":   true,
+	"X-Internal-Gateway": true,
+	"X-Cart-Id":          true,
+	"X-Cart-Token":       true,
 }
 
 // observeClientCalls reads this package's source and returns, per Client
@@ -134,6 +147,7 @@ func (o callObserver) djangoCall(call *ast.CallExpr) (observedCall, bool) {
 		o.fatalf("pass the request as a request{…} literal")
 	}
 	c.query = map[string]bool{}
+	c.headers = map[string]bool{}
 	for _, e := range req.Elts {
 		kv := e.(*ast.KeyValueExpr)
 		switch kv.Key.(*ast.Ident).Name {
@@ -145,6 +159,8 @@ func (o callObserver) djangoCall(call *ast.CallExpr) (observedCall, bool) {
 			c.out = o.typeOf(kv.Value)
 		case "query":
 			o.queryParams(kv.Value, c.query)
+		case "headers":
+			o.headerParams(kv.Value, c.headers, map[string]bool{})
 		}
 	}
 	return c, true
@@ -267,5 +283,99 @@ func (o callObserver) valuesKeys(
 	for _, e := range lit.Elts {
 		key := o.stringLit(e.(*ast.KeyValueExpr).Key, "a query key")
 		into[key] = into[key] || always
+	}
+}
+
+// headerParams collects the non-transport keys of the request.headers map a
+// call sends: a literal, a local built in the method, or one returned by a
+// helper function.
+func (o callObserver) headerParams(
+	e ast.Expr, into map[string]bool, seen map[string]bool,
+) {
+	switch e := e.(type) {
+	case *ast.CompositeLit:
+		o.headerMapKeys(e, true, into)
+	case *ast.Ident:
+		o.scanHeaderBody(o.fn.Body, true, into, seen)
+	case *ast.CallExpr:
+		name := callName(e.Fun)
+		helper := o.funcs[name]
+		if helper == nil {
+			o.fatalf("cannot follow header helper %s", types.ExprString(e))
+		}
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		o.scanHeaderBody(helper.Body, true, into, seen)
+	default:
+		o.fatalf("cannot read headers %s", types.ExprString(e))
+	}
+}
+
+func callName(fun ast.Expr) string {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return f.Name
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	default:
+		return ""
+	}
+}
+
+func (o callObserver) scanHeaderBody(
+	body *ast.BlockStmt, outerAlways bool,
+	into map[string]bool, seen map[string]bool,
+) {
+	for _, stmt := range body.List {
+		always := outerAlways
+		switch stmt.(type) {
+		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt,
+			*ast.TypeSwitchStmt, *ast.SelectStmt, *ast.BlockStmt:
+			always = false
+		}
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CompositeLit:
+				if types.ExprString(n.Type) == "map[string]string" {
+					o.headerMapKeys(n, always, into)
+				}
+			case *ast.AssignStmt:
+				for _, lhs := range n.Lhs {
+					idx, ok := lhs.(*ast.IndexExpr)
+					if !ok {
+						continue
+					}
+					if lit, ok := idx.Index.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						key := o.stringLit(lit, "a header key")
+						if !transportHeaders[key] {
+							into[key] = into[key] || always
+						}
+					}
+				}
+			case *ast.CallExpr:
+				name := callName(n.Fun)
+				if name == "get" || name == "send" || name == "do" {
+					return false
+				}
+				if helper := o.funcs[name]; helper != nil && !seen[name] {
+					seen[name] = true
+					o.scanHeaderBody(helper.Body, always, into, seen)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func (o callObserver) headerMapKeys(
+	lit *ast.CompositeLit, always bool, into map[string]bool,
+) {
+	for _, e := range lit.Elts {
+		key := o.stringLit(e.(*ast.KeyValueExpr).Key, "a header key")
+		if !transportHeaders[key] {
+			into[key] = into[key] || always
+		}
 	}
 }

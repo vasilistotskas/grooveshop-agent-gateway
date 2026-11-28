@@ -1658,5 +1658,11 @@
     "maxBlocksPerNode": 30,
     "maxDepth": 4,
     "maxDocumentBytes": 524288
+  },
+  "languages": {
+    "base": "el",
+    "overlays": [
+      "en"
+    ]
   }
 }

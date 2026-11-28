@@ -87,10 +87,19 @@ type BuilderCataloguePayload struct {
 	Templates     []string          `json:"templates" contract:"undocumented"`
 }
 
+// BuilderCatalogueLanguages are the draft text languages from
+// GET /builder/catalogue: draft settings are written in Base and its i18n
+// overlay holds only Overlays, whatever the store's own default locale.
+type BuilderCatalogueLanguages struct {
+	Base     string   `json:"base"`
+	Overlays []string `json:"overlays"`
+}
+
 // BuilderCatalogue is the response of GET /builder/catalogue.
 type BuilderCatalogue struct {
-	Catalogue BuilderCataloguePayload `json:"catalogue"`
-	Limits    BuilderCatalogueLimits  `json:"limits"`
+	Catalogue BuilderCataloguePayload   `json:"catalogue"`
+	Limits    BuilderCatalogueLimits    `json:"limits"`
+	Languages BuilderCatalogueLanguages `json:"languages"`
 }
 
 // BuilderProblem is one validation or publish-check issue from Django.
@@ -212,11 +221,14 @@ func builderIfMatchHeaders(token string, revision int64) map[string]string {
 }
 
 func (c *Client) BuilderDocuments(
-	ctx context.Context, host, lang, token, kind string, pageSize int,
+	ctx context.Context, host, lang, token, kind string, page, pageSize int,
 ) (*Page[BuilderDocumentSummary], error) {
 	q := url.Values{}
 	if kind != "" {
 		q.Set("kind", kind)
+	}
+	if page > 0 {
+		q.Set("page", strconv.Itoa(page))
 	}
 	if pageSize > 0 {
 		q.Set("pageSize", strconv.Itoa(pageSize))
