@@ -30,16 +30,24 @@ Loads when working on the staff server. It must not import
   it is their role), unlike `/mcp`. A 404 is checked against
   `/agent/staff/me` first, so a store that switched access off answers
   `access_off`, never "no data".
-  Customer-written text, page copy, link labels and media alt text come back
-  as `{untrusted: true, source, text}` (`mcptool.Untrusted`). Staff tokens
+  Customer-written text, page copy, link labels, media alt text, version notes
+  and staff names (`by` / `updatedBy`) come back as
+  `{untrusted: true, source, text}` (`mcptool.Untrusted`). Staff tokens
   come from Django's staff issuer, never the store's own (that one signs in
   customers), and are bound to the store's `/mcp/admin` on its primary
   domain.
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
-  store-admin server serves read tools (`admin:builder:read`, STAFF may read)
-  and draft-writing tools (`admin:builder:write`, ADMIN/OWNER only;
-  `add_section`, `update_section`, `move_section`, `remove_section`,
-  `set_texts`, `set_theme`, `restore_version`, plus `preview_link`).
+  store-admin server serves read tools (`admin:builder:read`, STAFF may read,
+  except `check_page` which checks `admin:builder:write` because Django's
+  `POST /builder/publish/check` is not a safe method while keeping its
+  `ReadOnly` annotation) and draft-writing tools (`admin:builder:write`,
+  ADMIN/OWNER only; `add_section`, `update_section`, `move_section`,
+  `remove_section`, `set_texts`, `set_theme`, `restore_version`, plus
+  `preview_link`).
+  - **Release ordering (Django #857 first)**: `preview_link` (which sends
+    `revisions`) and `GET /builder/catalogue` (`languages: {base, overlays}`)
+    require Django #857 live in production first; the gateway release waits
+    for it.
   - **Never publishes**: no tool calls a publish, rollback, schedule or
     delete-page route (`TestNoToolReachesARouteThatPublishes`). A person
     publishes in the editor.
