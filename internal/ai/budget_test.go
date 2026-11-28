@@ -267,3 +267,24 @@ func TestBudgetAllowNeverReplacesAFresherReportAnswer(t *testing.T) {
 	defer fr.mu.Unlock()
 	assert.Equal(t, budgetExhausted, fr.kv[key].val)
 }
+
+func TestBudgetAnOlderOkNeverReopensAnExhaustedStore(t *testing.T) {
+	fr := newFakeRedis(t)
+	answers := []bool{true, false} // newer report first, the older one lands last
+	dj := &fakeBudgetClient{
+		reportFn: func(context.Context, django.AIUsageReport) (django.AIBudget, error) {
+			exhausted := answers[0]
+			answers = answers[1:]
+			return django.AIBudget{Exhausted: exhausted}, nil
+		},
+	}
+	b := NewBudget(fr.client(), dj, time.Minute)
+	usage := Usage{PromptTokens: 10, CompletionTokens: 5}
+
+	require.NoError(t, b.Record(t.Context(), "acme", FeatureChat, "m", usage))
+	require.NoError(t, b.Record(t.Context(), "acme", FeatureChat, "m", usage))
+
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	assert.Equal(t, budgetExhausted, fr.kv[budgetKey("acme")].val)
+}

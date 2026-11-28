@@ -42,11 +42,17 @@ func budgetKey(schema string) string {
 	return "ag:" + schema + ":ai:budget"
 }
 
-func budgetValue(exhausted bool) string {
+// store caches Django's answer for the TTL. "exhausted" always wins
+// until it expires: it is written over anything, while "ok" is written
+// only where no answer is cached (SET NX), so an older "ok" (a cache fill
+// that asked Django before a report crossed the budget, or a report that
+// finished out of order) never reopens a store Django has refused. A
+// raised budget or a new month takes effect when the entry expires.
+func (b *Budget) store(ctx context.Context, schema string, exhausted bool) error {
 	if exhausted {
-		return budgetExhausted
+		return b.rdb.Set(ctx, budgetKey(schema), budgetExhausted, b.ttl).Err()
 	}
-	return budgetOK
+	return b.rdb.SetNX(ctx, budgetKey(schema), budgetOK, b.ttl).Err()
 }
 
 // Allow reports whether the store still has monthly AI token budget left.
@@ -68,10 +74,7 @@ func (b *Budget) Allow(ctx context.Context, schema string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// NX: a report's post-write answer (Record) may have landed while
-	// Django was asked; it is the fresher one and must not be replaced.
-	if err := b.rdb.SetNX(ctx, budgetKey(schema),
-		budgetValue(status.Exhausted), b.ttl).Err(); err != nil {
+	if err := b.store(ctx, schema, status.Exhausted); err != nil {
 		return false, err
 	}
 	return !status.Exhausted, nil
@@ -96,6 +99,5 @@ func (b *Budget) Record(
 	if err != nil {
 		return err
 	}
-	return b.rdb.Set(ctx, budgetKey(schema),
-		budgetValue(status.Exhausted), b.ttl).Err()
+	return b.store(ctx, schema, status.Exhausted)
 }

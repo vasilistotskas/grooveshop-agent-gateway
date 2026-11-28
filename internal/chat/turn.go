@@ -184,7 +184,9 @@ func (s *Service) streamCompletion(
 		// would act on a partial request.
 		if !acc.AddChunk(chunk) {
 			_ = stream.Close()
-			return nil, nil, errors.New(
+			// The usage counted so far is still reported; the error keeps
+			// the partial request's tool calls from running.
+			return &acc, nil, errors.New(
 				"chat: model stream sent a chunk that cannot be " +
 					"accumulated")
 		}
