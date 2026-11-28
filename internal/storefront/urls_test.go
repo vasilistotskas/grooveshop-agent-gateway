@@ -30,6 +30,14 @@ func TestLinksInTheBuildDefaultAreUnprefixed(t *testing.T) {
 	assert.Equal(t, "https://shop.example.test/privacy-policy", l.Privacy())
 	assert.Equal(t, "https://shop.example.test/return-policy",
 		l.ReturnPolicy())
+	assert.Equal(t, "https://shop.example.test/_builder/preview/tok-1?page=about",
+		l.BuilderPreview("tok-1", "page:about"))
+	assert.Equal(t, "https://shop.example.test/_builder/preview/tok-1?page=home",
+		l.BuilderPreview("tok-1", "template:home"))
+	assert.Equal(t, "https://shop.example.test/_builder/preview/tok-1?page=home",
+		l.BuilderPreview("tok-1", "theme"))
+	assert.Equal(t, "https://shop.example.test/_builder/preview/tok-1?page=home",
+		l.BuilderPreview("tok-1", "group:header"))
 }
 
 // An English chat turn linked the Greek pages: any other language lives
@@ -52,6 +60,8 @@ func TestLinksInAnotherLanguageArePrefixed(t *testing.T) {
 		l.Privacy())
 	assert.Equal(t, "https://shop.example.test/en/return-policy",
 		l.ReturnPolicy())
+	assert.Equal(t, "https://shop.example.test/en/_builder/preview/tok-1?page=about",
+		l.BuilderPreview("tok-1", "page:about"))
 }
 
 // The unprefixed pages render the BUILD default on every tenant, so a

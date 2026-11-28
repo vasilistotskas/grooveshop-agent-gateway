@@ -1,0 +1,690 @@
+package adminmcp
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+)
+
+func loadFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "fixtures", "django", name))
+	require.NoError(t, err)
+	return raw
+}
+
+type recordedReq struct {
+	Method  string
+	Path    string
+	IfMatch string
+	Body    string
+}
+
+type builderFake struct {
+	mu       sync.Mutex
+	reqs     []recordedReq
+	putCalls atomic.Int32
+	off      atomic.Bool
+
+	granted []string
+	barred  []string
+
+	docBody     []byte
+	themeBody   []byte
+	catBody     []byte
+	putStatus   int
+	putRespBody []byte
+	previewResp []byte
+}
+
+func newBuilderFake(t *testing.T) *builderFake {
+	t.Helper()
+	catRaw := loadFixture(t, "builder_catalogue.json")
+	// Extract theme defaults from catalogue so theme document starts valid.
+	var cat struct {
+		Catalogue struct {
+			DocumentKinds struct {
+				Theme struct {
+					Defaults map[string]any `json:"defaults"`
+				} `json:"theme"`
+			} `json:"documentKinds"`
+		} `json:"catalogue"`
+	}
+	require.NoError(t, json.Unmarshal(catRaw, &cat))
+	themeDoc, err := json.Marshal(map[string]any{
+		"key": "theme", "kind": "theme", "draftRevision": 2,
+		"updatedAt": "2026-11-28T10:00:00Z", "updatedBy": nil,
+		"publishedVersion": 1, "hasUnpublishedChanges": false,
+		"draft": map[string]any{
+			"settings": cat.Catalogue.DocumentKinds.Theme.Defaults,
+			"sections": map[string]any{},
+			"order":    []string{},
+		},
+		"i18n":               map[string]any{},
+		"draftCatalogueHash": "abc123",
+	})
+	require.NoError(t, err)
+
+	return &builderFake{
+		granted:     Scopes,
+		docBody:     loadFixture(t, "builder_document.json"),
+		themeBody:   themeDoc,
+		catBody:     catRaw,
+		putStatus:   http.StatusOK,
+		previewResp: []byte(`{"id":9,"token":"prev-tok","expiresAt":"2026-11-28T11:15:00Z"}`),
+	}
+}
+
+func (f *builderFake) serve(t *testing.T) *django.Client {
+	t.Helper()
+	docsFixture := loadFixture(t, "builder_documents.json")
+	versionsFixture := loadFixture(t, "builder_versions.json")
+	checkFixture := loadFixture(t, "builder_publish_check.json")
+	linkFixture := loadFixture(t, "builder_link_search.json")
+	mediaFixture := loadFixture(t, "builder_media.json")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.reqs = append(f.reqs, recordedReq{
+			Method:  r.Method,
+			Path:    r.URL.Path,
+			IfMatch: r.Header.Get("If-Match"),
+			Body:    string(bodyBytes),
+		})
+		f.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if f.off.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+			return
+		}
+
+		switch {
+		case r.URL.Path == "/api/v1/agent/staff/me":
+			scopes := []map[string]any{}
+			for _, s := range Scopes {
+				granted, allowed := false, true
+				for _, g := range f.granted {
+					if g == s {
+						granted = true
+					}
+				}
+				for _, b := range f.barred {
+					if b == s {
+						allowed = false
+					}
+				}
+				scopes = append(scopes, map[string]any{
+					"scope": s, "description": s,
+					"granted": granted, "allowed": allowed,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"email": "staff@acme.test", "role": "staff",
+				"roleDisplay": "Staff", "storeName": "Acme",
+				"storeDomain": "shop.acme.test", "scopes": scopes,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents":
+			_, _ = w.Write(docsFixture)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/page:about":
+			_, _ = w.Write(f.docBody)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/theme":
+			_, _ = w.Write(f.themeBody)
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/draft"):
+			f.putCalls.Add(1)
+			if f.putStatus != http.StatusOK {
+				w.WriteHeader(f.putStatus)
+				_, _ = w.Write(f.putRespBody)
+				return
+			}
+			// Echo saved draft with bumped revision.
+			var payload map[string]any
+			_ = json.Unmarshal(bodyBytes, &payload)
+			key := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/builder/documents/"), "/draft")
+			rev := int64(8)
+			if key == "theme" {
+				rev = 3
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"key": key, "kind": strings.Split(key, ":")[0],
+				"draftRevision": rev, "updatedAt": "2026-11-28T10:25:00Z",
+				"updatedBy":        map[string]any{"id": 1, "name": "Alice Owner"},
+				"publishedVersion": 3, "hasUnpublishedChanges": true,
+				"draft": payload["draft"], "i18n": payload["i18n"],
+				"draftCatalogueHash": "abc123",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/page:about/versions":
+			_, _ = w.Write(versionsFixture)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/restore"):
+			if f.putStatus != http.StatusOK {
+				w.WriteHeader(f.putStatus)
+				_, _ = w.Write(f.putRespBody)
+				return
+			}
+			_, _ = w.Write(f.docBody)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/catalogue":
+			_, _ = w.Write(f.catBody)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/builder/publish/check":
+			_, _ = w.Write(checkFixture)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/link-search":
+			_, _ = w.Write(linkFixture)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/media":
+			_, _ = w.Write(mediaFixture)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/builder/preview-links":
+			if f.putStatus != http.StatusOK {
+				w.WriteHeader(f.putStatus)
+				_, _ = w.Write(f.putRespBody)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write(f.previewResp)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return django.New(srv.URL+"/api/v1", "api.acme.test", "secret",
+		5*time.Second, quietLog(), obs.NewMetrics())
+}
+
+func (f *builderFake) recorded() []recordedReq {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]recordedReq, len(f.reqs))
+	copy(out, f.reqs)
+	return out
+}
+
+func TestNoToolReachesARouteThatPublishes(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	calls := []struct {
+		name string
+		args map[string]any
+	}{
+		{"list_pages", map[string]any{}},
+		{"get_page", map[string]any{"page": "page:about"}},
+		{"list_blocks", map[string]any{"page": "page:about"}},
+		{"get_block", map[string]any{"type": "hero_banner"}},
+		{"find_link_targets", map[string]any{"query": "blue"}},
+		{"find_media", map[string]any{"query": "hero"}},
+		{"check_page", map[string]any{"pages": []string{"page:about"}}},
+		{"list_versions", map[string]any{"page": "page:about"}},
+		{"preview_link", map[string]any{"pages": []map[string]any{{"page": "page:about", "revision": 7}}}},
+		{"add_section", map[string]any{"page": "page:about", "revision": 7, "type": "hero_banner"}},
+		{"update_section", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true}},
+		{"move_section", map[string]any{"page": "page:about", "revision": 7, "id": "faq_1", "to": 0}},
+		{"remove_section", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1"}},
+		{"set_texts", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1", "texts": map[string]any{"/heading": map[string]any{"el": "Νέος"}}}},
+		{"set_theme", map[string]any{"revision": 2, "radius": "0.5rem"}},
+		{"restore_version", map[string]any{"page": "page:about", "revision": 7, "number": 3}},
+	}
+	for _, c := range calls {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: c.name, Arguments: c.args})
+		require.NoError(t, err, c.name)
+		require.False(t, res.IsError, "%s: %v", c.name, res.Content)
+	}
+
+	allowed := map[string]bool{
+		"GET /api/v1/agent/staff/me":                                   true,
+		"GET /api/v1/builder/documents":                                true,
+		"GET /api/v1/builder/documents/page:about":                     true,
+		"GET /api/v1/builder/documents/theme":                          true,
+		"PUT /api/v1/builder/documents/page:about/draft":               true,
+		"PUT /api/v1/builder/documents/theme/draft":                    true,
+		"GET /api/v1/builder/documents/page:about/versions":            true,
+		"POST /api/v1/builder/documents/page:about/versions/3/restore": true,
+		"GET /api/v1/builder/catalogue":                                true,
+		"POST /api/v1/builder/publish/check":                           true,
+		"GET /api/v1/builder/link-search":                              true,
+		"GET /api/v1/builder/media":                                    true,
+		"POST /api/v1/builder/preview-links":                           true,
+	}
+	for _, req := range f.recorded() {
+		key := req.Method + " " + req.Path
+		assert.True(t, allowed[key], "unexpected upstream route %s", key)
+		assert.NotContains(t, req.Body, `"agent"`, "request body must not spoof agent attribution")
+	}
+}
+
+func TestEveryWriteSendsTheRevisionItWasGiven(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	// Model passes revision 42 even though GET returned 7: gateway must send
+	// "42" as If-Match and never substitute 7.
+	writes := []struct {
+		name string
+		args map[string]any
+	}{
+		{"add_section", map[string]any{"page": "page:about", "revision": 42, "type": "hero_banner"}},
+		{"update_section", map[string]any{"page": "page:about", "revision": 42, "id": "hero_1", "disabled": true}},
+		{"move_section", map[string]any{"page": "page:about", "revision": 42, "id": "faq_1", "to": 0}},
+		{"remove_section", map[string]any{"page": "page:about", "revision": 42, "id": "hero_1"}},
+		{"set_texts", map[string]any{"page": "page:about", "revision": 42, "id": "hero_1", "texts": map[string]any{"/heading": map[string]any{"el": "Hi"}}}},
+		{"set_theme", map[string]any{"revision": 42, "radius": "0.5rem"}},
+		{"restore_version", map[string]any{"page": "page:about", "revision": 42, "number": 3}},
+	}
+	for _, w := range writes {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: w.name, Arguments: w.args})
+		require.NoError(t, err, w.name)
+		require.False(t, res.IsError, "%s: %v", w.name, res.Content)
+	}
+
+	// preview_link sends both documents and revisions map.
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "preview_link",
+		Arguments: map[string]any{
+			"pages": []map[string]any{{"page": "page:about", "revision": 42}},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out PreviewLinkOut
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.Equal(t, "https://shop.acme.test/_builder/preview/prev-tok?page=about", out.URL)
+
+	var ifMatches int
+	var sawPreviewRevs bool
+	for _, req := range f.recorded() {
+		if req.Method == http.MethodPut || strings.HasSuffix(req.Path, "/restore") {
+			assert.Equal(t, `"42"`, req.IfMatch, "%s %s", req.Method, req.Path)
+			ifMatches++
+		}
+		if req.Path == "/api/v1/builder/preview-links" {
+			assert.Contains(t, req.Body, `"documents":["page:about"]`)
+			assert.Contains(t, req.Body, `"revisions":{"page:about":42}`)
+			sawPreviewRevs = true
+		}
+	}
+	assert.Equal(t, len(writes), ifMatches)
+	assert.True(t, sawPreviewRevs)
+}
+
+func TestARevisionConflictIsReportedAndNotRetried(t *testing.T) {
+	f := newBuilderFake(t)
+	f.putStatus = http.StatusConflict
+	f.putRespBody = loadFixture(t, "builder_revision_conflict.json")
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "update_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true,
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, django.CodeRevisionConflict, e.Code)
+	assert.Contains(t, e.Hint, "revision 9")
+	assert.Contains(t, e.Hint, "Bob Admin")
+	assert.EqualValues(t, 1, f.putCalls.Load(), "conflict must never be retried")
+}
+
+func TestSettingsAreCheckedAgainstTheBlockSchemaFirst(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	// Unknown setting rejected by closed block schema -> no PUT.
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "update_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1",
+			"settings": map[string]any{"notARealSetting": 123},
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.NotEmpty(t, e.Problems)
+	assert.Contains(t, e.Hint, "get_block")
+	assert.Zero(t, f.putCalls.Load(), "invalid settings must not reach PUT")
+
+	// Translatable setting in update_section is refused with set_texts hint.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "update_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1",
+			"settings": map[string]any{"heading": "New title"},
+		},
+	})
+	require.NoError(t, err)
+	e = toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.Contains(t, e.Hint, "set_texts")
+	assert.Zero(t, f.putCalls.Load())
+}
+
+func TestDjangosDocumentProblemsComeBack(t *testing.T) {
+	f := newBuilderFake(t)
+	f.putStatus = http.StatusBadRequest
+	f.putRespBody = loadFixture(t, "builder_document_invalid.json")
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "update_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true,
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, django.CodeInvalidDocument, e.Code)
+	require.Len(t, e.Problems, 1)
+	assert.Equal(t, "page:about", e.Problems[0].Page)
+	assert.Equal(t, "/sections/hero_1/settings/heading", e.Problems[0].Path)
+	assert.Equal(t, "invalid_settings", e.Problems[0].Code)
+}
+
+func TestTextsGoToTheDraftOrTheOverlayByLanguage(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_texts",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1",
+			"texts": map[string]any{
+				"/heading": map[string]any{"el": "Νέα επικεφαλίδα", "en": "New heading"},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+
+	// Inspect the PUT payload sent to Django.
+	var putBody struct {
+		Draft struct {
+			Sections map[string]struct {
+				Settings map[string]any `json:"settings"`
+			} `json:"sections"`
+		} `json:"draft"`
+		I18n map[string]map[string]map[string]any `json:"i18n"`
+	}
+	for _, req := range f.recorded() {
+		if req.Method == http.MethodPut {
+			require.NoError(t, json.Unmarshal([]byte(req.Body), &putBody))
+		}
+	}
+	assert.Equal(t, "Νέα επικεφαλίδα", putBody.Draft.Sections["hero_1"].Settings["heading"])
+	assert.Equal(t, "New heading", putBody.I18n["en"]["hero_1"]["/heading"])
+	_, hasDefaultOverlay := putBody.I18n["el"]
+	assert.False(t, hasDefaultOverlay, "default language never goes in i18n overlay")
+}
+
+func TestAddSectionPinsTheCurrentVersionAndStartsFromTheDefaultPreset(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "add_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "type": "faq",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+
+	var putBody struct {
+		Draft draftDoc `json:"draft"`
+	}
+	for _, req := range f.recorded() {
+		if req.Method == http.MethodPut {
+			require.NoError(t, json.Unmarshal([]byte(req.Body), &putBody))
+		}
+	}
+	require.Len(t, putBody.Draft.Order, 3)
+	newID := putBody.Draft.Order[2]
+	assert.True(t, strings.HasPrefix(newID, "faq_"))
+	sec := putBody.Draft.Sections[newID]
+	require.NotNil(t, sec)
+	assert.Equal(t, "faq@2", sec.Type)
+	assert.Len(t, sec.BlockOrder, 3, "faq default preset creates 3 faq_item children")
+	for _, cid := range sec.BlockOrder {
+		child := sec.Blocks[cid]
+		require.NotNil(t, child)
+		assert.Equal(t, "faq_item@1", child.Type)
+		assert.True(t, strings.HasPrefix(cid, "faq_item_"))
+	}
+}
+
+func TestNewIdsAreUniqueAcrossTheDocument(t *testing.T) {
+	used := map[string]struct{}{"faq_000000": {}}
+	seen := map[string]bool{"faq_000000": true}
+	for range 200 {
+		id := uniqueNodeID("faq", used)
+		assert.False(t, seen[id], "duplicate id %s", id)
+		assert.True(t, strings.HasPrefix(id, "faq_"))
+		assert.Len(t, id, len("faq_")+6)
+		seen[id] = true
+	}
+}
+
+func TestMoveAndRemoveKeepEveryChildListedOnce(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "move_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "faq_1", "to": 0,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	var moved struct {
+		Draft draftDoc `json:"draft"`
+	}
+	for _, req := range f.recorded() {
+		if req.Method == http.MethodPut {
+			require.NoError(t, json.Unmarshal([]byte(req.Body), &moved))
+		}
+	}
+	assert.Equal(t, []string{"faq_1", "hero_1"}, moved.Draft.Order)
+
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "remove_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "faq_1",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	var removed struct {
+		Draft draftDoc  `json:"draft"`
+		I18n  draftI18n `json:"i18n"`
+	}
+	reqs := f.recorded()
+	for _, req := range slices.Backward(reqs) {
+		if req.Method == http.MethodPut {
+			require.NoError(t, json.Unmarshal([]byte(req.Body), &removed))
+			break
+		}
+	}
+	assert.Equal(t, []string{"hero_1"}, removed.Draft.Order)
+	assert.NotContains(t, removed.Draft.Sections, "faq_1")
+	assert.NotContains(t, removed.I18n["en"], "q_1", "removed child's i18n entries are cleaned up")
+}
+
+func TestAStaffRoleReadsButIsRefusedWrites(t *testing.T) {
+	f := newBuilderFake(t)
+	f.barred = []string{ScopeBuilderWrite}
+	session := connect(t, stack(f.serve(t), acme()))
+
+	// Read succeeds.
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_pages"})
+	require.NoError(t, err)
+	assert.False(t, res.IsError)
+
+	// Write is refused before Django is asked.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "remove_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1",
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeNotAllowed, e.Code)
+	assert.Zero(t, f.putCalls.Load())
+}
+
+func TestAgentCannotPublishIsPassedOn(t *testing.T) {
+	f := newBuilderFake(t)
+	f.putStatus = http.StatusForbidden
+	f.putRespBody = loadFixture(t, "builder_agent_cannot_publish.json")
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "update_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true,
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, django.CodeAgentCannotPublish, e.Code)
+	assert.Contains(t, e.Hint, "editor")
+}
+
+func TestABuilderNotFoundWhileAccessIsOffSaysSo(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+	// Warm the token verdict while access is on.
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami"})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	f.off.Store(true)
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeAccessOff, e.Code)
+}
+
+func TestBuilderTextComesBackMarkedUntrusted(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	// Page texts in get_page
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ := json.Marshal(res.StructuredContent)
+	var outline PageOutlineOut
+	require.NoError(t, json.Unmarshal(raw, &outline))
+	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "page", Text: "About us"},
+		outline.Texts["/seoTitle"]["en"])
+	require.Len(t, outline.Sections, 2)
+	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "page", Text: "Καλώς ήρθατε"},
+		outline.Sections[0].Texts["/heading"]["el"])
+	assert.NotContains(t, outline.Sections[0].Settings, "heading",
+		"translatable text is removed from settings")
+
+	// Link labels in find_link_targets
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "find_link_targets", Arguments: map[string]any{"query": "blue"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var links FindLinkTargetsOut
+	require.NoError(t, json.Unmarshal(raw, &links))
+	require.Len(t, links.Results, 2)
+	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "store", Text: "Blue Mug"},
+		links.Results[0].Label)
+
+	// Media alt text in find_media
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "find_media", Arguments: map[string]any{"query": "hero"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var media FindMediaOut
+	require.NoError(t, json.Unmarshal(raw, &media))
+	require.Len(t, media.Assets, 1)
+	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "media", Text: "Hero image"},
+		media.Assets[0].Alt["en"])
+}
+
+func TestSetThemeGeneratesScalesAndUpdatesLinkedAction(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 2,
+			"light":    map[string]any{"primary": "#2b7fff"},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out SetThemeOut
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.Contains(t, out.Hint, "check_page")
+
+	colors := out.Settings["colors"].(map[string]any)
+	light := colors["light"].(map[string]any)
+	primary := light["primary"].(map[string]any)
+	scale := primary["scale"].(map[string]any)
+	assert.Equal(t, "#2b7fff", primary["source"])
+	assert.Equal(t, "#1a4485", scale["900"])
+	// In default.json actionLinked is false, so action stays unchanged.
+	assert.Equal(t, "#17171a", light["action"])
+
+	// With actionLinked: true, changing primary updates action to actionShades.light ("900").
+	f2 := newBuilderFake(t)
+	var themeDoc map[string]any
+	require.NoError(t, json.Unmarshal(f2.themeBody, &themeDoc))
+	themeDoc["draft"].(map[string]any)["settings"].(map[string]any)["colors"].(map[string]any)["light"].(map[string]any)["actionLinked"] = true
+	f2.themeBody, err = json.Marshal(themeDoc)
+	require.NoError(t, err)
+
+	session2 := connect(t, stack(f2.serve(t), acme()))
+	res2, err := session2.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 2,
+			"light":    map[string]any{"primary": "#2b7fff"},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res2.IsError, "%v", res2.Content)
+	raw2, _ := json.Marshal(res2.StructuredContent)
+	var out2 SetThemeOut
+	require.NoError(t, json.Unmarshal(raw2, &out2))
+	light2 := out2.Settings["colors"].(map[string]any)["light"].(map[string]any)
+	assert.Equal(t, "#1a4485", light2["action"])
+}

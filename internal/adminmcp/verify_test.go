@@ -143,7 +143,7 @@ func TestAnEmptyBearerIsChallengedWithEveryReadScope(t *testing.T) {
 		quietLog(), "")
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer scope="`+strings.Join(ReadScopes, " ")+`", `+
+	assert.Equal(t, `Bearer scope="`+strings.Join(Scopes, " ")+`", `+
 		`resource_metadata="https://shop.acme.test`+
 		`/.well-known/oauth-protected-resource/mcp/admin"`,
 		rec.Header().Get("WWW-Authenticate"))

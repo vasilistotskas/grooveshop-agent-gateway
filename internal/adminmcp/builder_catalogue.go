@@ -1,0 +1,260 @@
+package adminmcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+)
+
+const (
+	catalogueTTL        = 5 * time.Minute
+	maxCachedCatalogues = 512
+)
+
+type catalogueChildren struct {
+	Allowed  []string `json:"allowed"`
+	MaxDepth *int     `json:"maxDepth,omitempty"`
+}
+
+type cataloguePresetBlock struct {
+	Type     string                 `json:"type"`
+	Settings map[string]any         `json:"settings,omitempty"`
+	Blocks   []cataloguePresetBlock `json:"blocks,omitempty"`
+}
+
+type cataloguePreset struct {
+	ID       string                 `json:"id"`
+	Settings map[string]any         `json:"settings,omitempty"`
+	Blocks   []cataloguePresetBlock `json:"blocks,omitempty"`
+}
+
+type catalogueBlock struct {
+	Type         string            `json:"type"`
+	Version      int               `json:"version"`
+	Schema       json.RawMessage   `json:"schema"`
+	Translatable []string          `json:"translatable"`
+	Refs         map[string]string `json:"refs"`
+	LinkRefs     []string          `json:"linkRefs"`
+	Data         map[string]any    `json:"data,omitempty"`
+	Limits       map[string]int    `json:"limits,omitempty"`
+	Children     catalogueChildren `json:"children"`
+	Kinds        []string          `json:"kinds"`
+	Groups       []string          `json:"groups"`
+	Templates    []string          `json:"templates"`
+	Deprecated   bool              `json:"deprecated,omitempty"`
+	Presets      []cataloguePreset `json:"presets"`
+}
+
+func (b *catalogueBlock) defaultPreset() *cataloguePreset {
+	for i := range b.Presets {
+		if b.Presets[i].ID == "default" {
+			return &b.Presets[i]
+		}
+	}
+	return nil
+}
+
+type catalogueActionShades struct {
+	Light string `json:"light"`
+	Dark  string `json:"dark"`
+}
+
+type catalogueDocumentKind struct {
+	Schema       json.RawMessage        `json:"schema"`
+	Translatable []string               `json:"translatable"`
+	LinkRefs     []string               `json:"linkRefs"`
+	ActionShades *catalogueActionShades `json:"actionShades,omitempty"`
+}
+
+type parsedCatalogue struct {
+	hash          string
+	blocks        []catalogueBlock
+	byType        map[string]*catalogueBlock
+	documentKinds map[string]*catalogueDocumentKind
+	templates     []string
+	limits        django.BuilderCatalogueLimits
+
+	schemaMu sync.Mutex
+	schemas  map[string]*jsonschema.Schema
+}
+
+func parseCatalogue(raw *django.BuilderCatalogue) (*parsedCatalogue, error) {
+	p := &parsedCatalogue{
+		hash:          raw.Catalogue.Hash,
+		blocks:        make([]catalogueBlock, 0, len(raw.Catalogue.Blocks)),
+		byType:        make(map[string]*catalogueBlock, len(raw.Catalogue.Blocks)),
+		documentKinds: map[string]*catalogueDocumentKind{},
+		templates:     raw.Catalogue.Templates,
+		limits:        raw.Limits,
+		schemas:       map[string]*jsonschema.Schema{},
+	}
+	for _, bRaw := range raw.Catalogue.Blocks {
+		var b catalogueBlock
+		if err := json.Unmarshal(bRaw, &b); err != nil {
+			return nil, fmt.Errorf("adminmcp: decode catalogue block: %w", err)
+		}
+		p.blocks = append(p.blocks, b)
+	}
+	for i := range p.blocks {
+		p.byType[p.blocks[i].Type] = &p.blocks[i]
+	}
+	if len(raw.Catalogue.DocumentKinds) > 0 {
+		if err := json.Unmarshal(raw.Catalogue.DocumentKinds, &p.documentKinds); err != nil {
+			return nil, fmt.Errorf("adminmcp: decode catalogue documentKinds: %w", err)
+		}
+	}
+	return p, nil
+}
+
+// compileSchema lazily compiles a block or document-kind JSON Schema (draft
+// 2020-12) keyed by key (e.g. "block:hero_banner" or "kind:theme").
+func (p *parsedCatalogue) compileSchema(
+	key string, raw json.RawMessage,
+) (*jsonschema.Schema, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	p.schemaMu.Lock()
+	defer p.schemaMu.Unlock()
+	if s, ok := p.schemas[key]; ok {
+		return s, nil
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	url := "https://builder.grooveshop.internal/" + p.hash + "/" + key + ".json"
+	if err := c.AddResource(url, doc); err != nil {
+		return nil, err
+	}
+	s, err := c.Compile(url)
+	if err != nil {
+		return nil, err
+	}
+	p.schemas[key] = s
+	return s, nil
+}
+
+func (p *parsedCatalogue) validateSettings(
+	key string, rawSchema json.RawMessage, settings map[string]any,
+) []mcptool.Problem {
+	s, err := p.compileSchema(key, rawSchema)
+	if err != nil || s == nil {
+		return nil
+	}
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	if err := s.Validate(settings); err != nil {
+		if ve, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
+			return collectSchemaProblems(ve)
+		}
+		return []mcptool.Problem{{
+			Path:    "",
+			Code:    "invalid_settings",
+			Message: err.Error(),
+		}}
+	}
+	return nil
+}
+
+func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {
+	if len(ve.Causes) == 0 {
+		path := ""
+		if len(ve.InstanceLocation) > 0 {
+			path = "/" + strings.Join(ve.InstanceLocation, "/")
+		}
+		return []mcptool.Problem{{
+			Path:    path,
+			Code:    "invalid_settings",
+			Message: ve.Error(),
+		}}
+	}
+	var out []mcptool.Problem
+	for _, cause := range ve.Causes {
+		out = append(out, collectSchemaProblems(cause)...)
+	}
+	return out
+}
+
+type cachedCatalogue struct {
+	cat     *parsedCatalogue
+	expires time.Time
+}
+
+// catalogueCache holds one parsed catalogue per store schema for catalogueTTL,
+// bounded at maxCachedCatalogues like serverCache.
+type catalogueCache struct {
+	mu      sync.Mutex
+	entries map[string]cachedCatalogue
+}
+
+func newCatalogueCache() *catalogueCache {
+	return &catalogueCache{entries: map[string]cachedCatalogue{}}
+}
+
+func (c *catalogueCache) get(
+	ctx context.Context, dj *django.Client,
+	schema, host, lang, token string,
+) (*parsedCatalogue, error) {
+	now := time.Now()
+	c.mu.Lock()
+	if e, ok := c.entries[schema]; ok && now.Before(e.expires) {
+		c.mu.Unlock()
+		return e.cat, nil
+	}
+	c.mu.Unlock()
+
+	raw, err := dj.BuilderCatalogue(ctx, host, lang, token)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := parseCatalogue(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) >= maxCachedCatalogues {
+		c.entries = map[string]cachedCatalogue{}
+	}
+	c.entries[schema] = cachedCatalogue{
+		cat:     parsed,
+		expires: time.Now().Add(catalogueTTL),
+	}
+	return parsed, nil
+}
+
+func (c *catalogueCache) drop(schema string) {
+	c.mu.Lock()
+	delete(c.entries, schema)
+	c.mu.Unlock()
+}
+
+// isStaleCatalogueErr reports whether Django rejected a draft because the
+// storefront deployed newer block definitions.
+func isStaleCatalogueErr(err error) bool {
+	if inv, ok := errors.AsType[*django.BuilderDocumentInvalid](err); ok {
+		for _, p := range inv.Problems {
+			switch p.Code {
+			case django.CodeUnknownBlockType,
+				django.CodeUnknownBlockVersion,
+				django.CodeBlockVersionOutdated:
+				return true
+			}
+		}
+	}
+	return false
+}

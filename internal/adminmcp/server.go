@@ -18,6 +18,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
@@ -25,6 +26,7 @@ import (
 // Deps are what the tools need.
 type Deps struct {
 	Django  *django.Client
+	Site    storefront.Site
 	Log     *slog.Logger
 	Metrics *obs.Metrics
 	// ListTTL is how long a client may keep tools/list.
@@ -59,7 +61,11 @@ const maxRequestBodyBytes = 64 << 10
 // RequireStaff, so every request carries its store and a verified staff
 // credential.
 func Handler(d Deps) http.Handler {
-	cache := &serverCache{deps: d, servers: map[string]*mcp.Server{}}
+	cache := &serverCache{
+		deps:    d,
+		cats:    newCatalogueCache(),
+		servers: map[string]*mcp.Server{},
+	}
 	return refuseBatches(mcp.NewStreamableHTTPHandler(
 		cache.forRequest,
 		&mcp.StreamableHTTPOptions{
@@ -95,6 +101,7 @@ func refuseBatches(next http.Handler) http.Handler {
 type serverCache struct {
 	mu      sync.Mutex
 	deps    Deps
+	cats    *catalogueCache
 	servers map[string]*mcp.Server
 }
 
@@ -115,7 +122,12 @@ func (c *serverCache) forRequest(r *http.Request) *mcp.Server {
 	if len(c.servers) >= maxCachedServers {
 		c.servers = map[string]*mcp.Server{}
 	}
-	srv := newServer(c.deps, id)
+	cats := c.cats
+	if cats == nil {
+		cats = newCatalogueCache()
+		c.cats = cats
+	}
+	srv := newServer(c.deps, cats, id)
 	c.servers[key] = srv
 	return srv
 }
@@ -124,7 +136,10 @@ func (c *serverCache) forRequest(r *http.Request) *mcp.Server {
 var untrustedNote = mcptool.UntrustedNote("Text a customer or sender " +
 	"typed (names, city, notes, reviews, messages)")
 
-func newServer(d Deps, id serverIdentity) *mcp.Server {
+var builderUntrustedNote = mcptool.UntrustedNote(
+	"Page copy, labels and media alt text stored in the store")
+
+func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    id.Name,
 		Title:   id.Title,
@@ -133,12 +148,12 @@ func newServer(d Deps, id serverIdentity) *mcp.Server {
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		// Every request here carries a person's credential.
 		SetCacheable: mcptool.Cacheable(d.ListTTL, mcptool.CachePrivate),
-		Instructions: "Read-only tools for a store's own team: orders, " +
-			"sales, stock, customers, reviews and contact messages, as " +
-			"the connected person's role allows. Nothing here changes " +
-			"the store.",
+		Instructions: "Reads the store's orders, sales, stock, customers, " +
+			"reviews and contact messages, and edits drafts of its pages, " +
+			"as the connected person's role allows. Nothing here publishes; " +
+			"a person publishes in the editor.",
 	})
-	h := &handlers{deps: d}
+	h := &handlers{deps: d, cats: cats}
 	rec := mcptool.Recorder{Server: mcptool.ServerAdmin, Log: d.Log,
 		Metrics: d.Metrics}
 
@@ -220,10 +235,129 @@ func newServer(d Deps, id serverIdentity) *mcp.Server {
 			"newest first: sender, email, subject and message." +
 			untrustedNote,
 	}, h.listMessages)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "list_pages",
+		Annotations: mcptool.ReadOnly("List builder pages"),
+		Description: "The store's page-builder documents (pages, templates, " +
+			"groups and theme): key, kind, current draft revision, whether " +
+			"published and whether there are unpublished changes.",
+	}, h.listPages)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "get_page",
+		Annotations: mcptool.ReadOnly("Read a page draft"),
+		Description: "Read one page-builder document's draft outline: " +
+			"revision, languages, root settings and texts (@document), and " +
+			"its ordered sections and child blocks with settings separated " +
+			"from translatable texts." + builderUntrustedNote,
+	}, h.getPage)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "list_blocks",
+		Annotations: mcptool.ReadOnly("List allowed blocks"),
+		Description: "Block and section types allowed in one page-builder " +
+			"document, with their child rules, limits, translatable " +
+			"pointers, reference kinds and preset names.",
+	}, h.listBlocks)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "get_block",
+		Annotations: mcptool.ReadOnly("Get a block schema"),
+		Description: "Full JSON Schema, version, translatable pointers, " +
+			"references, link references, data props and default preset " +
+			"for one block type.",
+	}, h.getBlock)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "find_link_targets",
+		Annotations: mcptool.ReadOnly("Find link targets"),
+		Description: "Search products, categories, pages, content pages, " +
+			"blog posts and blog categories that a builder link setting " +
+			"can point to." + builderUntrustedNote,
+	}, h.findLinkTargets)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "find_media",
+		Annotations: mcptool.ReadOnly("Find media assets"),
+		Description: "Search the store's builder media library for image " +
+			"assets (id, alt text by language, dimensions)." +
+			builderUntrustedNote,
+	}, h.findMedia)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "check_page",
+		Annotations: mcptool.ReadOnly("Check pages for publishing"),
+		Description: "Run the store's publish validation on one or more " +
+			"documents without publishing: reports what changed and any " +
+			"validation, contrast or broken-reference problems.",
+	}, h.checkPage)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "list_versions",
+		Annotations: mcptool.ReadOnly("List page versions"),
+		Description: "Version history of a page-builder document, newest " +
+			"first, including who saved each version and which AI app " +
+			"created it (if any).",
+	}, h.listVersions)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "preview_link",
+		Annotations: mcptool.Adds("Create a preview link"),
+		Description: "Freeze the reviewed draft revisions of one or more " +
+			"pages behind a short-lived shareable preview URL. Does not " +
+			"publish anything to shoppers.",
+	}, h.previewLink)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "add_section",
+		Annotations: mcptool.Adds("Add a section or block"),
+		Description: "Add a section or child block to a page draft from " +
+			"its default preset, applying optional non-text settings and " +
+			"per-language texts. Requires the revision from your last read " +
+			"or write; never publishes." + builderUntrustedNote,
+	}, h.addSection)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "update_section",
+		Annotations: mcptool.Changes("Update a section or block"),
+		Description: "Merge non-text settings or toggle disabled on one " +
+			"section or block in a page draft. Use set_texts for " +
+			"translatable text fields. Never publishes." +
+			builderUntrustedNote,
+	}, h.updateSection)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "move_section",
+		Annotations: mcptool.Changes("Move a section or block"),
+		Description: "Move a section or child block to a new 0-based " +
+			"index within its parent's list in a page draft. Never " +
+			"publishes." + builderUntrustedNote,
+	}, h.moveSection)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "remove_section",
+		Annotations: mcptool.Changes("Remove a section or block"),
+		Description: "Remove a section or block (and its children) from a " +
+			"page draft. Can be undone via list_versions and " +
+			"restore_version. Never publishes.",
+	}, h.removeSection)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "set_texts",
+		Annotations: mcptool.Changes("Set section or page texts"),
+		Description: "Set translatable text fields on a section, block or " +
+			"\"@document\" (SEO/page root) in one or more store languages. " +
+			"Never publishes." + builderUntrustedNote,
+	}, h.setTexts)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "set_theme",
+		Annotations: mcptool.Changes("Update theme draft"),
+		Description: "Update the store's theme draft (light/dark brand " +
+			"colours, fonts, radius, container width). Brand colours " +
+			"(primary, secondary, neutral) automatically generate their " +
+			"11-shade OKLCH scales. Call check_page([\"theme\"]) afterward " +
+			"to check colour contrast. Never publishes.",
+	}, h.setTheme)
+	mcptool.Add(srv, rec, &mcp.Tool{
+		Name:        "restore_version",
+		Annotations: mcptool.Changes("Restore a page version"),
+		Description: "Restore an older version from list_versions back " +
+			"into the page's draft. Never publishes.",
+	}, h.restoreVersion)
 	return srv
 }
 
-type handlers struct{ deps Deps }
+type handlers struct {
+	deps Deps
+	cats *catalogueCache
+}
 
 // call is what every tool does first: the store, the language, the
 // credential, and a refusal in plain words for a scope the connection
@@ -258,6 +392,12 @@ func scopeRefusal(p *django.StaffProfile, scope string) error {
 				"not allow this; tell them, and that the store's owner "+
 				"decides roles", p.RoleDisplay)}
 	case !granted:
+		if scope == ScopeBuilderWrite {
+			return &mcptool.ToolError{Code: mcptool.CodeNotGranted,
+				Hint: `this connection was not given "admin:builder:write"; ` +
+					`disconnect, connect the store again and approve ` +
+					`"Edit drafts of the store's pages"`}
+		}
 		return &mcptool.ToolError{Code: mcptool.CodeNotGranted,
 			Hint: fmt.Sprintf("this connection was not given %q; to use "+
 				"it, disconnect and connect the store again, and approve "+
@@ -287,10 +427,43 @@ func (h *handlers) upstreamErr(
 					"back on in the store settings"}
 		}
 		return &mcptool.ToolError{Code: mcptool.CodeNotFound, Hint: notFound}
+	case errors.Is(err, django.ErrConflict):
+		if conflict, ok := errors.AsType[*django.BuilderRevisionConflict](err); ok {
+			who := "someone"
+			if conflict.UpdatedBy != nil && conflict.UpdatedBy.Name != "" {
+				who = conflict.UpdatedBy.Name
+			}
+			when := ""
+			if conflict.UpdatedAt != "" {
+				when = " at " + conflict.UpdatedAt
+			}
+			return &mcptool.ToolError{
+				Code:   django.CodeRevisionConflict,
+				Detail: conflict.Detail,
+				Hint: fmt.Sprintf("the document is now at revision %d "+
+					"(saved by %s%s); call get_page, look at what changed, "+
+					"apply your change again on revision %d; if the person "+
+					"is editing this page, tell them",
+					conflict.CurrentRevision, who, when, conflict.CurrentRevision),
+			}
+		}
+		e := &mcptool.ToolError{Code: mcptool.CodeConflict,
+			Hint: "the store reported a conflict; reload and try again"}
+		if apiErr != nil {
+			e.Detail = apiErr.Detail
+		}
+		return e
 	case errors.Is(err, django.ErrForbidden):
+		if apiErr != nil && apiErr.Code == django.CodeAgentCannotPublish {
+			return &mcptool.ToolError{
+				Code:   django.CodeAgentCannotPublish,
+				Detail: apiErr.Detail,
+				Hint:   "only a person publishes: tell them to open the editor",
+			}
+		}
 		return &mcptool.ToolError{Code: mcptool.CodeNotAllowed,
 			Hint: "the store refused this for the connected account; " +
-				"call whoami to see what it may read"}
+				"call whoami to see what it may read or edit"}
 	case errors.Is(err, django.ErrUnauthorized):
 		return &mcptool.ToolError{Code: mcptool.CodeUnauthorized,
 			Hint: "the connection is no longer valid (expired, or the " +
@@ -303,6 +476,27 @@ func (h *handlers) upstreamErr(
 		}
 		return e
 	case errors.Is(err, django.ErrValidation):
+		if inv, ok := errors.AsType[*django.BuilderDocumentInvalid](err); ok {
+			problems := make([]mcptool.Problem, 0, len(inv.Problems))
+			for _, p := range inv.Problems {
+				var pg string
+				if p.Document != nil {
+					pg = *p.Document
+				}
+				problems = append(problems, mcptool.Problem{
+					Page:    pg,
+					Path:    p.Path,
+					Code:    p.Code,
+					Message: p.Message,
+				})
+			}
+			return &mcptool.ToolError{
+				Code:     django.CodeInvalidDocument,
+				Detail:   inv.Detail,
+				Problems: problems,
+				Hint:     "fix the problems from their paths and try again",
+			}
+		}
 		e := &mcptool.ToolError{Code: mcptool.CodeInvalid,
 			Hint: "the store rejected the arguments; correct them from " +
 				"the detail"}
@@ -311,10 +505,16 @@ func (h *handlers) upstreamErr(
 		}
 		return e
 	default:
+		hint := "the store's backend is temporarily unavailable; retry " +
+			"once, then try again later"
+		if apiErr != nil && (apiErr.Code == django.CodeStorefrontUnavailable ||
+			apiErr.Code == django.CodeInvalidCatalogue) {
+			hint = "the store could not check the change; nothing was saved; " +
+				"retry shortly"
+		}
 		return &mcptool.ToolError{Code: mcptool.CodeUnavailable,
 			RetryAfter: mcptool.UnavailableRetryAfter,
-			Hint: "the store's backend is temporarily unavailable; retry " +
-				"once, then try again later"}
+			Hint:       hint}
 	}
 }
 

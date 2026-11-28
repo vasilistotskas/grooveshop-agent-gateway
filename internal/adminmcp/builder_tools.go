@@ -1,0 +1,1374 @@
+package adminmcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+)
+
+func staffName(s *django.BuilderStaff) *string {
+	if s == nil {
+		return nil
+	}
+	n := s.Name
+	return &n
+}
+
+func storeLanguages(t *tenant.Tenant) []string {
+	if len(t.AvailableLocales) > 0 {
+		out := make([]string, len(t.AvailableLocales))
+		copy(out, t.AvailableLocales)
+		return out
+	}
+	if t.DefaultLocale != "" {
+		return []string{t.DefaultLocale}
+	}
+	return []string{}
+}
+
+func (h *handlers) catalogue(
+	ctx context.Context, t *tenant.Tenant, lang, token string,
+) (*parsedCatalogue, error) {
+	return h.cats.get(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token)
+}
+
+func (h *handlers) saveDraft(
+	ctx context.Context, t *tenant.Tenant, lang, token, page string,
+	revision int64, draft *draftDoc, i18n draftI18n,
+) (*django.BuilderDocumentDetail, error) {
+	draftRaw, err := json.Marshal(draft)
+	if err != nil {
+		return nil, err
+	}
+	i18nRaw, err := json.Marshal(i18n)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := h.deps.Django.SaveBuilderDraft(
+		ctx, t.Domain, lang, token, page, revision,
+		django.BuilderDraftWrite{Draft: draftRaw, I18n: i18nRaw},
+	)
+	if err != nil {
+		if isStaleCatalogueErr(err) {
+			h.cats.drop(t.SchemaName)
+		}
+		return nil, err
+	}
+	return saved, nil
+}
+
+// --- Read tools ---
+
+type ListPagesIn struct {
+	Kind string `json:"kind,omitempty" jsonschema:"optional filter: page, template, group or theme"`
+}
+
+type PageSummary struct {
+	Key                   string  `json:"key"`
+	Kind                  string  `json:"kind"`
+	Revision              int64   `json:"revision"`
+	Published             bool    `json:"published"`
+	HasUnpublishedChanges bool    `json:"hasUnpublishedChanges"`
+	UpdatedAt             string  `json:"updatedAt"`
+	UpdatedBy             *string `json:"updatedBy"`
+}
+
+type ListPagesOut struct {
+	Pages []PageSummary `json:"pages"`
+}
+
+func (h *handlers) listPages(
+	ctx context.Context, _ *mcp.CallToolRequest, in ListPagesIn,
+) (*mcp.CallToolResult, ListPagesOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, ListPagesOut{}, err
+	}
+	page, err := h.deps.Django.BuilderDocuments(
+		ctx, t.Domain, lang, staff.Bearer, in.Kind, 100)
+	if err != nil {
+		return nil, ListPagesOut{}, h.upstreamErr(ctx, err, "no pages found")
+	}
+	out := ListPagesOut{Pages: make([]PageSummary, 0, len(page.Results))}
+	for _, d := range page.Results {
+		out.Pages = append(out.Pages, PageSummary{
+			Key:                   d.Key,
+			Kind:                  d.Kind,
+			Revision:              d.DraftRevision,
+			Published:             d.PublishedVersion != nil,
+			HasUnpublishedChanges: d.HasUnpublishedChanges,
+			UpdatedAt:             d.UpdatedAt,
+			UpdatedBy:             staffName(d.UpdatedBy),
+		})
+	}
+	return nil, out, nil
+}
+
+type PageIn struct {
+	Page string `json:"page" jsonschema:"document key: page:<slug>, template:<name>, group:<name> or theme"`
+}
+
+type OutlineNode struct {
+	ID       string                                   `json:"id"`
+	Type     string                                   `json:"type"`
+	Disabled bool                                     `json:"disabled"`
+	Settings map[string]any                           `json:"settings"`
+	Texts    map[string]map[string]*mcptool.Untrusted `json:"texts"`
+	Blocks   []any                                    `json:"blocks"`
+}
+
+type PageOutlineOut struct {
+	Key             string                                   `json:"key"`
+	Kind            string                                   `json:"kind"`
+	Revision        int64                                    `json:"revision"`
+	DefaultLanguage string                                   `json:"defaultLanguage"`
+	Languages       []string                                 `json:"languages"`
+	UpdatedAt       string                                   `json:"updatedAt"`
+	UpdatedBy       *string                                  `json:"updatedBy"`
+	Settings        map[string]any                           `json:"settings"`
+	Texts           map[string]map[string]*mcptool.Untrusted `json:"texts"`
+	Sections        []OutlineNode                            `json:"sections"`
+}
+
+func (h *handlers) getPage(
+	ctx context.Context, _ *mcp.CallToolRequest, in PageIn,
+) (*mcp.CallToolResult, PageOutlineOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, PageOutlineOut{}, err
+	}
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	if err != nil {
+		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err,
+			"no page with that key; call list_pages to see available pages")
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "could not read draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "could not read translations")
+	}
+
+	var docTranslatable []string
+	if dk := cat.documentKinds[doc.Kind]; dk != nil {
+		docTranslatable = dk.Translatable
+	}
+	docSettings, docTexts := splitSettingsAndTexts(
+		documentNodeID, draft.Settings, i18n, docTranslatable, t.DefaultLocale)
+
+	sections := make([]OutlineNode, 0, len(draft.Order))
+	for _, id := range draft.Order {
+		if sec, ok := draft.Sections[id]; ok {
+			sections = append(sections,
+				buildOutlineNode(id, sec, i18n, cat, t.DefaultLocale))
+		}
+	}
+	return nil, PageOutlineOut{
+		Key:             doc.Key,
+		Kind:            doc.Kind,
+		Revision:        doc.DraftRevision,
+		DefaultLanguage: t.DefaultLocale,
+		Languages:       storeLanguages(t),
+		UpdatedAt:       doc.UpdatedAt,
+		UpdatedBy:       staffName(doc.UpdatedBy),
+		Settings:        docSettings,
+		Texts:           docTexts,
+		Sections:        sections,
+	}, nil
+}
+
+type BlockChildrenSummary struct {
+	Allowed  []string `json:"allowed"`
+	MaxDepth *int     `json:"maxDepth,omitempty"`
+}
+
+type BlockSummary struct {
+	Type         string               `json:"type"`
+	Kinds        []string             `json:"kinds"`
+	Children     BlockChildrenSummary `json:"children"`
+	Limits       map[string]int       `json:"limits"`
+	Translatable []string             `json:"translatable"`
+	Refs         map[string]string    `json:"refs"`
+	Presets      []string             `json:"presets"`
+}
+
+type DocumentKindSummary struct {
+	Translatable []string `json:"translatable"`
+}
+
+type ListBlocksOut struct {
+	Blocks       []BlockSummary                `json:"blocks"`
+	DocumentKind DocumentKindSummary           `json:"documentKind"`
+	Limits       django.BuilderCatalogueLimits `json:"limits"`
+}
+
+func (h *handlers) listBlocks(
+	ctx context.Context, _ *mcp.CallToolRequest, in PageIn,
+) (*mcp.CallToolResult, ListBlocksOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, ListBlocksOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, ListBlocksOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+
+	// Collect top-level sections allowed in this document, then include every
+	// non-deprecated child block reachable from them.
+	included := map[string]bool{}
+	var queue []string
+	for _, b := range cat.blocks {
+		if b.Deprecated {
+			continue
+		}
+		if slices.Contains(b.Kinds, "section") &&
+			placementAllowed(b.Groups, b.Templates, in.Page) {
+			included[b.Type] = true
+			queue = append(queue, b.Type)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		b := cat.byType[cur]
+		if b == nil {
+			continue
+		}
+		for _, childType := range b.Children.Allowed {
+			if included[childType] {
+				continue
+			}
+			cb := cat.byType[childType]
+			if cb == nil || cb.Deprecated {
+				continue
+			}
+			included[childType] = true
+			queue = append(queue, childType)
+		}
+	}
+
+	blocks := make([]BlockSummary, 0, len(included))
+	for _, b := range cat.blocks {
+		if !included[b.Type] {
+			continue
+		}
+		kinds := b.Kinds
+		if kinds == nil {
+			kinds = []string{}
+		}
+		allowed := b.Children.Allowed
+		if allowed == nil {
+			allowed = []string{}
+		}
+		translatable := b.Translatable
+		if translatable == nil {
+			translatable = []string{}
+		}
+		refs := b.Refs
+		if refs == nil {
+			refs = map[string]string{}
+		}
+		limits := b.Limits
+		if limits == nil {
+			limits = map[string]int{}
+		}
+		presets := make([]string, 0, len(b.Presets))
+		for _, p := range b.Presets {
+			presets = append(presets, p.ID)
+		}
+		blocks = append(blocks, BlockSummary{
+			Type:         b.Type,
+			Kinds:        kinds,
+			Children:     BlockChildrenSummary{Allowed: allowed, MaxDepth: b.Children.MaxDepth},
+			Limits:       limits,
+			Translatable: translatable,
+			Refs:         refs,
+			Presets:      presets,
+		})
+	}
+
+	kind, _ := parseDocumentKey(in.Page)
+	docTranslatable := []string{}
+	if dk := cat.documentKinds[kind]; dk != nil && dk.Translatable != nil {
+		docTranslatable = dk.Translatable
+	}
+	return nil, ListBlocksOut{
+		Blocks:       blocks,
+		DocumentKind: DocumentKindSummary{Translatable: docTranslatable},
+		Limits:       cat.limits,
+	}, nil
+}
+
+type GetBlockIn struct {
+	Type string `json:"type" jsonschema:"bare block type name, e.g. hero_banner or faq"`
+}
+
+type GetBlockOut struct {
+	Type          string            `json:"type"`
+	Version       int               `json:"version"`
+	Schema        map[string]any    `json:"schema"`
+	Translatable  []string          `json:"translatable"`
+	Refs          map[string]string `json:"refs"`
+	LinkRefs      []string          `json:"linkRefs"`
+	Data          map[string]any    `json:"data,omitempty"`
+	DefaultPreset map[string]any    `json:"defaultPreset,omitempty"`
+}
+
+func (h *handlers) getBlock(
+	ctx context.Context, _ *mcp.CallToolRequest, in GetBlockIn,
+) (*mcp.CallToolResult, GetBlockOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, GetBlockOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, GetBlockOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	b, ok := cat.byType[in.Type]
+	if !ok {
+		return nil, GetBlockOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeNotFound,
+			Hint: "unknown block type; call list_blocks to see what this store offers",
+		}
+	}
+	var schema map[string]any
+	if len(b.Schema) > 0 {
+		_ = json.Unmarshal(b.Schema, &schema)
+	}
+	if schema == nil {
+		schema = map[string]any{}
+	}
+	translatable := b.Translatable
+	if translatable == nil {
+		translatable = []string{}
+	}
+	refs := b.Refs
+	if refs == nil {
+		refs = map[string]string{}
+	}
+	linkRefs := b.LinkRefs
+	if linkRefs == nil {
+		linkRefs = []string{}
+	}
+	var defPreset map[string]any
+	if p := b.defaultPreset(); p != nil {
+		raw, _ := json.Marshal(p)
+		_ = json.Unmarshal(raw, &defPreset)
+	}
+	return nil, GetBlockOut{
+		Type:          b.Type,
+		Version:       b.Version,
+		Schema:        schema,
+		Translatable:  translatable,
+		Refs:          refs,
+		LinkRefs:      linkRefs,
+		Data:          b.Data,
+		DefaultPreset: defPreset,
+	}, nil
+}
+
+type FindLinkTargetsIn struct {
+	Query string   `json:"query" jsonschema:"text to search in label or slug"`
+	Kinds []string `json:"kinds,omitempty" jsonschema:"optional filter: product, category, page, contentPage, blogPost, blogCategory"`
+}
+
+type LinkTarget struct {
+	Kind  string             `json:"kind"`
+	ID    string             `json:"id"`
+	Label *mcptool.Untrusted `json:"label,omitempty"`
+	Slug  string             `json:"slug"`
+}
+
+type FindLinkTargetsOut struct {
+	Results []LinkTarget `json:"results"`
+}
+
+func rawIDString(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func (h *handlers) findLinkTargets(
+	ctx context.Context, _ *mcp.CallToolRequest, in FindLinkTargetsIn,
+) (*mcp.CallToolResult, FindLinkTargetsOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, FindLinkTargetsOut{}, err
+	}
+	res, err := h.deps.Django.BuilderLinkSearch(
+		ctx, t.Domain, lang, staff.Bearer,
+		in.Query, strings.Join(in.Kinds, ","), lang)
+	if err != nil {
+		return nil, FindLinkTargetsOut{}, h.upstreamErr(ctx, err, "no link targets found")
+	}
+	out := FindLinkTargetsOut{Results: make([]LinkTarget, 0, len(res.Results))}
+	for _, r := range res.Results {
+		var label string
+		if r.Label != nil {
+			label = *r.Label
+		}
+		out.Results = append(out.Results, LinkTarget{
+			Kind:  r.Kind,
+			ID:    rawIDString(r.ID),
+			Label: mcptool.MarkUntrusted("store", label),
+			Slug:  r.Slug,
+		})
+	}
+	return nil, out, nil
+}
+
+type FindMediaIn struct {
+	Query string `json:"query,omitempty" jsonschema:"search in file name or alt text"`
+	Limit int    `json:"limit,omitempty" jsonschema:"maximum assets to return"`
+}
+
+type MediaAssetOut struct {
+	ID     int64                         `json:"id"`
+	Alt    map[string]*mcptool.Untrusted `json:"alt"`
+	Width  int                           `json:"width"`
+	Height int                           `json:"height"`
+}
+
+type FindMediaOut struct {
+	Assets []MediaAssetOut `json:"assets"`
+}
+
+func (h *handlers) findMedia(
+	ctx context.Context, _ *mcp.CallToolRequest, in FindMediaIn,
+) (*mcp.CallToolResult, FindMediaOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, FindMediaOut{}, err
+	}
+	page, err := h.deps.Django.BuilderMedia(
+		ctx, t.Domain, lang, staff.Bearer, in.Query, 0, in.Limit)
+	if err != nil {
+		return nil, FindMediaOut{}, h.upstreamErr(ctx, err, "no media assets found")
+	}
+	out := FindMediaOut{Assets: make([]MediaAssetOut, 0, len(page.Results))}
+	for _, a := range page.Results {
+		alt := make(map[string]*mcptool.Untrusted, len(a.Alt))
+		for code, txt := range a.Alt {
+			if u := mcptool.MarkUntrusted("media", txt); u != nil {
+				alt[code] = u
+			}
+		}
+		out.Assets = append(out.Assets, MediaAssetOut{
+			ID:     a.ID,
+			Alt:    alt,
+			Width:  a.Width,
+			Height: a.Height,
+		})
+	}
+	return nil, out, nil
+}
+
+type CheckPageIn struct {
+	Pages []string `json:"pages" jsonschema:"document keys to check for publishing, e.g. [\"page:about\"]"`
+}
+
+type CheckPageOut struct {
+	Ok       bool              `json:"ok"`
+	Changed  []string          `json:"changed"`
+	Problems []mcptool.Problem `json:"problems"`
+}
+
+func (h *handlers) checkPage(
+	ctx context.Context, _ *mcp.CallToolRequest, in CheckPageIn,
+) (*mcp.CallToolResult, CheckPageOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, CheckPageOut{}, err
+	}
+	if len(in.Pages) == 0 {
+		return nil, CheckPageOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Hint: "name at least one page key to check",
+		}
+	}
+	res, err := h.deps.Django.BuilderPublishCheck(
+		ctx, t.Domain, lang, staff.Bearer,
+		django.BuilderPublishCheckRequest{Documents: in.Pages})
+	if err != nil {
+		return nil, CheckPageOut{}, h.upstreamErr(ctx, err,
+			"one or more pages were not found; call list_pages")
+	}
+	changed := res.Changed
+	if changed == nil {
+		changed = []string{}
+	}
+	problems := make([]mcptool.Problem, 0, len(res.Problems))
+	for _, p := range res.Problems {
+		var pg string
+		if p.Document != nil {
+			pg = *p.Document
+		}
+		problems = append(problems, mcptool.Problem{
+			Page:    pg,
+			Path:    p.Path,
+			Code:    p.Code,
+			Message: p.Message,
+		})
+	}
+	return nil, CheckPageOut{
+		Ok:       res.Ok,
+		Changed:  changed,
+		Problems: problems,
+	}, nil
+}
+
+type VersionSummary struct {
+	Number    int64   `json:"number"`
+	Kind      string  `json:"kind"`
+	CreatedAt string  `json:"createdAt"`
+	By        *string `json:"by"`
+	Agent     *string `json:"agent"`
+	Note      string  `json:"note"`
+}
+
+type ListVersionsOut struct {
+	Versions []VersionSummary `json:"versions"`
+}
+
+func (h *handlers) listVersions(
+	ctx context.Context, _ *mcp.CallToolRequest, in PageIn,
+) (*mcp.CallToolResult, ListVersionsOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, ListVersionsOut{}, err
+	}
+	page, err := h.deps.Django.BuilderVersions(
+		ctx, t.Domain, lang, staff.Bearer, in.Page, 50)
+	if err != nil {
+		return nil, ListVersionsOut{}, h.upstreamErr(ctx, err,
+			"no page with that key; call list_pages")
+	}
+	out := ListVersionsOut{Versions: make([]VersionSummary, 0, len(page.Results))}
+	for _, v := range page.Results {
+		out.Versions = append(out.Versions, VersionSummary{
+			Number:    v.Number,
+			Kind:      v.Kind,
+			CreatedAt: v.CreatedAt,
+			By:        staffName(v.CreatedBy),
+			Agent:     v.Agent,
+			Note:      v.Note,
+		})
+	}
+	return nil, out, nil
+}
+
+type PreviewLinkPageIn struct {
+	Page     string `json:"page" jsonschema:"document key, e.g. page:about or template:home"`
+	Revision int64  `json:"revision" jsonschema:"draft revision from your last read or write"`
+}
+
+type PreviewLinkIn struct {
+	Pages []PreviewLinkPageIn `json:"pages" jsonschema:"documents and their reviewed revisions to freeze in the preview link"`
+}
+
+type PreviewLinkOut struct {
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+func (h *handlers) previewLink(
+	ctx context.Context, _ *mcp.CallToolRequest, in PreviewLinkIn,
+) (*mcp.CallToolResult, PreviewLinkOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, PreviewLinkOut{}, err
+	}
+	if len(in.Pages) == 0 {
+		return nil, PreviewLinkOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Hint: "name at least one page and its revision to share a preview",
+		}
+	}
+	docs := make([]string, 0, len(in.Pages))
+	revs := make(map[string]int64, len(in.Pages))
+	for _, p := range in.Pages {
+		docs = append(docs, p.Page)
+		revs[p.Page] = p.Revision
+	}
+	created, err := h.deps.Django.CreateBuilderPreviewLink(
+		ctx, t.Domain, lang, staff.Bearer,
+		django.BuilderPreviewLinkCreate{
+			Documents: docs,
+			Revisions: revs,
+		})
+	if err != nil {
+		return nil, PreviewLinkOut{}, h.upstreamErr(ctx, err,
+			"one or more pages were not found; call list_pages")
+	}
+	firstPage := docs[0]
+	for _, d := range docs {
+		if strings.HasPrefix(d, "page:") || strings.HasPrefix(d, "template:") {
+			firstPage = d
+			break
+		}
+	}
+	return nil, PreviewLinkOut{
+		URL:       h.deps.Site.Links(t.PrimaryHost(), lang).BuilderPreview(created.Token, firstPage),
+		ExpiresAt: created.ExpiresAt,
+	}, nil
+}
+
+// --- Write tools ---
+
+type NodeWriteOut struct {
+	Page     string      `json:"page"`
+	Revision int64       `json:"revision"`
+	Node     OutlineNode `json:"node"`
+}
+
+type AddSectionIn struct {
+	Page     string                       `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64                        `json:"revision" jsonschema:"draft revision from your last read or write"`
+	Type     string                       `json:"type" jsonschema:"bare block type name from list_blocks"`
+	At       *int                         `json:"at,omitempty" jsonschema:"0-based insertion index; omitted appends to the end"`
+	Parent   string                       `json:"parent,omitempty" jsonschema:"parent node id when adding a child block"`
+	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the default preset"`
+	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+}
+
+func (h *handlers) addSection(
+	ctx context.Context, _ *mcp.CallToolRequest, in AddSectionIn,
+) (*mcp.CallToolResult, NodeWriteOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, NodeWriteOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	b, ok := cat.byType[in.Type]
+	if !ok {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path:    "/type",
+				Code:    django.CodeUnknownBlockType,
+				Message: fmt.Sprintf("unknown block type %q", in.Type),
+			}},
+			Hint: "call list_blocks to see available blocks for this page",
+		}
+	}
+
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err,
+			"no page with that key; call list_pages")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read translations")
+	}
+
+	var targetOrder *[]string
+	var targetMap map[string]*draftNode
+	if in.Parent == "" {
+		if !slices.Contains(b.Kinds, "section") || !placementAllowed(b.Groups, b.Templates, in.Page) {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    "/type",
+					Code:    "block_not_allowed_here",
+					Message: fmt.Sprintf("block %q cannot be placed as a top-level section in %q", in.Type, in.Page),
+				}},
+				Hint: "call list_blocks for this page to see allowed sections",
+			}
+		}
+		targetOrder = &draft.Order
+		targetMap = draft.Sections
+	} else {
+		parentLoc, found := findNode(draft, in.Parent)
+		if !found {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeNotFound,
+				Hint: "parent section not found; call get_page to see current ids",
+			}
+		}
+		parentBlock := cat.byType[bareBlockType(parentLoc.node.Type)]
+		if !slices.Contains(b.Kinds, "block") ||
+			parentBlock == nil || !slices.Contains(parentBlock.Children.Allowed, in.Type) {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    "/type",
+					Code:    "child_not_allowed",
+					Message: fmt.Sprintf("block %q is not allowed inside %q", in.Type, bareBlockType(parentLoc.node.Type)),
+				}},
+				Hint: "call list_blocks to see allowed child blocks",
+			}
+		}
+		if parentLoc.node.Blocks == nil {
+			parentLoc.node.Blocks = map[string]*draftNode{}
+		}
+		targetOrder = &parentLoc.node.BlockOrder
+		targetMap = parentLoc.node.Blocks
+	}
+
+	idx := len(*targetOrder)
+	if in.At != nil {
+		if *in.At < 0 || *in.At > len(*targetOrder) {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Hint: fmt.Sprintf("at must be between 0 and %d", len(*targetOrder)),
+			}
+		}
+		idx = *in.At
+	}
+
+	used := collectNodeIDs(draft)
+	newID := uniqueNodeID(b.Type, used)
+	node, err := instantiateBlock(cat, b.Type, in.Settings, nil, used)
+	if err != nil {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Hint: err.Error(),
+		}
+	}
+
+	if len(in.Texts) > 0 {
+		if probs := applyTexts(newID, node.Settings, i18n, in.Texts,
+			b.Translatable, t.DefaultLocale, storeLanguages(t)); len(probs) > 0 {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: probs,
+				Hint:     "check translatable pointers with get_block and languages with get_page",
+			}
+		}
+	}
+
+	if probs := cat.validateSettings("block:"+b.Type, b.Schema, node.Settings); len(probs) > 0 {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: probs,
+			Hint:     "call get_block for the schema",
+		}
+	}
+
+	targetMap[newID] = node
+	*targetOrder = slices.Insert(*targetOrder, idx, newID)
+
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	return nil, NodeWriteOut{
+		Page:     in.Page,
+		Revision: saved.DraftRevision,
+		Node:     buildOutlineNode(newID, node, i18n, cat, t.DefaultLocale),
+	}, nil
+}
+
+type UpdateSectionIn struct {
+	Page     string         `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64          `json:"revision" jsonschema:"draft revision from your last read or write"`
+	ID       string         `json:"id" jsonschema:"section or block id from get_page"`
+	Settings map[string]any `json:"settings,omitempty" jsonschema:"RFC 7386 merge patch of non-text settings"`
+	Disabled *bool          `json:"disabled,omitempty" jsonschema:"hide or show this section"`
+}
+
+func (h *handlers) updateSection(
+	ctx context.Context, _ *mcp.CallToolRequest, in UpdateSectionIn,
+) (*mcp.CallToolResult, NodeWriteOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, NodeWriteOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read translations")
+	}
+	loc, found := findNode(draft, in.ID)
+	if !found {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeNotFound,
+			Hint: "section not found; call get_page to see current ids",
+		}
+	}
+
+	bare := bareBlockType(loc.node.Type)
+	b := cat.byType[bare]
+	if in.Settings != nil {
+		if b != nil {
+			if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
+				return nil, NodeWriteOut{}, &mcptool.ToolError{
+					Code: mcptool.CodeInvalid,
+					Problems: []mcptool.Problem{{
+						Path:    ptr,
+						Code:    "translatable_setting",
+						Message: ptr + " is a translatable text field",
+					}},
+					Hint: "use set_texts to change translatable text fields",
+				}
+			}
+		}
+		merged := mergePatch(loc.node.Settings, in.Settings)
+		if b != nil {
+			if probs := cat.validateSettings("block:"+b.Type, b.Schema, merged); len(probs) > 0 {
+				return nil, NodeWriteOut{}, &mcptool.ToolError{
+					Code:     mcptool.CodeInvalid,
+					Problems: probs,
+					Hint:     "call get_block for the schema",
+				}
+			}
+		}
+		loc.node.Settings = merged
+	}
+	if in.Disabled != nil {
+		loc.node.Disabled = *in.Disabled
+	}
+
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	return nil, NodeWriteOut{
+		Page:     in.Page,
+		Revision: saved.DraftRevision,
+		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, t.DefaultLocale),
+	}, nil
+}
+
+type MoveSectionIn struct {
+	Page     string `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64  `json:"revision" jsonschema:"draft revision from your last read or write"`
+	ID       string `json:"id" jsonschema:"section or block id from get_page"`
+	To       int    `json:"to" jsonschema:"0-based target index within its parent's list"`
+}
+
+func (h *handlers) moveSection(
+	ctx context.Context, _ *mcp.CallToolRequest, in MoveSectionIn,
+) (*mcp.CallToolResult, NodeWriteOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, NodeWriteOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read translations")
+	}
+	loc, found := findNode(draft, in.ID)
+	if !found {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeNotFound,
+			Hint: "section not found; call get_page to see current ids",
+		}
+	}
+	order := *loc.order
+	from := slices.Index(order, in.ID)
+	if from < 0 {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeNotFound,
+			Hint: "section not listed in parent order; call get_page",
+		}
+	}
+	if in.To < 0 || in.To >= len(order) {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Hint: fmt.Sprintf("to must be between 0 and %d", len(order)-1),
+		}
+	}
+	order = slices.Delete(order, from, from+1)
+	order = slices.Insert(order, in.To, in.ID)
+	*loc.order = order
+
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	return nil, NodeWriteOut{
+		Page:     in.Page,
+		Revision: saved.DraftRevision,
+		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, t.DefaultLocale),
+	}, nil
+}
+
+type RemoveSectionIn struct {
+	Page     string `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64  `json:"revision" jsonschema:"draft revision from your last read or write"`
+	ID       string `json:"id" jsonschema:"section or block id from get_page"`
+}
+
+type RemoveSectionOut struct {
+	Page      string `json:"page"`
+	Revision  int64  `json:"revision"`
+	RemovedID string `json:"removedId"`
+}
+
+func (h *handlers) removeSection(
+	ctx context.Context, _ *mcp.CallToolRequest, in RemoveSectionIn,
+) (*mcp.CallToolResult, RemoveSectionOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, RemoveSectionOut{}, err
+	}
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	if err != nil {
+		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "could not read draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "could not read translations")
+	}
+	loc, found := findNode(draft, in.ID)
+	if !found {
+		return nil, RemoveSectionOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeNotFound,
+			Hint: "section not found; call get_page to see current ids",
+		}
+	}
+
+	removedIDs := collectSubtreeIDs(in.ID, loc.node)
+	delete(loc.siblings, in.ID)
+	*loc.order = slices.DeleteFunc(*loc.order, func(s string) bool { return s == in.ID })
+	for langCode, byNode := range i18n {
+		for _, rid := range removedIDs {
+			delete(byNode, rid)
+		}
+		if len(byNode) == 0 {
+			delete(i18n, langCode)
+		}
+	}
+
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	return nil, RemoveSectionOut{
+		Page:      in.Page,
+		Revision:  saved.DraftRevision,
+		RemovedID: in.ID,
+	}, nil
+}
+
+type SetTextsIn struct {
+	Page     string                       `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64                        `json:"revision" jsonschema:"draft revision from your last read or write"`
+	ID       string                       `json:"id" jsonschema:"node id from get_page, or \"@document\" for SEO/page root texts"`
+	Texts    map[string]map[string]string `json:"texts" jsonschema:"pointer to language-keyed text, e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+}
+
+type SetTextsOut struct {
+	Page     string                                   `json:"page"`
+	Revision int64                                    `json:"revision"`
+	ID       string                                   `json:"id"`
+	Texts    map[string]map[string]*mcptool.Untrusted `json:"texts"`
+}
+
+func applyTexts(
+	nodeID string, settings map[string]any, i18n draftI18n,
+	texts map[string]map[string]string, translatable []string,
+	defaultLang string, allowedLangs []string,
+) []mcptool.Problem {
+	var probs []mcptool.Problem
+	for ptr, byLang := range texts {
+		if !slices.Contains(translatable, ptr) {
+			probs = append(probs, mcptool.Problem{
+				Path:    ptr,
+				Code:    "untranslatable_setting",
+				Message: ptr + " is not a translatable field",
+			})
+			continue
+		}
+		for langCode := range byLang {
+			if !slices.Contains(allowedLangs, langCode) {
+				probs = append(probs, mcptool.Problem{
+					Path:    ptr,
+					Code:    "unknown_locale",
+					Message: fmt.Sprintf("language %q is not enabled for this store", langCode),
+				})
+			}
+		}
+	}
+	if len(probs) > 0 {
+		return probs
+	}
+	for ptr, byLang := range texts {
+		for langCode, val := range byLang {
+			if langCode == defaultLang {
+				setAtPointer(settings, ptr, val)
+				continue
+			}
+			if i18n[langCode] == nil {
+				i18n[langCode] = map[string]map[string]any{}
+			}
+			if i18n[langCode][nodeID] == nil {
+				i18n[langCode][nodeID] = map[string]any{}
+			}
+			i18n[langCode][nodeID][ptr] = val
+		}
+	}
+	return nil
+}
+
+func (h *handlers) setTexts(
+	ctx context.Context, _ *mcp.CallToolRequest, in SetTextsIn,
+) (*mcp.CallToolResult, SetTextsOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, SetTextsOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	if err != nil {
+		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "could not read draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "could not read translations")
+	}
+
+	var targetSettings map[string]any
+	var translatable []string
+	var schemaKey string
+	var rawSchema json.RawMessage
+
+	if in.ID == documentNodeID {
+		dk := cat.documentKinds[doc.Kind]
+		if dk == nil {
+			return nil, SetTextsOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Hint: fmt.Sprintf("document kind %q has no root texts", doc.Kind),
+			}
+		}
+		if draft.Settings == nil {
+			draft.Settings = map[string]any{}
+		}
+		targetSettings = draft.Settings
+		translatable = dk.Translatable
+		schemaKey = "kind:" + doc.Kind
+		rawSchema = dk.Schema
+	} else {
+		loc, found := findNode(draft, in.ID)
+		if !found {
+			return nil, SetTextsOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeNotFound,
+				Hint: "section not found; call get_page to see current ids",
+			}
+		}
+		bare := bareBlockType(loc.node.Type)
+		b := cat.byType[bare]
+		if b != nil {
+			translatable = b.Translatable
+			schemaKey = "block:" + b.Type
+			rawSchema = b.Schema
+		}
+		targetSettings = loc.node.Settings
+	}
+
+	if probs := applyTexts(in.ID, targetSettings, i18n, in.Texts,
+		translatable, t.DefaultLocale, storeLanguages(t)); len(probs) > 0 {
+		return nil, SetTextsOut{}, &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: probs,
+			Hint:     "check translatable pointers with get_block and store languages with get_page",
+		}
+	}
+
+	if len(rawSchema) > 0 {
+		if probs := cat.validateSettings(schemaKey, rawSchema, targetSettings); len(probs) > 0 {
+			return nil, SetTextsOut{}, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: probs,
+				Hint:     "call get_block for the schema",
+			}
+		}
+	}
+
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
+	}
+	_, renderedTexts := splitSettingsAndTexts(
+		in.ID, targetSettings, i18n, translatable, t.DefaultLocale)
+	return nil, SetTextsOut{
+		Page:     in.Page,
+		Revision: saved.DraftRevision,
+		ID:       in.ID,
+		Texts:    renderedTexts,
+	}, nil
+}
+
+type ThemeSchemeIn struct {
+	Primary   string `json:"primary,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade primary scale"`
+	Secondary string `json:"secondary,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade secondary scale"`
+	Neutral   string `json:"neutral,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade neutral scale"`
+	Action    string `json:"action,omitempty" jsonschema:"hex colour #RRGGBB for primary buttons and links"`
+	Accent    string `json:"accent,omitempty" jsonschema:"hex colour #RRGGBB for accents"`
+	Success   string `json:"success,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Warning   string `json:"warning,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Error     string `json:"error,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Info      string `json:"info,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Liked     string `json:"liked,omitempty" jsonschema:"hex colour #RRGGBB"`
+}
+
+type ThemeFontsIn struct {
+	Sans    string `json:"sans,omitempty" jsonschema:"body font key"`
+	Display string `json:"display,omitempty" jsonschema:"heading font key"`
+	Mono    string `json:"mono,omitempty" jsonschema:"monospace font key"`
+}
+
+type SetThemeIn struct {
+	Revision  int64          `json:"revision" jsonschema:"draft revision of the theme document"`
+	Light     *ThemeSchemeIn `json:"light,omitempty" jsonschema:"light colour scheme overrides"`
+	Dark      *ThemeSchemeIn `json:"dark,omitempty" jsonschema:"dark colour scheme overrides"`
+	Fonts     *ThemeFontsIn  `json:"fonts,omitempty" jsonschema:"font family overrides"`
+	Radius    string         `json:"radius,omitempty" jsonschema:"corner radius token"`
+	Container string         `json:"container,omitempty" jsonschema:"container width preset"`
+}
+
+type SetThemeOut struct {
+	Page     string         `json:"page"`
+	Revision int64          `json:"revision"`
+	Settings map[string]any `json:"settings"`
+	Hint     string         `json:"hint"`
+}
+
+func applyThemeScheme(
+	scheme map[string]any, name string, in *ThemeSchemeIn, actionShade string,
+) []mcptool.Problem {
+	var probs []mcptool.Problem
+	checkHex := func(field, val string) bool {
+		if val == "" {
+			return false
+		}
+		if !hexColorRe.MatchString(val) {
+			probs = append(probs, mcptool.Problem{
+				Path:    "/colors/" + name + "/" + field,
+				Code:    "invalid_settings",
+				Message: fmt.Sprintf("%q is not a #RRGGBB hex colour", val),
+			})
+			return false
+		}
+		return true
+	}
+
+	if checkHex("primary", in.Primary) {
+		withScaleColour(scheme, "primary", in.Primary, actionShade)
+	}
+	if checkHex("secondary", in.Secondary) {
+		withScaleColour(scheme, "secondary", in.Secondary, actionShade)
+	}
+	if checkHex("neutral", in.Neutral) {
+		withScaleColour(scheme, "neutral", in.Neutral, actionShade)
+	}
+	if checkHex("action", in.Action) {
+		scheme["action"] = strings.ToLower(in.Action)
+		scheme["actionLinked"] = false
+	}
+	for field, val := range map[string]string{
+		"accent":  in.Accent,
+		"success": in.Success,
+		"warning": in.Warning,
+		"error":   in.Error,
+		"info":    in.Info,
+		"liked":   in.Liked,
+	} {
+		if checkHex(field, val) {
+			scheme[field] = strings.ToLower(val)
+		}
+	}
+	return probs
+}
+
+func (h *handlers) setTheme(
+	ctx context.Context, _ *mcp.CallToolRequest, in SetThemeIn,
+) (*mcp.CallToolResult, SetThemeOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, SetThemeOut{}, err
+	}
+	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	if err != nil {
+		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, "theme")
+	if err != nil {
+		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "theme document not found")
+	}
+	draft, err := decodeDraft(doc.Draft)
+	if err != nil {
+		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "could not read theme draft")
+	}
+	i18n, err := decodeI18n(doc.I18n)
+	if err != nil {
+		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "could not read theme translations")
+	}
+
+	settings := cloneMap(draft.Settings)
+	themeRoot := cat.documentKinds["theme"]
+	var lightShade, darkShade string
+	if themeRoot != nil && themeRoot.ActionShades != nil {
+		lightShade = themeRoot.ActionShades.Light
+		darkShade = themeRoot.ActionShades.Dark
+	}
+
+	var probs []mcptool.Problem
+	if in.Light != nil || in.Dark != nil {
+		colors, _ := settings["colors"].(map[string]any)
+		if colors == nil {
+			colors = map[string]any{}
+			settings["colors"] = colors
+		}
+		if in.Light != nil {
+			scheme, _ := colors["light"].(map[string]any)
+			if scheme == nil {
+				scheme = map[string]any{}
+				colors["light"] = scheme
+			}
+			probs = append(probs, applyThemeScheme(scheme, "light", in.Light, lightShade)...)
+		}
+		if in.Dark != nil {
+			scheme, _ := colors["dark"].(map[string]any)
+			if scheme == nil {
+				scheme = map[string]any{}
+				colors["dark"] = scheme
+			}
+			probs = append(probs, applyThemeScheme(scheme, "dark", in.Dark, darkShade)...)
+		}
+	}
+	if len(probs) > 0 {
+		return nil, SetThemeOut{}, &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: probs,
+			Hint:     "provide colours as 6-digit hex strings (#RRGGBB)",
+		}
+	}
+
+	if in.Fonts != nil {
+		fonts, _ := settings["fonts"].(map[string]any)
+		if fonts == nil {
+			fonts = map[string]any{}
+			settings["fonts"] = fonts
+		}
+		if in.Fonts.Sans != "" {
+			fonts["sans"] = in.Fonts.Sans
+		}
+		if in.Fonts.Display != "" {
+			fonts["display"] = in.Fonts.Display
+		}
+		if in.Fonts.Mono != "" {
+			fonts["mono"] = in.Fonts.Mono
+		}
+	}
+	if in.Radius != "" {
+		settings["radius"] = in.Radius
+	}
+	if in.Container != "" {
+		settings["container"] = in.Container
+	}
+
+	if themeRoot != nil && len(themeRoot.Schema) > 0 {
+		if schemaProbs := cat.validateSettings("kind:theme", themeRoot.Schema, settings); len(schemaProbs) > 0 {
+			return nil, SetThemeOut{}, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: schemaProbs,
+				Hint:     "fix the invalid theme fields from the paths",
+			}
+		}
+	}
+
+	draft.Settings = settings
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, "theme", in.Revision, draft, i18n)
+	if err != nil {
+		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "theme document not found")
+	}
+	return nil, SetThemeOut{
+		Page:     "theme",
+		Revision: saved.DraftRevision,
+		Settings: settings,
+		Hint:     `call check_page(["theme"]) to check colour contrast before asking the person to publish`,
+	}, nil
+}
+
+type RestoreVersionIn struct {
+	Page     string `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64  `json:"revision" jsonschema:"current draft revision from your last read or write"`
+	Number   int64  `json:"number" jsonschema:"version number from list_versions to restore as the draft"`
+}
+
+type RestoreVersionOut struct {
+	Page     string `json:"page"`
+	Revision int64  `json:"revision"`
+}
+
+func (h *handlers) restoreVersion(
+	ctx context.Context, _ *mcp.CallToolRequest, in RestoreVersionIn,
+) (*mcp.CallToolResult, RestoreVersionOut, error) {
+	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	if err != nil {
+		return nil, RestoreVersionOut{}, err
+	}
+	restored, err := h.deps.Django.RestoreBuilderVersion(
+		ctx, t.Domain, lang, staff.Bearer, in.Page, in.Number, in.Revision)
+	if err != nil {
+		return nil, RestoreVersionOut{}, h.upstreamErr(ctx, err,
+			"page or version not found; call list_versions")
+	}
+	return nil, RestoreVersionOut{
+		Page:     in.Page,
+		Revision: restored.DraftRevision,
+	}, nil
+}

@@ -33,7 +33,7 @@ func ordersDjango(
 			switch r.URL.Path {
 			case "/api/v1/agent/staff/me":
 				scopes := []map[string]any{}
-				for _, s := range ReadScopes {
+				for _, s := range Scopes {
 					allowed := true
 					for _, b := range barred {
 						allowed = allowed && b != s

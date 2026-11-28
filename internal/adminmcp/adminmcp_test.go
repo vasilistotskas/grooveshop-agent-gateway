@@ -20,6 +20,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/identity"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
@@ -27,12 +28,13 @@ const goodToken = "staff-token"
 
 func acme() *tenant.Tenant {
 	return &tenant.Tenant{
-		SchemaName:    "acme",
-		StoreName:     "Acme",
-		PrimaryDomain: "shop.acme.test",
-		DefaultLocale: "el",
-		Features:      django.StoreFeatures{StaffAIAccess: true},
-		Domain:        "shop.acme.test",
+		SchemaName:       "acme",
+		StoreName:        "Acme",
+		PrimaryDomain:    "shop.acme.test",
+		DefaultLocale:    "el",
+		AvailableLocales: []string{"el", "en"},
+		Features:         django.StoreFeatures{StaffAIAccess: true},
+		Domain:           "shop.acme.test",
 	}
 }
 
@@ -84,7 +86,7 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 			case "me":
 				f.meCalls.Add(1)
 				scopes := []map[string]any{}
-				for _, s := range ReadScopes {
+				for _, s := range Scopes {
 					granted := false
 					for _, g := range f.granted {
 						granted = granted || g == s
@@ -140,8 +142,8 @@ const listTTL = 5 * time.Minute
 // resolved.
 func stack(dj *django.Client, tn *tenant.Tenant) http.Handler {
 	inner := RequireStaff(NewVerifier(dj, quietLog()), quietLog())(
-		Handler(Deps{Django: dj, Log: quietLog(), ListTTL: listTTL,
-			Version: "test"}))
+		Handler(Deps{Django: dj, Site: storefront.NewSite("el"),
+			Log: quietLog(), ListTTL: listTTL, Version: "test"}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inner.ServeHTTP(w, r.WithContext(tenant.NewContext(r.Context(), tn)))
 	})
@@ -178,7 +180,7 @@ func TestAnAnonymousCallIsChallengedWithEveryReadScope(t *testing.T) {
 		strings.NewReader(`{}`)))
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer scope="`+strings.Join(ReadScopes, " ")+`", `+
+	assert.Equal(t, `Bearer scope="`+strings.Join(Scopes, " ")+`", `+
 		`resource_metadata="https://shop.acme.test`+
 		`/.well-known/oauth-protected-resource/mcp/admin"`,
 		rec.Header().Get("WWW-Authenticate"))
@@ -257,39 +259,79 @@ func TestAStaffVerdictForOneStoreIsNotAnothersVerdict(t *testing.T) {
 	assert.EqualValues(t, 1, alphaCalls.Load(), "alpha's verdict is cached")
 }
 
-// Every tool only reads, says so and has a title. The list may be kept
-// by the person's own client only: every request carries their
+// Every tool either reads or writes a page draft, says so and has a title.
+// No tool publishes, schedules, shares or deletes a page. The list may be
+// kept by the person's own client only: every request carries their
 // credential.
-func TestEveryToolOnlyReads(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+func TestEveryToolReadsOrWritesADraft(t *testing.T) {
+	f := &fakeDjango{granted: Scopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, int(listTTL.Milliseconds()), listed.TTLMs)
 	assert.Equal(t, "private", listed.CacheScope)
+
+	readTools := map[string]bool{
+		"whoami": true, "list_orders": true, "get_order": true,
+		"sales_report": true, "profit_report": true, "list_products": true,
+		"find_customers": true, "list_reviews": true, "list_messages": true,
+		"list_pages": true, "get_page": true, "list_blocks": true,
+		"get_block": true, "find_link_targets": true, "find_media": true,
+		"check_page": true, "list_versions": true,
+	}
+	addsTools := map[string]bool{
+		"add_section": true, "preview_link": true,
+	}
+	changesTools := map[string]bool{
+		"update_section": true, "move_section": true, "remove_section": true,
+		"set_texts": true, "set_theme": true, "restore_version": true,
+	}
+	forbidden := []string{"publish", "schedule", "share", "delete"}
+
 	names := []string{}
 	for _, tool := range listed.Tools {
 		names = append(names, tool.Name)
+		for _, bad := range forbidden {
+			assert.NotContains(t, tool.Name, bad, tool.Name)
+		}
 		assert.NotEmpty(t, tool.Title, tool.Name)
 		require.NotNil(t, tool.Annotations, tool.Name)
 		// A 2025-03-26 client reads only annotations.title.
 		assert.Equal(t, tool.Title, tool.Annotations.Title, tool.Name)
-		assert.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
 		require.NotNil(t, tool.Annotations.DestructiveHint, tool.Name)
-		assert.False(t, *tool.Annotations.DestructiveHint, tool.Name)
 		require.NotNil(t, tool.Annotations.OpenWorldHint, tool.Name)
 		assert.False(t, *tool.Annotations.OpenWorldHint, tool.Name)
+
+		switch {
+		case readTools[tool.Name]:
+			assert.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
+			assert.False(t, *tool.Annotations.DestructiveHint, tool.Name)
+		case addsTools[tool.Name]:
+			assert.False(t, tool.Annotations.ReadOnlyHint, tool.Name)
+			assert.False(t, *tool.Annotations.DestructiveHint, tool.Name)
+		case changesTools[tool.Name]:
+			assert.False(t, tool.Annotations.ReadOnlyHint, tool.Name)
+			assert.True(t, *tool.Annotations.DestructiveHint, tool.Name)
+		default:
+			t.Errorf("unclassified tool %q", tool.Name)
+		}
 	}
-	assert.ElementsMatch(t, []string{
-		"whoami", "list_orders", "get_order", "sales_report",
-		"profit_report", "list_products", "find_customers",
-		"list_reviews", "list_messages",
-	}, names)
+	want := make([]string, 0, len(readTools)+len(addsTools)+len(changesTools))
+	for k := range readTools {
+		want = append(want, k)
+	}
+	for k := range addsTools {
+		want = append(want, k)
+	}
+	for k := range changesTools {
+		want = append(want, k)
+	}
+	assert.ElementsMatch(t, want, names)
 }
 
 func TestCustomerTextComesBackMarkedUntrusted(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	res, err := session.CallTool(t.Context(),
@@ -351,13 +393,13 @@ func TestTheResourceMetadataNamesTheStaffIssuer(t *testing.T) {
 	assert.Equal(t, "https://shop.acme.test/mcp/admin", doc["resource"])
 	assert.Equal(t, []any{"https://connect.platform.test"},
 		doc["authorization_servers"])
-	assert.Len(t, doc["scopes_supported"], len(ReadScopes))
+	assert.Len(t, doc["scopes_supported"], len(Scopes))
 }
 
 // A store that has not let its team connect an AI app has no /mcp/admin
 // and no metadata for it, whatever the token.
 func TestAStoreWithAccessOffServesNothing(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	off := acme()
 	off.Features.StaffAIAccess = false
 	h := stack(f.serve(t), off)
@@ -385,7 +427,7 @@ func TestAStoreWithAccessOffServesNothing(t *testing.T) {
 // accounts still serves its staff every tool and the metadata naming the
 // staff issuer.
 func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	store := acme()
 	store.Features = django.StoreFeatures{
 		CustomerAccounts: false, StaffAIAccess: true,
@@ -394,7 +436,7 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 9)
+	assert.Len(t, listed.Tools, 25)
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "list_reviews"})
 	require.NoError(t, err)
@@ -433,7 +475,7 @@ func TestDjangosNotFoundIsPassedOn(t *testing.T) {
 // Django renders a decimal as a JSON number (COERCE_DECIMAL_TO_STRING is
 // off there); a tool answers with two-place decimal strings.
 func TestAmountsArriveAsNumbersAndLeaveAsDecimalStrings(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	res, err := session.CallTool(t.Context(),
@@ -467,7 +509,7 @@ func TestAmountsArriveAsNumbersAndLeaveAsDecimalStrings(t *testing.T) {
 // reaches Django, which answers 404. That is reported as access switched
 // off, never as "no orders".
 func TestAToolAfterTheSwitchGoesOffSaysSo(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	session := connect(t, stack(f.serve(t), acme()))
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "whoami"})
@@ -489,7 +531,7 @@ func TestAToolAfterTheSwitchGoesOffSaysSo(t *testing.T) {
 
 // With access on, a 404 is what the tool says it is: no such order.
 func TestAnOrderThatIsNotThereIsNotFound(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	session := connect(t, stack(f.serve(t), acme()))
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "get_order",
@@ -554,7 +596,7 @@ func (l *toolServers) WithGroup(string) slog.Handler      { return l }
 // A staff tool call's log line names /mcp/admin: /mcp has a get_order
 // too.
 func TestAToolCallIsLoggedAsTheAdminServers(t *testing.T) {
-	f := &fakeDjango{granted: ReadScopes}
+	f := &fakeDjango{granted: Scopes}
 	dj := f.serve(t)
 	lines := &toolServers{}
 	inner := RequireStaff(NewVerifier(dj, quietLog()), quietLog())(
