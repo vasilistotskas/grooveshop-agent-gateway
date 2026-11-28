@@ -1,0 +1,14 @@
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 15,
+      "path": "media/acme/uploads/hero.jpg",
+      "width": 1600,
+      "height": 900,
+      "alt": {"el": "Κεντρική εικόνα", "en": "Hero image"}
+    }
+  ]
+}

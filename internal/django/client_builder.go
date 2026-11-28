@@ -1,0 +1,429 @@
+package django
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+)
+
+// Builder error codes returned by Django's page-builder staff routes
+// (src/builder/errors.py, src/builder/validation.py).
+const (
+	CodeRevisionConflict       = "revision_conflict"
+	CodeInvalidDocument        = "invalid_document"
+	CodeAgentCannotPublish     = "agent_cannot_publish"
+	CodeAgentCannotChangeMedia = "agent_cannot_change_media"
+	CodeStorefrontUnavailable  = "storefront_unavailable"
+	CodeInvalidCatalogue       = "invalid_catalogue"
+	CodeUnknownBlockType       = "unknown_block_type"
+	CodeUnknownBlockVersion    = "unknown_block_version"
+	CodeBlockVersionOutdated   = "block_version_outdated"
+)
+
+// BuilderStaff is a staff actor as the builder API names them.
+type BuilderStaff struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// BuilderDocumentSummary is one entry from GET /builder/documents.
+type BuilderDocumentSummary struct {
+	Key                   string        `json:"key"`
+	Kind                  string        `json:"kind"`
+	DraftRevision         int64         `json:"draftRevision"`
+	UpdatedAt             string        `json:"updatedAt"`
+	UpdatedBy             *BuilderStaff `json:"updatedBy"`
+	PublishedVersion      *int64        `json:"publishedVersion"`
+	HasUnpublishedChanges bool          `json:"hasUnpublishedChanges"`
+}
+
+// BuilderDocumentDetail is a builder document with its draft tree and
+// per-language overlay. Draft and I18n carry the storefront's own keys
+// untouched, so they stay json.RawMessage here.
+type BuilderDocumentDetail struct {
+	BuilderDocumentSummary
+	Draft              json.RawMessage `json:"draft"`
+	I18n               json.RawMessage `json:"i18n"`
+	DraftCatalogueHash string          `json:"draftCatalogueHash"`
+}
+
+// BuilderDraftWrite is the body of PUT /builder/documents/{key}/draft.
+type BuilderDraftWrite struct {
+	Draft json.RawMessage `json:"draft"`
+	I18n  json.RawMessage `json:"i18n,omitempty"`
+}
+
+// BuilderVersion is one entry from GET /builder/documents/{key}/versions.
+type BuilderVersion struct {
+	Number       int64         `json:"number"`
+	Kind         string        `json:"kind"`
+	RestoredFrom *int64        `json:"restoredFrom"`
+	Note         string        `json:"note"`
+	CreatedAt    string        `json:"createdAt"`
+	CreatedBy    *BuilderStaff `json:"createdBy"`
+	Agent        *string       `json:"agent"`
+}
+
+// BuilderCatalogueLimits are the store-wide caps from GET /builder/catalogue.
+type BuilderCatalogueLimits struct {
+	MaxSectionsPerDocument int `json:"maxSectionsPerDocument"`
+	MaxBlocksPerNode       int `json:"maxBlocksPerNode"`
+	MaxDepth               int `json:"maxDepth"`
+	MaxDocumentBytes       int `json:"maxDocumentBytes"`
+}
+
+// BuilderCataloguePayload is the storefront's catalogue payload as Django
+// serves it under GET /builder/catalogue. Only hash and blocks are fixed in
+// Django's OpenAPI schema; documentKinds and templates belong to the
+// storefront and are decoded in adminmcp.
+type BuilderCataloguePayload struct {
+	Hash          string            `json:"hash"`
+	Blocks        []json.RawMessage `json:"blocks"`
+	DocumentKinds json.RawMessage   `json:"documentKinds" contract:"undocumented"`
+	Templates     []string          `json:"templates" contract:"undocumented"`
+}
+
+// BuilderCatalogue is the response of GET /builder/catalogue.
+type BuilderCatalogue struct {
+	Catalogue BuilderCataloguePayload `json:"catalogue"`
+	Limits    BuilderCatalogueLimits  `json:"limits"`
+}
+
+// BuilderProblem is one validation or publish-check issue from Django.
+type BuilderProblem struct {
+	Document *string `json:"document"`
+	Path     string  `json:"path"`
+	Code     string  `json:"code"`
+	Message  string  `json:"message"`
+}
+
+// BuilderPublishCheckRequest is the body of POST /builder/publish/check.
+type BuilderPublishCheckRequest struct {
+	Documents []string `json:"documents"`
+}
+
+// BuilderPublishCheckResult is the response of POST /builder/publish/check.
+type BuilderPublishCheckResult struct {
+	Ok       bool             `json:"ok"`
+	Changed  []string         `json:"changed"`
+	Problems []BuilderProblem `json:"problems"`
+}
+
+// BuilderLinkSearchItem is one candidate target from GET /builder/link-search.
+type BuilderLinkSearchItem struct {
+	Kind   string          `json:"kind"`
+	ID     json.RawMessage `json:"id" contract:"untyped"`
+	Label  *string         `json:"label"`
+	Slug   string          `json:"slug"`
+	Active bool            `json:"active"`
+	Source string          `json:"source,omitempty"`
+}
+
+// BuilderLinkSearchResult is the response of GET /builder/link-search.
+type BuilderLinkSearchResult struct {
+	Results []BuilderLinkSearchItem `json:"results"`
+}
+
+// BuilderMediaAsset is one item from GET /builder/media.
+type BuilderMediaAsset struct {
+	ID     int64             `json:"id"`
+	Path   string            `json:"path"`
+	Width  int               `json:"width"`
+	Height int               `json:"height"`
+	Alt    map[string]string `json:"alt"`
+}
+
+// BuilderPreviewLinkCreate is the body of POST /builder/preview-links.
+// Revisions names the draft revision each document was reviewed at
+// (Django #856).
+type BuilderPreviewLinkCreate struct {
+	Documents []string         `json:"documents"`
+	Revisions map[string]int64 `json:"revisions,omitempty"`
+	Note      string           `json:"note,omitempty"`
+}
+
+// BuilderPreviewLinkCreated is the response of POST /builder/preview-links.
+type BuilderPreviewLinkCreated struct {
+	ID        int64  `json:"id"`
+	Token     string `json:"token"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+// BuilderRevisionConflict is a 409 revision_conflict from a builder write or
+// share-preview creation whose expected revision is stale.
+type BuilderRevisionConflict struct {
+	Detail          string        `json:"detail"`
+	Code            string        `json:"code"`
+	CurrentRevision int64         `json:"currentRevision"`
+	UpdatedBy       *BuilderStaff `json:"updatedBy"`
+	UpdatedAt       string        `json:"updatedAt"`
+}
+
+func (e *BuilderRevisionConflict) Error() string {
+	return fmt.Sprintf("django: builder revision conflict (current %d): %s",
+		e.CurrentRevision, e.Detail)
+}
+
+func (e *BuilderRevisionConflict) Unwrap() error { return ErrConflict }
+
+// BuilderDocumentInvalid is a 400 invalid_document listing every problem
+// Django found in the draft or preview request.
+type BuilderDocumentInvalid struct {
+	Detail   string           `json:"detail"`
+	Code     string           `json:"code"`
+	Problems []BuilderProblem `json:"errors"`
+}
+
+func (e *BuilderDocumentInvalid) Error() string {
+	return fmt.Sprintf("django: invalid builder document (%d problem(s)): %s",
+		len(e.Problems), e.Detail)
+}
+
+func (e *BuilderDocumentInvalid) Unwrap() error { return ErrValidation }
+
+func decodeBuilderErr(err error) error {
+	apiErr, ok := errors.AsType[*APIError](err)
+	if !ok {
+		return err
+	}
+	if errors.Is(err, ErrConflict) && apiErr.Code == CodeRevisionConflict {
+		var c BuilderRevisionConflict
+		if json.Unmarshal(apiErr.Body, &c) == nil && c.Code == CodeRevisionConflict {
+			return &c
+		}
+	}
+	if errors.Is(err, ErrValidation) && apiErr.Code == CodeInvalidDocument {
+		var inv BuilderDocumentInvalid
+		if json.Unmarshal(apiErr.Body, &inv) == nil && inv.Code == CodeInvalidDocument {
+			return &inv
+		}
+	}
+	return err
+}
+
+func builderIfMatchHeaders(token string, revision int64) map[string]string {
+	h := bearerHeaders(token)
+	h["If-Match"] = fmt.Sprintf(`"%d"`, revision)
+	return h
+}
+
+func (c *Client) BuilderDocuments(
+	ctx context.Context, host, lang, token, kind string, pageSize int,
+) (*Page[BuilderDocumentSummary], error) {
+	q := url.Values{}
+	if kind != "" {
+		q.Set("kind", kind)
+	}
+	if pageSize > 0 {
+		q.Set("pageSize", strconv.Itoa(pageSize))
+	}
+	var out Page[BuilderDocumentSummary]
+	err := c.get(ctx, request{
+		path:     "/builder/documents",
+		host:     host,
+		language: lang,
+		query:    q,
+		headers:  bearerHeaders(token),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) BuilderDocument(
+	ctx context.Context, host, lang, token, key string,
+) (*BuilderDocumentDetail, error) {
+	var out BuilderDocumentDetail
+	err := c.get(ctx, request{
+		path:     "/builder/documents/{key}",
+		rawPath:  "/builder/documents/" + url.PathEscape(key),
+		host:     host,
+		language: lang,
+		headers:  bearerHeaders(token),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) SaveBuilderDraft(
+	ctx context.Context, host, lang, token, key string,
+	revision int64, body BuilderDraftWrite,
+) (*BuilderDocumentDetail, error) {
+	var out BuilderDocumentDetail
+	err := c.send(ctx, http.MethodPut, request{
+		path:     "/builder/documents/{key}/draft",
+		rawPath:  "/builder/documents/" + url.PathEscape(key) + "/draft",
+		host:     host,
+		language: lang,
+		headers:  builderIfMatchHeaders(token, revision),
+		body:     body,
+		out:      &out,
+	})
+	if err != nil {
+		return nil, decodeBuilderErr(err)
+	}
+	return &out, nil
+}
+
+func (c *Client) BuilderVersions(
+	ctx context.Context, host, lang, token, key string, pageSize int,
+) (*Page[BuilderVersion], error) {
+	q := url.Values{}
+	if pageSize > 0 {
+		q.Set("pageSize", strconv.Itoa(pageSize))
+	}
+	var out Page[BuilderVersion]
+	err := c.get(ctx, request{
+		path:     "/builder/documents/{key}/versions",
+		rawPath:  "/builder/documents/" + url.PathEscape(key) + "/versions",
+		host:     host,
+		language: lang,
+		query:    q,
+		headers:  bearerHeaders(token),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) RestoreBuilderVersion(
+	ctx context.Context, host, lang, token, key string,
+	number, revision int64,
+) (*BuilderDocumentDetail, error) {
+	var out BuilderDocumentDetail
+	err := c.send(ctx, http.MethodPost, request{
+		path: "/builder/documents/{key}/versions/{number}/restore",
+		rawPath: fmt.Sprintf("/builder/documents/%s/versions/%d/restore",
+			url.PathEscape(key), number),
+		host:     host,
+		language: lang,
+		headers:  builderIfMatchHeaders(token, revision),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, decodeBuilderErr(err)
+	}
+	return &out, nil
+}
+
+func (c *Client) BuilderCatalogue(
+	ctx context.Context, host, lang, token string,
+) (*BuilderCatalogue, error) {
+	var out BuilderCatalogue
+	err := c.get(ctx, request{
+		path:     "/builder/catalogue",
+		host:     host,
+		language: lang,
+		headers:  bearerHeaders(token),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) BuilderPublishCheck(
+	ctx context.Context, host, lang, token string,
+	body BuilderPublishCheckRequest,
+) (*BuilderPublishCheckResult, error) {
+	var out BuilderPublishCheckResult
+	err := c.send(ctx, http.MethodPost, request{
+		path:     "/builder/publish/check",
+		host:     host,
+		language: lang,
+		headers:  bearerHeaders(token),
+		body:     body,
+		out:      &out,
+	})
+	if err != nil {
+		return nil, decodeBuilderErr(err)
+	}
+	return &out, nil
+}
+
+func (c *Client) BuilderLinkSearch(
+	ctx context.Context, host, lang, token, query, kinds, locale string,
+) (*BuilderLinkSearchResult, error) {
+	q := url.Values{}
+	if query != "" {
+		q.Set("q", query)
+	}
+	if kinds != "" {
+		q.Set("kinds", kinds)
+	}
+	if locale != "" {
+		q.Set("locale", locale)
+	}
+	var out BuilderLinkSearchResult
+	err := c.get(ctx, request{
+		path:     "/builder/link-search",
+		host:     host,
+		language: lang,
+		query:    q,
+		headers:  bearerHeaders(token),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) BuilderMedia(
+	ctx context.Context, host, lang, token, search string, page, pageSize int,
+) (*Page[BuilderMediaAsset], error) {
+	q := url.Values{}
+	if search != "" {
+		q.Set("search", search)
+	}
+	if page > 0 {
+		q.Set("page", strconv.Itoa(page))
+	}
+	if pageSize > 0 {
+		q.Set("pageSize", strconv.Itoa(pageSize))
+	}
+	var out Page[BuilderMediaAsset]
+	err := c.get(ctx, request{
+		path:     "/builder/media",
+		host:     host,
+		language: lang,
+		query:    q,
+		headers:  bearerHeaders(token),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) CreateBuilderPreviewLink(
+	ctx context.Context, host, lang, token string,
+	body BuilderPreviewLinkCreate,
+) (*BuilderPreviewLinkCreated, error) {
+	var out BuilderPreviewLinkCreated
+	err := c.send(ctx, http.MethodPost, request{
+		path:     "/builder/preview-links",
+		host:     host,
+		language: lang,
+		headers:  bearerHeaders(token),
+		body:     body,
+		out:      &out,
+	})
+	if err != nil {
+		return nil, decodeBuilderErr(err)
+	}
+	return &out, nil
+}

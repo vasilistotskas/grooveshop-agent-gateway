@@ -1,0 +1,7 @@
+{
+  "detail": "The document was changed since revision 7.",
+  "code": "revision_conflict",
+  "currentRevision": 9,
+  "updatedBy": {"id": 2, "name": "Bob Admin"},
+  "updatedAt": "2026-11-28T10:20:00Z"
+}

@@ -204,6 +204,107 @@ var djangoContract = []contractCall{
 		names: map[string]string{"StaffMessage": "StaffMessage"},
 	},
 	{
+		fn: "BuilderDocuments", method: http.MethodGet,
+		path: "/builder/documents", status: http.StatusOK,
+		query: []contractParam{{"kind", false}, {"pageSize", false}},
+		out:   reflect.TypeFor[Page[BuilderDocumentSummary]](),
+		names: map[string]string{
+			"Page":                   "PaginatedDocumentListList",
+			"BuilderDocumentSummary": "DocumentList",
+		},
+	},
+	{
+		fn: "BuilderDocument", method: http.MethodGet,
+		path: "/builder/documents/{key}", status: http.StatusOK,
+		out: reflect.TypeFor[BuilderDocumentDetail](),
+		names: map[string]string{
+			"BuilderDocumentDetail": "DocumentDetail",
+		},
+	},
+	{
+		fn: "SaveBuilderDraft", method: http.MethodPut,
+		path: "/builder/documents/{key}/draft", status: http.StatusOK,
+		body: reflect.TypeFor[BuilderDraftWrite](),
+		out:  reflect.TypeFor[BuilderDocumentDetail](),
+		names: map[string]string{
+			"BuilderDraftWrite":     "DraftWriteRequest",
+			"BuilderDocumentDetail": "DocumentDetail",
+		},
+	},
+	{
+		fn: "BuilderVersions", method: http.MethodGet,
+		path: "/builder/documents/{key}/versions", status: http.StatusOK,
+		query: []contractParam{{"pageSize", false}},
+		out:   reflect.TypeFor[Page[BuilderVersion]](),
+		names: map[string]string{
+			"Page":           "PaginatedVersionListList",
+			"BuilderVersion": "VersionList",
+		},
+	},
+	{
+		fn: "RestoreBuilderVersion", method: http.MethodPost,
+		path:   "/builder/documents/{key}/versions/{number}/restore",
+		status: http.StatusOK,
+		out:    reflect.TypeFor[BuilderDocumentDetail](),
+		names: map[string]string{
+			"BuilderDocumentDetail": "DocumentDetail",
+		},
+	},
+	{
+		fn: "BuilderCatalogue", method: http.MethodGet,
+		path: "/builder/catalogue", status: http.StatusOK,
+		out: reflect.TypeFor[BuilderCatalogue](),
+		names: map[string]string{
+			"BuilderCatalogue":       "BuilderCatalogue",
+			"BuilderCatalogueLimits": "CatalogueLimits",
+		},
+	},
+	{
+		fn: "BuilderPublishCheck", method: http.MethodPost,
+		path: "/builder/publish/check", status: http.StatusOK,
+		body: reflect.TypeFor[BuilderPublishCheckRequest](),
+		out:  reflect.TypeFor[BuilderPublishCheckResult](),
+		names: map[string]string{
+			"BuilderPublishCheckRequest": "PublishWriteRequest",
+			"BuilderPublishCheckResult":  "PublishCheck",
+			"BuilderProblem":             "PublishProblem",
+		},
+	},
+	{
+		fn: "BuilderLinkSearch", method: http.MethodGet,
+		path: "/builder/link-search", status: http.StatusOK,
+		query: []contractParam{
+			{"q", false}, {"kinds", false}, {"locale", false},
+		},
+		out: reflect.TypeFor[BuilderLinkSearchResult](),
+		names: map[string]string{
+			"BuilderLinkSearchResult": "LinkSearchResponse",
+			"BuilderLinkSearchItem":   "LinkSearchResult",
+		},
+	},
+	{
+		fn: "BuilderMedia", method: http.MethodGet,
+		path: "/builder/media", status: http.StatusOK,
+		query: []contractParam{
+			{"search", false}, {"page", false}, {"pageSize", false},
+		},
+		out: reflect.TypeFor[Page[BuilderMediaAsset]](),
+		names: map[string]string{
+			"Page":              "PaginatedAssetList",
+			"BuilderMediaAsset": "Asset",
+		},
+	},
+	{
+		fn: "CreateBuilderPreviewLink", method: http.MethodPost,
+		path: "/builder/preview-links", status: http.StatusCreated,
+		body: reflect.TypeFor[BuilderPreviewLinkCreate](),
+		out:  reflect.TypeFor[BuilderPreviewLinkCreated](),
+		names: map[string]string{
+			"BuilderPreviewLinkCreate":  "PreviewLinkWriteRequest",
+			"BuilderPreviewLinkCreated": "PreviewLinkCreated",
+		},
+	},
+	{
 		fn: "SearchProducts", method: http.MethodGet,
 		path: "/search/product", status: http.StatusOK,
 		query: []contractParam{

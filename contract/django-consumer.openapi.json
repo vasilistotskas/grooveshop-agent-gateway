@@ -173,6 +173,36 @@
         ],
         "type": "object"
       },
+      "Asset": {
+        "properties": {
+          "alt": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "alt",
+          "height",
+          "id",
+          "path",
+          "width"
+        ],
+        "type": "object"
+      },
       "BoxNowLocker": {
         "properties": {
           "addressLine1": {
@@ -271,6 +301,34 @@
           "postalCode",
           "title",
           "type"
+        ],
+        "type": "object"
+      },
+      "BuilderCatalogue": {
+        "properties": {
+          "catalogue": {
+            "properties": {
+              "blocks": {
+                "items": {},
+                "type": "array"
+              },
+              "hash": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "blocks",
+              "hash"
+            ],
+            "type": "object"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/CatalogueLimits"
+          }
+        },
+        "required": [
+          "catalogue",
+          "limits"
         ],
         "type": "object"
       },
@@ -883,6 +941,29 @@
         },
         "type": "object"
       },
+      "CatalogueLimits": {
+        "properties": {
+          "maxBlocksPerNode": {
+            "type": "integer"
+          },
+          "maxDepth": {
+            "type": "integer"
+          },
+          "maxDocumentBytes": {
+            "type": "integer"
+          },
+          "maxSectionsPerDocument": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "maxBlocksPerNode",
+          "maxDepth",
+          "maxDocumentBytes",
+          "maxSectionsPerDocument"
+        ],
+        "type": "object"
+      },
       "ContentPageDetail": {
         "properties": {
           "slug": {
@@ -945,6 +1026,118 @@
         ],
         "type": "object"
       },
+      "DocumentDetail": {
+        "properties": {
+          "draft": {},
+          "draftCatalogueHash": {
+            "type": "string"
+          },
+          "draftRevision": {
+            "type": "integer"
+          },
+          "hasUnpublishedChanges": {
+            "type": "boolean"
+          },
+          "i18n": {},
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "publishedVersion": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "updatedBy": {
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "draft",
+          "draftCatalogueHash",
+          "draftRevision",
+          "hasUnpublishedChanges",
+          "i18n",
+          "key",
+          "kind",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DocumentList": {
+        "properties": {
+          "draftRevision": {
+            "type": "integer"
+          },
+          "hasUnpublishedChanges": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "publishedVersion": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "updatedBy": {
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "draftRevision",
+          "hasUnpublishedChanges",
+          "key",
+          "kind",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DraftWriteRequest": {
+        "properties": {
+          "draft": {},
+          "i18n": {}
+        },
+        "required": [
+          "draft"
+        ],
+        "type": "object"
+      },
       "ExpectedTotalRequest": {
         "properties": {
           "amount": {
@@ -1000,6 +1193,48 @@
           "countryCode",
           "currency",
           "providers"
+        ],
+        "type": "object"
+      },
+      "LinkSearchResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/LinkSearchResult"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
+      "LinkSearchResult": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {},
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "id",
+          "kind",
+          "slug"
         ],
         "type": "object"
       },
@@ -1501,6 +1736,27 @@
         ],
         "type": "object"
       },
+      "PaginatedAssetList": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            },
+            "type": "array"
+          },
+          "totalPages": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "results"
+        ],
+        "type": "object"
+      },
       "PaginatedBoxNowLockerList": {
         "properties": {
           "count": {
@@ -1509,6 +1765,27 @@
           "results": {
             "items": {
               "$ref": "#/components/schemas/BoxNowLocker"
+            },
+            "type": "array"
+          },
+          "totalPages": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "results"
+        ],
+        "type": "object"
+      },
+      "PaginatedDocumentListList": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentList"
             },
             "type": "array"
           },
@@ -1585,6 +1862,27 @@
         ],
         "type": "object"
       },
+      "PaginatedVersionListList": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/VersionList"
+            },
+            "type": "array"
+          },
+          "totalPages": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "results"
+        ],
+        "type": "object"
+      },
       "PayWay": {
         "properties": {
           "active": {
@@ -1629,6 +1927,48 @@
           "id",
           "key",
           "translations"
+        ],
+        "type": "object"
+      },
+      "PreviewLinkCreated": {
+        "properties": {
+          "expiresAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expiresAt",
+          "id",
+          "token"
+        ],
+        "type": "object"
+      },
+      "PreviewLinkWriteRequest": {
+        "properties": {
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
+            "type": "string"
+          },
+          "revisions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "documents"
         ],
         "type": "object"
       },
@@ -2232,6 +2572,68 @@
         },
         "required": [
           "settings"
+        ],
+        "type": "object"
+      },
+      "PublishCheck": {
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/PublishProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "changed",
+          "ok",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "PublishProblem": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "document": {
+            "nullable": true,
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "path"
+        ],
+        "type": "object"
+      },
+      "PublishWriteRequest": {
+        "properties": {
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "documents"
         ],
         "type": "object"
       },
@@ -3115,6 +3517,53 @@
           "windowHours"
         ],
         "type": "object"
+      },
+      "VersionList": {
+        "properties": {
+          "agent": {
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "restoredFrom": {
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "createdAt",
+          "kind",
+          "note",
+          "number"
+        ],
+        "type": "object"
       }
     }
   },
@@ -3576,6 +4025,332 @@
           }
         },
         "summary": "django.Client.StaffSales"
+      }
+    },
+    "/api/v1/builder/catalogue": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderCatalogue"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderCatalogue"
+      }
+    },
+    "/api/v1/builder/documents": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedDocumentListList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderDocuments"
+      }
+    },
+    "/api/v1/builder/documents/{key}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetail"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderDocument"
+      }
+    },
+    "/api/v1/builder/documents/{key}/draft": {
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetail"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.SaveBuilderDraft"
+      }
+    },
+    "/api/v1/builder/documents/{key}/versions": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedVersionListList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderVersions"
+      }
+    },
+    "/api/v1/builder/documents/{key}/versions/{number}/restore": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetail"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.RestoreBuilderVersion"
+      }
+    },
+    "/api/v1/builder/link-search": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkSearchResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderLinkSearch"
+      }
+    },
+    "/api/v1/builder/media": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAssetList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderMedia"
+      }
+    },
+    "/api/v1/builder/preview-links": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewLinkWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewLinkCreated"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "django.Client.CreateBuilderPreviewLink"
+      }
+    },
+    "/api/v1/builder/publish/check": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishCheck"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderPublishCheck"
       }
     },
     "/api/v1/cart": {
