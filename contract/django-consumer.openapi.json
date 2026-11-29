@@ -3400,6 +3400,32 @@
         ],
         "type": "object"
       },
+      "StaffSessionInfo": {
+        "properties": {
+          "staff": {
+            "$ref": "#/components/schemas/StaffSessionStaff"
+          }
+        },
+        "required": [
+          "staff"
+        ],
+        "type": "object"
+      },
+      "StaffSessionStaff": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role"
+        ],
+        "type": "object"
+      },
       "StoreFeatures": {
         "properties": {
           "cart": {
@@ -4402,6 +4428,23 @@
           }
         },
         "summary": "django.Client.BuilderPublishCheck"
+      }
+    },
+    "/api/v1/builder/staff-session": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffSessionInfo"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.BuilderStaffSession"
       }
     },
     "/api/v1/cart": {

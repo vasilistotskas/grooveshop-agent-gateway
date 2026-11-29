@@ -311,6 +311,15 @@ var djangoContract = []contractCall{
 		},
 	},
 	{
+		fn: "BuilderStaffSession", method: http.MethodGet,
+		path: "/builder/staff-session", status: http.StatusOK,
+		out: reflect.TypeFor[BuilderStaffSession](),
+		names: map[string]string{
+			"BuilderStaffSession": "StaffSessionInfo",
+			"BuilderSessionStaff": "StaffSessionStaff",
+		},
+	},
+	{
 		fn: "SearchProducts", method: http.MethodGet,
 		path: "/search/product", status: http.StatusOK,
 		query: []contractParam{

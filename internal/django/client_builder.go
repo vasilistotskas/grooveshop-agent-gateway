@@ -443,3 +443,38 @@ func (c *Client) CreateBuilderPreviewLink(
 	}
 	return &out, nil
 }
+
+// BuilderStaffSession is who a builder session token belongs to, read
+// again now (GET /builder/staff-session): the page editor's session the
+// editor's assistant runs for.
+type BuilderStaffSession struct {
+	Staff BuilderSessionStaff `json:"staff"`
+}
+
+// BuilderSessionStaff is the person behind a builder session: their id
+// and their role in the store (Django's TenantMembershipRole values, or
+// "superuser").
+type BuilderSessionStaff struct {
+	ID   int64  `json:"id"`
+	Role string `json:"role"`
+}
+
+// BuilderStaffSession verifies an editor's session token. Django answers
+// 401 for a token that is no session (expired, ended) and 403 for a person
+// who no longer holds a role in the store.
+func (c *Client) BuilderStaffSession(
+	ctx context.Context, host, lang string, auth Auth,
+) (*BuilderStaffSession, error) {
+	var out BuilderStaffSession
+	err := c.get(ctx, request{
+		path:     "/builder/staff-session",
+		host:     host,
+		language: lang,
+		headers:  auth.headers(),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
