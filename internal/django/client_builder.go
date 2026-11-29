@@ -147,11 +147,11 @@ type BuilderMediaAsset struct {
 }
 
 // BuilderPreviewLinkCreate is the body of POST /builder/preview-links.
-// Revisions names the draft revision each document was reviewed at
-// (Django #856).
+// Revisions names the draft revision each document was reviewed at, which
+// Django requires (#856).
 type BuilderPreviewLinkCreate struct {
 	Documents []string         `json:"documents"`
-	Revisions map[string]int64 `json:"revisions,omitempty"`
+	Revisions map[string]int64 `json:"revisions"`
 	Note      string           `json:"note,omitempty"`
 }
 
