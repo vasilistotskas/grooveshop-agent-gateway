@@ -15,6 +15,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
@@ -195,32 +196,14 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	s.reportUsage(r.Context(), t, res.usage)
 }
 
-// reportUsage logs the turn's summed token usage and records it in Django
-// on a detached context bounded by UpstreamTimeout, after the final SSE
-// event has been written so it adds no latency to the answer.
+// reportUsage records the turn's usage in the store's budget
+// (modelloop.Reporter).
 func (s *Service) reportUsage(
 	ctx context.Context, t *tenant.Tenant, usage ai.Usage,
 ) {
-	if usage.PromptTokens+usage.CompletionTokens <= 0 {
-		return
-	}
-	s.log.DebugContext(ctx, "chat turn model usage",
-		slog.String("provider", t.AIProfile.Provider),
-		slog.String("model", t.AIProfile.Model),
-		slog.Int64("prompt_tokens", usage.PromptTokens),
-		slog.Int64("completion_tokens", usage.CompletionTokens),
-		slog.Int64("total_tokens", usage.TotalTokens))
-	reportCtx, cancel := context.WithTimeout(
-		context.WithoutCancel(ctx), s.cfg.UpstreamTimeout)
-	defer cancel()
-	if err := s.budget.Record(reportCtx, t.SchemaName, ai.FeatureChat,
-		t.AIProfile.Model, usage); err != nil {
-		s.log.ErrorContext(ctx, "AI usage report failed",
-			slog.String("error", err.Error()))
-		if s.metrics != nil {
-			s.metrics.AIUsageReportFailures.Inc()
-		}
-	}
+	modelloop.Reporter{Budget: s.budget, Log: s.log, Metrics: s.metrics,
+		Timeout: s.cfg.UpstreamTimeout}.
+		Report(ctx, t.SchemaName, t.AIProfile, ai.FeatureChat, usage)
 }
 
 // endFailed ends a turn that failed. Whoever still reads the stream gets
