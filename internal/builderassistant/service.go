@@ -218,15 +218,30 @@ func (s *Service) verify(
 	return session.Staff, true
 }
 
-// allow spends a turn from the store's and the staff member's quota,
-// counted only for a valid turn, then checks the store's monthly AI
-// budget, both before any model call. A Redis or Django failure refuses
-// the turn.
+// allow checks the store's monthly AI budget, then spends a turn from
+// the store's and the staff member's quota, both before any model call.
+// The budget comes first, so no refusal costs a turn: an editor retrying
+// on an exhausted budget keeps their quota for when it renews. A Redis or
+// Django failure refuses the turn.
 func (s *Service) allow(
 	w http.ResponseWriter, r *http.Request, t *tenant.Tenant, lang string,
 	staff django.BuilderSessionStaff,
 ) bool {
 	ctx := r.Context()
+	verdict, err := s.budget.Allow(ctx, t.SchemaName)
+	if err != nil {
+		s.log.ErrorContext(ctx, "builder assistant AI budget check failed",
+			slog.String("error", err.Error()))
+		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
+		return false
+	}
+	if verdict.Exhausted {
+		s.log.InfoContext(ctx,
+			"builder assistant turn refused by the store's AI budget")
+		refuse(w, http.StatusForbidden, lang, codeBudgetExhausted,
+			verdict.ResetsAt.Format(time.RFC3339))
+		return false
+	}
 	retryAfter, err := s.quota.Allow(ctx, t.SchemaName,
 		strconv.FormatInt(staff.ID, 10), time.Now())
 	if err != nil {
@@ -240,20 +255,6 @@ func (s *Service) allow(
 		w.Header().Set("Retry-After",
 			strconv.Itoa(httpmw.RetryAfterSeconds(retryAfter)))
 		refuse(w, http.StatusTooManyRequests, lang, codeRateLimited, "")
-		return false
-	}
-	verdict, err := s.budget.Allow(ctx, t.SchemaName)
-	if err != nil {
-		s.log.ErrorContext(ctx, "builder assistant AI budget check failed",
-			slog.String("error", err.Error()))
-		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
-		return false
-	}
-	if verdict.Exhausted {
-		s.log.InfoContext(ctx,
-			"builder assistant turn refused by the store's AI budget")
-		refuse(w, http.StatusForbidden, lang, codeBudgetExhausted,
-			verdict.ResetsAt.Format(time.RFC3339))
 		return false
 	}
 	return true

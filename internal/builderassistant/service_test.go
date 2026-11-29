@@ -466,7 +466,7 @@ func TestATurnOverTheQuotaIsRefused(t *testing.T) {
 }
 
 // A store whose month's AI budget is spent is refused with when it
-// renews, as Django said.
+// renews, as Django said, and the refusal spends no quota turn.
 func TestAnExhaustedBudgetIsRefusedWithItsRenewal(t *testing.T) {
 	h := newHarness(t, noModel(t))
 	h.dj.exhausted = true
@@ -475,6 +475,11 @@ func TestAnExhaustedBudgetIsRefusedWithItsRenewal(t *testing.T) {
 	r := decodeRefusal(t, rec)
 	assert.Equal(t, codeBudgetExhausted, r.Code)
 	assert.Equal(t, "2026-11-30T22:00:00Z", r.ResetsAt)
+	// Retrying on an exhausted budget costs no quota turn: the editor
+	// keeps them for when it renews.
+	rec = h.post(t, acme(), "owner-tok", pageBody(t, nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Zero(t, h.redis.turns.Load(), "no quota turn spent")
 }
 
 // A change turn streams the model's tool steps, a proposal after each

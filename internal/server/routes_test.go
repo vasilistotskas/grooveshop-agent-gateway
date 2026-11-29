@@ -54,6 +54,21 @@ func TestInClusterRoutesBypassTheRateLimiter(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, status("/mcp"))
 }
 
+// The payments host's ingress sends every path to the gateway, the
+// assistant's included, but it is no store: the tenant middleware answers
+// the unknown store's 404 before the assistant's handler runs.
+func TestTheAssistantIsNoRouteOnThePaymentsHost(t *testing.T) {
+	h := gateway(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, builderassistant.Path,
+		strings.NewReader(`{}`))
+	req.Host = ucp.HandlerDocsHost
+	req.Header.Set("Authorization", "StaffBearer tok")
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.JSONEq(t, `{"error":"unknown store"}`, rec.Body.String())
+}
+
 // A handler panic still leaves the request's access line and metric, and
 // the panic line names the request. They record the status the client
 // got: a 500 for a panic before any write, the status already sent for

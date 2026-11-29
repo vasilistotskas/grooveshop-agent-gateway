@@ -33,9 +33,14 @@ change. The code wins over this page.
   (catalogue, link search, media); it is never logged.
 - Refusals before the stream are JSON, the gateway's `{"error"}` body with
   the code: `{"error": "<message in locale>", "code": "<code>"}`, plus
-  `resetsAt` on `budget_exhausted`. The body is read before the token, so
-  every refusal after a valid body speaks the request's `locale`; a 400 and
-  the 404 speak the store's default.
+  `resetsAt` on `budget_exhausted`, and a `Retry-After` header on
+  `rate_limited`. The body is read before the token, so every refusal after
+  a body that decodes and passes its field checks speaks the request's
+  `locale`: the 404 and the 400 for such a body speak the store's default,
+  while the 400 for a document the turn cannot start from (a
+  `documentKey` that is no page, template or group, a `nodeId` the
+  document does not hold, a draft that does not decode), which comes after
+  the session check, speaks `locale`.
 
 ## Request
 
@@ -76,10 +81,12 @@ pods' addresses, so a per-client bucket would lump them together. Its
 limit is the turn quota: `BUILDER_ASSISTANT_STORE_TURNS_PER_HOUR` per store per
 clock hour, `BUILDER_ASSISTANT_STAFF_TURNS_PER_DAY` per staff member per
 store per UTC day (`ai.Quota` under `ag:{schema}:builder:quota:…`): 429
-`rate_limited` with `Retry-After` until the full window resets. Then the
-store's monthly AI budget (`ai.Budget`, shared with the chat): 403
-`budget_exhausted` with `resetsAt`, Django's renewal date (RFC 3339, UTC).
-A Redis or Django failure in either is 503 `unavailable`.
+`rate_limited` with `Retry-After` until the full window resets. The
+store's monthly AI budget (`ai.Budget`, shared with the chat) is checked
+first: 403 `budget_exhausted` with `resetsAt`, Django's renewal date
+(RFC 3339, UTC), and the quota is spent only for a turn the budget lets
+through, so no refusal costs a quota turn (unlike `/chat`, whose quota
+comes first). A Redis or Django failure in either is 503 `unavailable`.
 
 ## SSE events
 

@@ -346,15 +346,20 @@ func (a *muxAnswer) WriteHeader(status int) { a.status = status }
 func (a *muxAnswer) Write(b []byte) (int, error) { return len(b), nil }
 
 // exceptInCluster applies mw to every route but those only callers in
-// the cluster reach: /internal/*, Django's own workers pushing over the
-// cluster Service (no ingress routes them), authenticated by the shared
-// secret, and the page editor's assistant, which only the storefront's
-// server calls. Both callers' pods stand for every caller behind them, so
-// a per-client bucket would lump them together: it would throttle a burst
-// of events from one Celery pod, and Django's outbox would wait out its
-// backoff after each 429, and every editor of every store on one
-// storefront pod would share one bucket. The assistant is bounded by its
-// own turn quota per store and per staff member instead.
+// the cluster have a reason to call: /internal/*, Django's own workers
+// pushing over the cluster Service, authenticated by the shared secret,
+// and the page editor's assistant, which the storefront's server calls.
+// The one public ingress whose prefix reaches them is the payments host
+// (every path there comes to the gateway, for the handler documents under
+// their version paths), and it is no store: the tenant middleware refuses
+// the assistant there with the unknown store's 404 before any handler
+// runs, and /internal/* still needs the shared secret. Both callers' pods
+// stand for every caller behind them, so a per-client bucket would lump
+// them together: it would throttle a burst of events from one Celery pod,
+// and Django's outbox would wait out its backoff after each 429, and
+// every editor of every store on one storefront pod would share one
+// bucket. The assistant is bounded by its own turn quota per store and
+// per staff member instead.
 func exceptInCluster(
 	mw func(http.Handler) http.Handler, next http.Handler,
 ) http.Handler {
