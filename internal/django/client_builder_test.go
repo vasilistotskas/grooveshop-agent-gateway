@@ -114,7 +114,7 @@ func TestBuilderTypedErrors(t *testing.T) {
 		c := New(srv.URL+"/api/v1", "api.example.test", "secret",
 			2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
 		_, err := c.SaveBuilderDraft(t.Context(), "shop.example.test", "el",
-			"tok", "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
+			Bearer("tok"), "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
 
 		require.ErrorIs(t, err, ErrConflict)
 		conflict, ok := errors.AsType[*BuilderRevisionConflict](err)
@@ -137,7 +137,7 @@ func TestBuilderTypedErrors(t *testing.T) {
 		c := New(srv.URL+"/api/v1", "api.example.test", "secret",
 			2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
 		_, err := c.SaveBuilderDraft(t.Context(), "shop.example.test", "el",
-			"tok", "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
+			Bearer("tok"), "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
 
 		require.ErrorIs(t, err, ErrValidation)
 		inv, ok := errors.AsType[*BuilderDocumentInvalid](err)
@@ -159,7 +159,7 @@ func TestBuilderTypedErrors(t *testing.T) {
 		c := New(srv.URL+"/api/v1", "api.example.test", "secret",
 			2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
 		_, err := c.SaveBuilderDraft(t.Context(), "shop.example.test", "el",
-			"tok", "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
+			Bearer("tok"), "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
 
 		require.ErrorIs(t, err, ErrForbidden)
 		apiErr, ok := errors.AsType[*APIError](err)

@@ -214,14 +214,15 @@ func decodeBuilderErr(err error) error {
 	return err
 }
 
-func builderIfMatchHeaders(token string, revision int64) map[string]string {
-	h := bearerHeaders(token)
+func builderIfMatchHeaders(auth Auth, revision int64) map[string]string {
+	h := auth.headers()
 	h["If-Match"] = fmt.Sprintf(`"%d"`, revision)
 	return h
 }
 
 func (c *Client) BuilderDocuments(
-	ctx context.Context, host, lang, token, kind string, page, pageSize int,
+	ctx context.Context, host, lang string, auth Auth,
+	kind string, page, pageSize int,
 ) (*Page[BuilderDocumentSummary], error) {
 	q := url.Values{}
 	if kind != "" {
@@ -239,7 +240,7 @@ func (c *Client) BuilderDocuments(
 		host:     host,
 		language: lang,
 		query:    q,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		out:      &out,
 	})
 	if err != nil {
@@ -249,7 +250,7 @@ func (c *Client) BuilderDocuments(
 }
 
 func (c *Client) BuilderDocument(
-	ctx context.Context, host, lang, token, key string,
+	ctx context.Context, host, lang string, auth Auth, key string,
 ) (*BuilderDocumentDetail, error) {
 	var out BuilderDocumentDetail
 	err := c.get(ctx, request{
@@ -257,7 +258,7 @@ func (c *Client) BuilderDocument(
 		rawPath:  "/builder/documents/" + url.PathEscape(key),
 		host:     host,
 		language: lang,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		out:      &out,
 	})
 	if err != nil {
@@ -267,7 +268,7 @@ func (c *Client) BuilderDocument(
 }
 
 func (c *Client) SaveBuilderDraft(
-	ctx context.Context, host, lang, token, key string,
+	ctx context.Context, host, lang string, auth Auth, key string,
 	revision int64, body BuilderDraftWrite,
 ) (*BuilderDocumentDetail, error) {
 	var out BuilderDocumentDetail
@@ -276,7 +277,7 @@ func (c *Client) SaveBuilderDraft(
 		rawPath:  "/builder/documents/" + url.PathEscape(key) + "/draft",
 		host:     host,
 		language: lang,
-		headers:  builderIfMatchHeaders(token, revision),
+		headers:  builderIfMatchHeaders(auth, revision),
 		body:     body,
 		out:      &out,
 	})
@@ -287,7 +288,8 @@ func (c *Client) SaveBuilderDraft(
 }
 
 func (c *Client) BuilderVersions(
-	ctx context.Context, host, lang, token, key string, pageSize int,
+	ctx context.Context, host, lang string, auth Auth, key string,
+	pageSize int,
 ) (*Page[BuilderVersion], error) {
 	q := url.Values{}
 	if pageSize > 0 {
@@ -300,7 +302,7 @@ func (c *Client) BuilderVersions(
 		host:     host,
 		language: lang,
 		query:    q,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		out:      &out,
 	})
 	if err != nil {
@@ -310,7 +312,7 @@ func (c *Client) BuilderVersions(
 }
 
 func (c *Client) RestoreBuilderVersion(
-	ctx context.Context, host, lang, token, key string,
+	ctx context.Context, host, lang string, auth Auth, key string,
 	number, revision int64,
 ) (*BuilderDocumentDetail, error) {
 	var out BuilderDocumentDetail
@@ -320,7 +322,7 @@ func (c *Client) RestoreBuilderVersion(
 			url.PathEscape(key), number),
 		host:     host,
 		language: lang,
-		headers:  builderIfMatchHeaders(token, revision),
+		headers:  builderIfMatchHeaders(auth, revision),
 		out:      &out,
 	})
 	if err != nil {
@@ -330,14 +332,14 @@ func (c *Client) RestoreBuilderVersion(
 }
 
 func (c *Client) BuilderCatalogue(
-	ctx context.Context, host, lang, token string,
+	ctx context.Context, host, lang string, auth Auth,
 ) (*BuilderCatalogue, error) {
 	var out BuilderCatalogue
 	err := c.get(ctx, request{
 		path:     "/builder/catalogue",
 		host:     host,
 		language: lang,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		out:      &out,
 	})
 	if err != nil {
@@ -347,7 +349,7 @@ func (c *Client) BuilderCatalogue(
 }
 
 func (c *Client) BuilderPublishCheck(
-	ctx context.Context, host, lang, token string,
+	ctx context.Context, host, lang string, auth Auth,
 	body BuilderPublishCheckRequest,
 ) (*BuilderPublishCheckResult, error) {
 	var out BuilderPublishCheckResult
@@ -355,7 +357,7 @@ func (c *Client) BuilderPublishCheck(
 		path:     "/builder/publish/check",
 		host:     host,
 		language: lang,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		body:     body,
 		out:      &out,
 	})
@@ -366,7 +368,8 @@ func (c *Client) BuilderPublishCheck(
 }
 
 func (c *Client) BuilderLinkSearch(
-	ctx context.Context, host, lang, token, query, kinds, locale string,
+	ctx context.Context, host, lang string, auth Auth,
+	query, kinds, locale string,
 ) (*BuilderLinkSearchResult, error) {
 	q := url.Values{}
 	if query != "" {
@@ -384,7 +387,7 @@ func (c *Client) BuilderLinkSearch(
 		host:     host,
 		language: lang,
 		query:    q,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		out:      &out,
 	})
 	if err != nil {
@@ -394,7 +397,8 @@ func (c *Client) BuilderLinkSearch(
 }
 
 func (c *Client) BuilderMedia(
-	ctx context.Context, host, lang, token, search string, page, pageSize int,
+	ctx context.Context, host, lang string, auth Auth,
+	search string, page, pageSize int,
 ) (*Page[BuilderMediaAsset], error) {
 	q := url.Values{}
 	if search != "" {
@@ -412,7 +416,7 @@ func (c *Client) BuilderMedia(
 		host:     host,
 		language: lang,
 		query:    q,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		out:      &out,
 	})
 	if err != nil {
@@ -422,7 +426,7 @@ func (c *Client) BuilderMedia(
 }
 
 func (c *Client) CreateBuilderPreviewLink(
-	ctx context.Context, host, lang, token string,
+	ctx context.Context, host, lang string, auth Auth,
 	body BuilderPreviewLinkCreate,
 ) (*BuilderPreviewLinkCreated, error) {
 	var out BuilderPreviewLinkCreated
@@ -430,7 +434,7 @@ func (c *Client) CreateBuilderPreviewLink(
 		path:     "/builder/preview-links",
 		host:     host,
 		language: lang,
-		headers:  bearerHeaders(token),
+		headers:  auth.headers(),
 		body:     body,
 		out:      &out,
 	})

@@ -155,7 +155,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"as the connected person's role allows. Nothing here publishes; " +
 			"a person publishes in the editor.",
 	})
-	h := &handlers{deps: d, cats: cats}
+	h := &handlers{deps: d, cats: cats, surface: adminSurface{dj: d.Django}}
 	rec := mcptool.Recorder{Server: mcptool.ServerAdmin, Log: d.Log,
 		Metrics: d.Metrics}
 
@@ -362,8 +362,9 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 }
 
 type handlers struct {
-	deps Deps
-	cats *catalogueCache
+	deps    Deps
+	cats    *catalogueCache
+	surface surface
 }
 
 // call is what every tool does first: the store, the language, the
@@ -377,7 +378,7 @@ func (h *handlers) call(
 		return nil, "", nil, errors.New(
 			"internal error: request is missing store context; retry")
 	}
-	staff, ok := staffFrom(ctx)
+	staff, ok := h.surface.staff(ctx)
 	if !ok {
 		return nil, "", nil, errors.New(
 			"internal error: request is missing its credential; retry")
@@ -394,6 +395,18 @@ func (h *handlers) call(
 		}
 	}
 	return t, django.Language(ctx, t.TenantConfig), staff, nil
+}
+
+// pagesCall is call for a page tool: it answers the call's pages in place
+// of its credential.
+func (h *handlers) pagesCall(
+	ctx context.Context, scope string,
+) (*tenant.Tenant, string, pages, error) {
+	t, lang, staff, err := h.call(ctx, scope)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return t, lang, h.surface.pages(ctx, t, lang, staff), nil
 }
 
 func scopeRefusal(p *django.StaffProfile, scope string) error {
@@ -424,10 +437,15 @@ func scopeRefusal(p *django.StaffProfile, scope string) error {
 func (h *handlers) upstreamErr(
 	ctx context.Context, err error, notFound string,
 ) error {
+	// The editor's pages answer their own refusals (a document the turn
+	// does not edit, a change outside the selection) as tool errors.
+	if te, ok := errors.AsType[*mcptool.ToolError](err); ok {
+		return te
+	}
 	apiErr, _ := errors.AsType[*django.APIError](err)
 	switch {
 	case errors.Is(err, django.ErrNotFound):
-		if h.accessOff(ctx) {
+		if h.surface.accessGated() && h.accessOff(ctx) {
 			return &mcptool.ToolError{Code: mcptool.CodeAccessOff,
 				Hint: "the store has switched AI app access off for its " +
 					"team; tell the person: an Owner or Admin can turn it " +

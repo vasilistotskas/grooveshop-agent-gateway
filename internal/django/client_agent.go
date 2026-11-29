@@ -47,10 +47,6 @@ type AgentLoyalty struct {
 	} `json:"tier"`
 }
 
-func bearerHeaders(token string) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + token}
-}
-
 func (c *Client) AgentMe(
 	ctx context.Context, host, lang, token string,
 ) (*AgentProfile, error) {

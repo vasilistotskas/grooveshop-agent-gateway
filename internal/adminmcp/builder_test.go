@@ -1798,6 +1798,8 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 	dj := django.New(srv.URL+"/api/v1", "api.acme.test", "secret",
 		5*time.Second, quietLog(), obs.NewMetrics())
 	cache := newCatalogueCache()
+	p := storeReads{dj: dj, host: "shop.acme.test", lang: "el",
+		auth: django.Bearer("tok")}
 
 	type res struct {
 		cat *parsedCatalogue
@@ -1805,7 +1807,7 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 	}
 	done := make(chan res, 1)
 	go func() {
-		cat, err := cache.get(t.Context(), dj, "acme", "shop.acme.test", "el", "tok")
+		cat, err := cache.get(t.Context(), p, "acme")
 		done <- res{cat, err}
 	}()
 
@@ -1817,7 +1819,7 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 	require.NoError(t, first.err)
 	assert.Equal(t, "v1", first.cat.hash, "in-flight caller still receives its own fetch result")
 
-	second, err := cache.get(t.Context(), dj, "acme", "shop.acme.test", "el", "tok")
+	second, err := cache.get(t.Context(), p, "acme")
 	require.NoError(t, err)
 	assert.Equal(t, "v2", second.hash, "stale in-flight fetch must not populate cache after drop")
 	assert.Equal(t, int32(2), calls.Load())
