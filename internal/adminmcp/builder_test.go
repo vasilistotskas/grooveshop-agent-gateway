@@ -2126,3 +2126,33 @@ func TestAddSectionKeepsToTheListsLimit(t *testing.T) {
 		assert.Equal(t, int64(1), turn.Revision())
 	})
 }
+
+// The blocks add_section starts a block with keep to the same limit as a
+// later add: the store's maxBlocksPerNode too, not only the block's own
+// maxBlocks.
+func TestStartingBlocksKeepToTheStoresLimitPerNode(t *testing.T) {
+	var cat map[string]any
+	require.NoError(t, json.Unmarshal(loadFixture(t, "builder_catalogue.json"), &cat))
+	cat["limits"].(map[string]any)["maxBlocksPerNode"] = 1
+	raw, err := json.Marshal(cat)
+	require.NoError(t, err)
+	f := newBuilderFake(t)
+	f.catBody = raw
+	session := connect(t, stack(f.serve(t), acme()))
+
+	item := func(q string) map[string]any {
+		return map[string]any{"type": "faq_item", "texts": map[string]any{
+			"/question": map[string]any{"el": q, "en": q},
+			"/answer":   map[string]any{"el": "Ναι.", "en": "Yes."}}}
+	}
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "add_section", Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "type": "faq",
+			"blocks": []any{item("Α;"), item("Β;")}}})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	require.NotEmpty(t, e.Problems)
+	assert.Equal(t, "/blocks", e.Problems[0].Path)
+	assert.Equal(t, "too_many_blocks", e.Problems[0].Code)
+	assert.Zero(t, f.putCalls.Load())
+}

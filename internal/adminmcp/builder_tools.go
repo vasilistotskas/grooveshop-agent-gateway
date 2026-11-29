@@ -1346,7 +1346,7 @@ func startBlocks(
 	blocks []AddBlockIn, used map[string]struct{}, i18n draftI18n,
 ) ([]string, []mcptool.Problem) {
 	var probs []mcptool.Problem
-	if limit, ok := parent.Limits["maxBlocks"]; ok && len(blocks) > limit {
+	if limit := childLimit(cat, parent); limit > 0 && len(blocks) > limit {
 		probs = append(probs, mcptool.Problem{
 			Path:    "/blocks",
 			Code:    "too_many_blocks",

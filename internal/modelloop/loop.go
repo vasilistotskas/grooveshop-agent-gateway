@@ -123,17 +123,21 @@ func Run(
 			reply.WriteString(p.Refusal)
 			break
 		}
-		if len(msg.ToolCalls) == 0 || last {
+		if len(msg.ToolCalls) == 0 {
 			break
 		}
 		// A response cut short (its token cap, a content filter, a stream
 		// that ended with no finish) can hold a whole-looking call the
-		// model never finished deciding on: none of its calls run.
+		// model never finished deciding on: none of its calls run, and the
+		// words it streamed are as cut, on the last iteration too.
 		if reason := acc.Choices[0].FinishReason; !slices.Contains(
 			toolCallFinishes, reason) {
 			return Result{Usage: usage}, fmt.Errorf(
 				"model response ended %q before its tool calls could run",
 				reason)
+		}
+		if last {
+			break
 		}
 
 		assistant := msg.ToParam()

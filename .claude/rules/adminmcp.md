@@ -68,9 +68,10 @@ Loads when working on the staff server. It must not import
     under that language (`/texts/<pointer>/<language>`). `add_section` takes
     `blocks` to start a block with its own children, because a preset's text
     comes from the editor's labels, which the catalogue does not carry. It
-    refuses an entry past its list's limit (`too_many_blocks`): a block's
-    own `maxBlocks` and the catalogue's `maxBlocksPerNode`, whichever is
-    lower, or `maxSectionsPerDocument` at the top (`childLimit`). The
+    refuses an entry past its list's limit (`too_many_blocks`), and
+    `blocks` longer than it: a block's own `maxBlocks` and the catalogue's
+    `maxBlocksPerNode`, whichever is lower, or `maxSectionsPerDocument` at
+    the top (`childLimit`). The
     shared catalogue fetch outlives a caller that gives up but ends at the
     shutdown cut (`httpmw.UntilShutdown`).
   - **A block the store does not offer** (its feature off, so Django's

@@ -106,3 +106,48 @@ func TestToolCallsOfACutResponseDoNotRun(t *testing.T) {
 		})
 	}
 }
+
+// wordsAndToolCallEnding streams words and a tool call ending with
+// finish.
+func wordsAndToolCallEnding(finish string) string {
+	return `data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[{"index":0,"delta":{"role":"assistant",` +
+		`"content":"Partial"},"finish_reason":null}]}` + "\n\n" +
+		toolCallEnding(finish)
+}
+
+// On the last iteration a tool call is never run, and a response cut
+// short there fails the turn rather than answer its cut words.
+func TestACutLastResponseFailsTheTurn(t *testing.T) {
+	for _, c := range []struct {
+		finish string
+		ok     bool
+	}{{"stop", true}, {"tool_calls", true}, {"length", false}} {
+		t.Run(c.finish, func(t *testing.T) {
+			client := ai.New(true, option.WithHTTPClient(&http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK,
+						Header: http.Header{"Content-Type": {"text/event-stream"}},
+						Body: io.NopCloser(strings.NewReader(
+							wordsAndToolCallEnding(c.finish)))}, nil
+				})}))
+			s := &recording{}
+			res, err := Run(t.Context(), client, Params{
+				Profile: &django.AIProfile{Provider: "openai",
+					BaseURL: "https://api.openai.com/v1/", Model: "m",
+					APIKey: "sk-test"},
+				Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				MaxIterations: 1, MaxTokens: 100, Timeout: 5 * time.Second,
+			}, s)
+			assert.Empty(t, s.ran, "no tool runs on the last iteration")
+			assert.Equal(t, int64(5), res.Usage.PromptTokens)
+			if c.ok {
+				require.NoError(t, err)
+				assert.Equal(t, "Partial", res.Text)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, res.Text)
+		})
+	}
+}
