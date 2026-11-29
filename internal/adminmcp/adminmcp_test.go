@@ -356,8 +356,9 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 	}
 	assert.ElementsMatch(t, want, names)
 
-	// Every builder read tool (except check_page) requires ScopeBuilderRead,
-	// and every builder write tool plus check_page requires ScopeBuilderWrite.
+	// Every builder read tool (except check_page) needs ScopeBuilderRead or,
+	// as Django's builder access allows, ScopeBuilderWrite; every builder
+	// write tool plus check_page needs ScopeBuilderWrite.
 	builderReadCalls := []struct {
 		name string
 		args map[string]any
@@ -391,11 +392,23 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		res, err := writeOnlySession.CallTool(t.Context(),
 			&mcp.CallToolParams{Name: c.name, Arguments: c.args})
 		require.NoError(t, err, c.name)
+		if res.IsError {
+			assert.NotEqual(t, mcptool.CodeNotGranted, toolError(t, res).Code, c.name)
+		}
+	}
+	assert.NotZero(t, writeOnly.hits["builder"].Load(), "the reads reached the store")
+
+	nothing := &fakeDjango{granted: []string{ScopeReviews}}
+	nothingSession := connect(t, stack(nothing.serve(t), acme()))
+	for _, c := range builderReadCalls {
+		res, err := nothingSession.CallTool(t.Context(),
+			&mcp.CallToolParams{Name: c.name, Arguments: c.args})
+		require.NoError(t, err, c.name)
 		e := toolError(t, res)
 		assert.Equal(t, mcptool.CodeNotGranted, e.Code, c.name)
 		assert.Contains(t, e.Hint, ScopeBuilderRead, c.name)
 	}
-	assert.Zero(t, writeOnly.hits["builder"].Load())
+	assert.Zero(t, nothing.hits["builder"].Load())
 
 	readOnly := &fakeDjango{granted: []string{ScopeBuilderRead}}
 	readOnlySession := connect(t, stack(readOnly.serve(t), acme()))

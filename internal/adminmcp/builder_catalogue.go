@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
@@ -177,9 +178,9 @@ func (p *parsedCatalogue) validateSettings(
 			return collectSchemaProblems(ve), nil
 		}
 		return []mcptool.Problem{{
-			Path:    "",
-			Code:    "invalid_settings",
-			Message: err.Error(),
+			Path:   "",
+			Code:   "invalid_settings",
+			Detail: mcptool.MarkUntrusted("page", err.Error()),
 		}}, nil
 	}
 	return nil, nil
@@ -204,9 +205,9 @@ func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {
 			path = "/" + strings.Join(escaped, "/")
 		}
 		return []mcptool.Problem{{
-			Path:    path,
-			Code:    "invalid_settings",
-			Message: ve.Error(),
+			Path:   path,
+			Code:   "invalid_settings",
+			Detail: mcptool.MarkUntrusted("page", ve.Error()),
 		}}
 	}
 	var out []mcptool.Problem
@@ -253,14 +254,20 @@ func (p *parsedCatalogue) validateNodeTree(
 type cachedCatalogue struct {
 	cat     *parsedCatalogue
 	expires time.Time
+	// refetched marks a catalogue fetched because a block was missing from
+	// the one before: a block still missing is one the store does not offer,
+	// and asks for no further fetch until the entry expires.
+	refetched bool
 }
 
 // catalogueCache holds one parsed catalogue per store schema for catalogueTTL,
-// bounded at maxCachedCatalogues like serverCache.
+// bounded at maxCachedCatalogues like serverCache. Concurrent fetches for one
+// store share one request to Django.
 type catalogueCache struct {
 	mu      sync.Mutex
 	entries map[string]cachedCatalogue
 	gen     map[string]uint64
+	flight  singleflight.Group
 }
 
 func newCatalogueCache() *catalogueCache {
@@ -274,37 +281,77 @@ func (c *catalogueCache) get(
 	ctx context.Context, dj *django.Client,
 	schema, host, lang, token string,
 ) (*parsedCatalogue, error) {
-	now := time.Now()
 	c.mu.Lock()
-	if e, ok := c.entries[schema]; ok && now.Before(e.expires) {
+	if e, ok := c.entries[schema]; ok && time.Now().Before(e.expires) {
 		c.mu.Unlock()
 		return e.cat, nil
 	}
+	c.mu.Unlock()
+	return c.fetch(ctx, dj, schema, host, lang, token, false)
+}
+
+// refresh answers the catalogue to use after seen lacked a block: the one
+// another call fetched since, else a new fetch. When seen was itself such a
+// refetch it answers seen, so a block the store does not offer costs one
+// fetch per catalogue, not one per call.
+func (c *catalogueCache) refresh(
+	ctx context.Context, dj *django.Client,
+	schema, host, lang, token string, seen *parsedCatalogue,
+) (*parsedCatalogue, error) {
+	c.mu.Lock()
+	e, ok := c.entries[schema]
+	live := ok && time.Now().Before(e.expires)
+	switch {
+	case live && e.cat != seen:
+		c.mu.Unlock()
+		return e.cat, nil
+	case live && e.refetched:
+		c.mu.Unlock()
+		return seen, nil
+	}
+	delete(c.entries, schema)
+	c.gen[schema]++
+	c.mu.Unlock()
+	return c.fetch(ctx, dj, schema, host, lang, token, true)
+}
+
+func (c *catalogueCache) fetch(
+	ctx context.Context, dj *django.Client,
+	schema, host, lang, token string, refetched bool,
+) (*parsedCatalogue, error) {
+	c.mu.Lock()
 	startGen := c.gen[schema]
 	c.mu.Unlock()
-
-	raw, err := dj.BuilderCatalogue(ctx, host, lang, token)
-	if err != nil {
-		return nil, err
-	}
-	parsed, err := parseCatalogue(raw)
-	if err != nil {
-		return nil, err
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.gen[schema] != startGen {
+	key := fmt.Sprintf("%s/%d/%t", schema, startGen, refetched)
+	v, err, _ := c.flight.Do(key, func() (any, error) {
+		// Shared by every caller waiting on this fetch: one caller giving up
+		// must not fail the others.
+		raw, err := dj.BuilderCatalogue(context.WithoutCancel(ctx), host, lang, token)
+		if err != nil {
+			return nil, err
+		}
+		parsed, err := parseCatalogue(raw)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.gen[schema] == startGen {
+			if len(c.entries) >= maxCachedCatalogues {
+				c.entries = map[string]cachedCatalogue{}
+			}
+			c.entries[schema] = cachedCatalogue{
+				cat:       parsed,
+				expires:   time.Now().Add(catalogueTTL),
+				refetched: refetched,
+			}
+		}
 		return parsed, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if len(c.entries) >= maxCachedCatalogues {
-		c.entries = map[string]cachedCatalogue{}
-	}
-	c.entries[schema] = cachedCatalogue{
-		cat:     parsed,
-		expires: time.Now().Add(catalogueTTL),
-	}
-	return parsed, nil
+	return v.(*parsedCatalogue), nil
 }
 
 func (c *catalogueCache) drop(schema string) {

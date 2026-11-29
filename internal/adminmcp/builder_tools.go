@@ -43,8 +43,7 @@ func (h *handlers) outlineNode(
 		return built, nil
 	}
 	// Refetched once: a cached catalogue may predate a storefront deploy.
-	h.cats.drop(t.SchemaName)
-	cat, err := h.catalogue(ctx, t, lang, token)
+	cat, err := h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token, cat)
 	if err != nil {
 		return OutlineNode{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -59,10 +58,13 @@ func (h *handlers) outlineNode(
 // catalogue once (a cached copy may predate a storefront deploy); a type
 // still missing is one the store does not offer.
 func (h *handlers) blockDef(
-	ctx context.Context, t *tenant.Tenant, lang, token, bare string,
+	ctx context.Context, t *tenant.Tenant, lang, token string,
+	seen *parsedCatalogue, bare string,
 ) (*parsedCatalogue, *catalogueBlock, error) {
-	h.cats.drop(t.SchemaName)
-	cat, err := h.catalogue(ctx, t, lang, token)
+	if b := seen.byType[bare]; b != nil {
+		return seen, b, nil
+	}
+	cat, err := h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token, seen)
 	if err != nil {
 		return nil, nil, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -255,8 +257,7 @@ func (h *handlers) getPage(
 		// Refetched once: a cached catalogue may predate a storefront
 		// deploy. A block still missing is one the store does not offer,
 		// and comes back opaque, so the rest of the page stays readable.
-		h.cats.drop(t.SchemaName)
-		cat, err = h.catalogue(ctx, t, lang, staff.Bearer)
+		cat, err = h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, staff.Bearer, cat)
 		if err != nil {
 			return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 		}
@@ -426,6 +427,15 @@ func (h *handlers) getBlock(
 		return nil, GetBlockOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
 	b, ok := cat.byType[in.Type]
+	if !ok {
+		// Refetched once: a block a storefront deploy or a feature just
+		// switched on added is offered at once, not after the cache expires.
+		cat, err = h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, staff.Bearer, cat)
+		if err != nil {
+			return nil, GetBlockOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+		}
+		b, ok = cat.byType[in.Type]
+	}
 	if !ok {
 		return nil, GetBlockOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeNotFound,
@@ -621,10 +631,10 @@ func (h *handlers) checkPage(
 			pg = *p.Document
 		}
 		problems = append(problems, mcptool.Problem{
-			Page:    pg,
-			Path:    p.Path,
-			Code:    p.Code,
-			Message: p.Message,
+			Page:   pg,
+			Path:   p.Path,
+			Code:   p.Code,
+			Detail: mcptool.MarkUntrusted("store", p.Message),
 		})
 	}
 	return nil, CheckPageOut{
@@ -786,6 +796,15 @@ func (h *handlers) addSection(
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
 	b, ok := cat.byType[in.Type]
+	if !ok {
+		// Refetched once: a block a storefront deploy or a feature just
+		// switched on added is offered at once, not after the cache expires.
+		cat, err = h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, staff.Bearer, cat)
+		if err != nil {
+			return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+		}
+		b, ok = cat.byType[in.Type]
+	}
 	if !ok {
 		return nil, NodeWriteOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeInvalid,
@@ -1030,7 +1049,7 @@ func (h *handlers) updateSection(
 	b := cat.byType[bare]
 	if in.Settings != nil {
 		if b == nil {
-			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, bare)
+			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, cat, bare)
 			if err != nil {
 				return nil, NodeWriteOut{}, err
 			}
@@ -1420,10 +1439,18 @@ func (h *handlers) setTexts(
 	if in.ID == documentNodeID {
 		dk := cat.documentKinds[doc.Kind]
 		if dk == nil {
-			h.cats.drop(t.SchemaName)
-			return nil, SetTextsOut{}, catalogueBrokenErr(fmt.Sprintf(
-				"the store's catalogue has no document kind %q; nothing "+
-					"was saved; retry shortly", doc.Kind))
+			// The storefront gives roots to some kinds only (a group has
+			// no settings of its own, Django's _check_root): a fact of the
+			// kind, not a stale catalogue, so retrying cannot help.
+			return nil, SetTextsOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    "/id",
+					Code:    "document_settings_not_allowed",
+					Message: fmt.Sprintf("a %s document has no texts of its own", doc.Kind),
+				}},
+				Hint: "set the texts of one of its sections or blocks instead; call get_page for their ids",
+			}
 		}
 		if draft.Settings == nil {
 			draft.Settings = map[string]any{}
@@ -1443,7 +1470,7 @@ func (h *handlers) setTexts(
 		bare := bareBlockType(loc.node.Type)
 		b := cat.byType[bare]
 		if b == nil {
-			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, bare)
+			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, cat, bare)
 			if err != nil {
 				return nil, SetTextsOut{}, err
 			}

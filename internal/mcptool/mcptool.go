@@ -24,12 +24,16 @@ import (
 )
 
 // Problem is one validation or publish-check issue reported by a tool
-// error (invalid or invalid_document).
+// error (invalid or invalid_document). Message is the gateway's own
+// wording; Detail is a reason written elsewhere (the store's, or a schema
+// validator's that quotes the value it refused, which can be page copy),
+// marked untrusted. A problem carries one or the other.
 type Problem struct {
-	Page    string `json:"page,omitempty"`
-	Path    string `json:"path"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Page    string     `json:"page,omitempty"`
+	Path    string     `json:"path"`
+	Code    string     `json:"code"`
+	Message string     `json:"message,omitempty"`
+	Detail  *Untrusted `json:"detail,omitempty"`
 }
 
 // ToolError is a failed tool call's answer, rendered as JSON text so an

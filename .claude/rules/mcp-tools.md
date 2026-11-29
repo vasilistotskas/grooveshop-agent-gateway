@@ -61,8 +61,11 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   true}` with actionable text. A Django failure goes through
   `upstreamErr`, which renders an `mcptool.ToolError` as JSON text:
   Django's `code` and its `detail` (or its validation `fields`), optional
-  `problems` (`[]mcptool.Problem{Page, Path, Code, Message}` for `invalid`
-  and `invalid_document`), `retryAfterSeconds` for a throttle, and a `hint`.
+  `problems` (`[]mcptool.Problem{Page, Path, Code, Message, Detail}` for
+  `invalid` and `invalid_document`: `Message` is the gateway's own wording,
+  `Detail` a reason written elsewhere, the store's or a schema validator's
+  that quotes the refused value, marked `mcptool.Untrusted`),
+  `retryAfterSeconds` for a throttle, and a `hint`.
   A 403 is reported as `not_found` on /mcp and the chat, and on /mcp/admin
   as `agent_cannot_publish` when Django returns that code, else `not_allowed`
   (the person needs to know it is their role, `.claude/rules/adminmcp.md`).

@@ -71,6 +71,13 @@ Loads when working on the staff server. It must not import
     catalogue leaves it out): after one refetch, `get_page` shows it opaque
     (`unavailable`, none of its copy) and every write on it is refused
     `block_not_offered` before the save; `remove_section` still removes it.
+    A miss refetches the catalogue once per cached catalogue
+    (`catalogueCache.refresh`), in every tool that looks a block up, and
+    concurrent fetches for one store share one request.
+  - The read tools take `admin:builder:write` in place of
+    `admin:builder:read`, as Django's builder access does. A problem's
+    reason from Django or a schema check comes back as `detail`, marked
+    untrusted (it can quote page copy).
   - **No presence**: the gateway never sends builder presence heartbeats.
   - Any other write tool outside page-builder drafts still needs the owner's
     approval first (`grooveshop-docs/src/dev/flows/staff-mcp.md`).

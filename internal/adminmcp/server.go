@@ -287,7 +287,8 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 		Annotations: mcptool.ReadOnly("Check pages for publishing"),
 		Description: "Run the store's publish validation on one or more " +
 			"documents without publishing: reports what changed and any " +
-			"validation, contrast or broken-reference problems.",
+			"validation, contrast or broken-reference problems." +
+			builderUntrustedNote,
 	}, h.checkPage)
 	mcptool.Add(srv, rec, &mcp.Tool{
 		Name:        "list_versions",
@@ -383,7 +384,13 @@ func (h *handlers) call(
 	}
 	if scope != "" {
 		if err := scopeRefusal(staff.Profile, scope); err != nil {
-			return nil, "", nil, err
+			// Django's builder access lets the write scope read too
+			// (AgentBuilderAccess), so an app granted only it can still
+			// read the revision every write needs.
+			if scope != ScopeBuilderRead ||
+				scopeRefusal(staff.Profile, ScopeBuilderWrite) != nil {
+				return nil, "", nil, err
+			}
 		}
 	}
 	return t, django.Language(ctx, t.TenantConfig), staff, nil
@@ -482,10 +489,10 @@ func (h *handlers) upstreamErr(
 					pg = *p.Document
 				}
 				problems = append(problems, mcptool.Problem{
-					Page:    pg,
-					Path:    p.Path,
-					Code:    p.Code,
-					Message: p.Message,
+					Page:   pg,
+					Path:   p.Path,
+					Code:   p.Code,
+					Detail: mcptool.MarkUntrusted("store", p.Message),
 				})
 			}
 			return &mcptool.ToolError{
