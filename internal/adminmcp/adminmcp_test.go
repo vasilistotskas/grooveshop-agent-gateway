@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -509,7 +510,8 @@ func TestAScopeNotGrantedIsRefusedWithoutAskingTheStore(t *testing.T) {
 	require.NoError(t, err)
 	e = toolError(t, res)
 	assert.Equal(t, mcptool.CodeNotGranted, e.Code)
-	assert.Contains(t, e.Hint, ScopeBuilderWrite)
+	// One wording for every scope, the consent page's own label included.
+	assert.Equal(t, fmt.Sprintf("this connection was not given %q; to use it, disconnect and connect the store again, and approve it on the consent page", ScopeBuilderWrite), e.Hint)
 
 	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      "check_page",

@@ -67,8 +67,9 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   as `agent_cannot_publish` when Django returns that code, else `not_allowed`
   (the person needs to know it is their role, `.claude/rules/adminmcp.md`).
   On /mcp/admin, a 409 `revision_conflict` maps `*django.BuilderRevisionConflict`
-  to code `revision_conflict` with current revision, actor and time in the
-  hint, and a 400 `invalid_document` maps `*django.BuilderDocumentInvalid`
+  to code `revision_conflict` with the current revision and time in the
+  hint (never the saver's name, which is store-written text: `get_page` answers
+  it marked untrusted), and a 400 `invalid_document` maps `*django.BuilderDocumentInvalid`
   into `problems`. A 5xx or network failure is only
   `unavailable`: no upstream text beyond what Django wrote for a client.
   The other failures an agent acts on by their kind are `ToolError`s

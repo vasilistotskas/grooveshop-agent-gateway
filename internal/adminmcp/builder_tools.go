@@ -554,8 +554,17 @@ type VersionSummary struct {
 	Kind      string             `json:"kind"`
 	CreatedAt string             `json:"createdAt"`
 	By        *mcptool.Untrusted `json:"by"`
-	Agent     *string            `json:"agent"`
+	Agent     *mcptool.Untrusted `json:"agent"`
 	Note      *mcptool.Untrusted `json:"note,omitempty"`
+}
+
+// appName marks the AI app's name, which the app chose when it
+// registered, as untrusted; nil for a person's version.
+func appName(agent *string) *mcptool.Untrusted {
+	if agent == nil {
+		return nil
+	}
+	return mcptool.MarkUntrusted("app", *agent)
 }
 
 type ListVersionsOut struct {
@@ -582,7 +591,7 @@ func (h *handlers) listVersions(
 			Kind:      v.Kind,
 			CreatedAt: v.CreatedAt,
 			By:        staffName(v.CreatedBy),
-			Agent:     v.Agent,
+			Agent:     appName(v.Agent),
 			Note:      mcptool.MarkUntrusted("staff", v.Note),
 		})
 	}
@@ -1113,10 +1122,10 @@ func (h *handlers) setTexts(
 	if in.ID == documentNodeID {
 		dk := cat.documentKinds[doc.Kind]
 		if dk == nil {
-			return nil, SetTextsOut{}, &mcptool.ToolError{
-				Code: mcptool.CodeInvalid,
-				Hint: fmt.Sprintf("document kind %q has no root texts", doc.Kind),
-			}
+			h.cats.drop(t.SchemaName)
+			return nil, SetTextsOut{}, catalogueBrokenErr(fmt.Sprintf(
+				"the store's catalogue has no document kind %q; nothing "+
+					"was saved; retry shortly", doc.Kind))
 		}
 		if draft.Settings == nil {
 			draft.Settings = map[string]any{}

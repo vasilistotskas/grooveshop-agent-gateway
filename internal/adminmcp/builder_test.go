@@ -346,7 +346,8 @@ func TestARevisionConflictIsReportedAndNotRetried(t *testing.T) {
 	e := toolError(t, res)
 	assert.Equal(t, django.CodeRevisionConflict, e.Code)
 	assert.Contains(t, e.Hint, "revision 9")
-	assert.Contains(t, e.Hint, "Bob Admin")
+	assert.NotContains(t, e.Hint, "Bob Admin",
+		"a staff name is store-written text; get_page marks it untrusted")
 	assert.EqualValues(t, 1, f.putCalls.Load(), "conflict must never be retried")
 }
 
@@ -859,6 +860,29 @@ func TestSetThemeRefusesPrimaryChangeWithoutActionShades(t *testing.T) {
 }
 
 func TestBuilderChecksNeverFailOpen(t *testing.T) {
+	t.Run("catalogue_without_base_language_fails_closed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		var catDoc map[string]any
+		require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+		catDoc["languages"].(map[string]any)["base"] = ""
+		var err error
+		f.catBody, err = json.Marshal(catDoc)
+		require.NoError(t, err)
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "set_texts",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "hero_1",
+				"texts": map[string]any{"/heading": map[string]any{"en": "Hi"}},
+			},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
 	t.Run("broken_schema_fails_closed", func(t *testing.T) {
 		f := newBuilderFake(t)
 		var catDoc map[string]any
@@ -1017,4 +1041,22 @@ func TestListPagesFollowsPaginationAndCaps(t *testing.T) {
 		assert.True(t, out.Truncated)
 		assert.Len(t, out.Pages, listPagesMaxPages)
 	})
+}
+
+func TestAnAppsNameComesBackMarkedUntrusted(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "list_versions", Arguments: map[string]any{"page": "page:about"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out ListVersionsOut
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Len(t, out.Versions, 2)
+	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "app", Text: "Claude"},
+		out.Versions[0].Agent, "the app chose its name when it registered")
+	assert.Nil(t, out.Versions[1].Agent, "a person's version names no app")
 }

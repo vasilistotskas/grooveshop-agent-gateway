@@ -31,7 +31,7 @@ Loads when working on the staff server. It must not import
   `/agent/staff/me` first, so a store that switched access off answers
   `access_off`, never "no data".
   Customer-written text, page copy, link labels, media alt text, version notes
-  and staff names (`by` / `updatedBy`) come back as
+  staff names (`by` / `updatedBy`) and an AI app's name (`agent`) come back as
   `{untrusted: true, source, text}` (`mcptool.Untrusted`). Staff tokens
   come from Django's staff issuer, never the store's own (that one signs in
   customers), and are bound to the store's `/mcp/admin` on its primary
@@ -44,10 +44,11 @@ Loads when working on the staff server. It must not import
   ADMIN/OWNER only; `add_section`, `update_section`, `move_section`,
   `remove_section`, `set_texts`, `set_theme`, `restore_version`, plus
   `preview_link`).
-  - **Release ordering (Django #857 first)**: `preview_link` (which sends
-    `revisions`) and `GET /builder/catalogue` (`languages: {base, overlays}`)
-    require Django #857 live in production first; the gateway release waits
-    for it.
+  - **Release ordering**: `preview_link` sends `revisions`, which Django
+    checks from #857 on, and the tools read the builder's languages from
+    `GET /builder/catalogue` (`languages: {base, overlays}`), a Django
+    change that ships after #857. The gateway release waits for both in
+    production; the API contract check refuses it before.
   - **Never publishes**: no tool calls a publish, rollback, schedule or
     delete-page route (`TestNoToolReachesARouteThatPublishes`). A person
     publishes in the editor.

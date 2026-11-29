@@ -424,10 +424,8 @@ func (h *handlers) upstreamErr(
 		return &mcptool.ToolError{Code: mcptool.CodeNotFound, Hint: notFound}
 	case errors.Is(err, django.ErrConflict):
 		if conflict, ok := errors.AsType[*django.BuilderRevisionConflict](err); ok {
-			who := "someone"
-			if conflict.UpdatedBy != nil && conflict.UpdatedBy.Name != "" {
-				who = conflict.UpdatedBy.Name
-			}
+			// The saver's name is store-written text: it stays out of the
+			// hint, and get_page answers it marked untrusted.
 			when := ""
 			if conflict.UpdatedAt != "" {
 				when = " at " + conflict.UpdatedAt
@@ -436,10 +434,10 @@ func (h *handlers) upstreamErr(
 				Code:   django.CodeRevisionConflict,
 				Detail: conflict.Detail,
 				Hint: fmt.Sprintf("the document is now at revision %d "+
-					"(saved by %s%s); call get_page, look at what changed, "+
-					"apply your change again on revision %d; if the person "+
-					"is editing this page, tell them",
-					conflict.CurrentRevision, who, when, conflict.CurrentRevision),
+					"(saved%s; get_page says by whom); call get_page, look "+
+					"at what changed, apply your change again on revision "+
+					"%d; if the person is editing this page, tell them",
+					conflict.CurrentRevision, when, conflict.CurrentRevision),
 			}
 		}
 		e := &mcptool.ToolError{Code: mcptool.CodeConflict,
