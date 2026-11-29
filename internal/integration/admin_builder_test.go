@@ -166,6 +166,13 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 		Name: "add_section",
 		Arguments: map[string]any{
 			"page": "page:about", "revision": 7, "type": "faq",
+			"blocks": []map[string]any{{
+				"type": "faq_item",
+				"texts": map[string]any{
+					"/question": map[string]any{"el": "Πότε;", "en": "When?"},
+					"/answer":   map[string]any{"el": "Αύριο.", "en": "Tomorrow."},
+				},
+			}},
 		},
 	})
 	require.NoError(t, err)

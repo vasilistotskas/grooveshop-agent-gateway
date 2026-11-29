@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -735,6 +736,14 @@ type AddSectionIn struct {
 	Parent   string                       `json:"parent,omitempty" jsonschema:"parent node id when adding a child block"`
 	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the default preset"`
 	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+	Blocks   []AddBlockIn                 `json:"blocks,omitempty" jsonschema:"child blocks to start with, in order, replacing the default preset's; needed when the preset's children have required text (e.g. faq items)"`
+}
+
+// AddBlockIn is one child block add_section starts a new block with.
+type AddBlockIn struct {
+	Type     string                       `json:"type" jsonschema:"bare block type the parent allows as a child (get_block)"`
+	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the child's default preset"`
+	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text"`
 }
 
 func (h *handlers) addSection(
@@ -865,6 +874,19 @@ func (h *handlers) addSection(
 		}
 	}
 
+	var childIDs []string
+	if in.Blocks != nil {
+		ids, probs := startBlocks(cat, b, node, in.Blocks, used, i18n)
+		if len(probs) > 0 {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: probs,
+				Hint:     "call get_block for the child types, settings and text fields",
+			}
+		}
+		childIDs = ids
+	}
+
 	probs, err := cat.validateNodeTree(node, "")
 	if err != nil {
 		return nil, NodeWriteOut{}, catalogueBrokenErr(
@@ -878,24 +900,57 @@ func (h *handlers) addSection(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
 	}
 	probs = append(probs, overlayProbs...)
+	for i, cid := range childIDs {
+		cb := cat.byType[in.Blocks[i].Type]
+		cprobs, err := validateOverlayTexts(
+			cat, "block:"+cb.Type, cb.Schema, node.Blocks[cid].Settings,
+			cid, i18n, in.Blocks[i].Texts, cat.languages.Base)
+		if err != nil {
+			return nil, NodeWriteOut{}, catalogueBrokenErr(
+				"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+		}
+		for j := range cprobs {
+			cprobs[j].Path = "/blocks/" + escapePointerToken(cid) + cprobs[j].Path
+		}
+		probs = append(probs, cprobs...)
+	}
 	if len(probs) > 0 {
+		// Name a child by its place in blocks, which the caller wrote,
+		// rather than by the id generated for it.
+		for i, cid := range childIDs {
+			from := "/blocks/" + escapePointerToken(cid)
+			to := "/blocks/" + strconv.Itoa(i)
+			for j := range probs {
+				if probs[j].Path == from || strings.HasPrefix(probs[j].Path, from+"/") {
+					probs[j].Path = to + strings.TrimPrefix(probs[j].Path, from)
+				}
+			}
+		}
+		hint := "call get_block for the schema"
+		if in.Blocks == nil && len(node.BlockOrder) > 0 {
+			hint = "call get_block for the schema; if the problems are in /blocks, " +
+				"the default preset's child blocks need settings: pass blocks " +
+				"with each child's type, settings and texts"
+		}
 		return nil, NodeWriteOut{}, &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
 			Problems: probs,
-			Hint:     "call get_block for the schema",
+			Hint:     hint,
 		}
 	}
 
 	targetMap[newID] = node
 	*targetOrder = slices.Insert(*targetOrder, idx, newID)
 
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
-	if err != nil {
-		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
-	}
+	// Outlined before the save: a block the catalogue no longer defines is
+	// refused with nothing written, never after a write that landed.
 	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, newID, node, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
+	}
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
 	return nil, NodeWriteOut{
 		Page:     in.Page,
@@ -982,13 +1037,15 @@ func (h *handlers) updateSection(
 		loc.node.Disabled = *in.Disabled
 	}
 
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
-	if err != nil {
-		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
-	}
+	// Outlined before the save: a block the catalogue no longer defines is
+	// refused with nothing written, never after a write that landed.
 	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, in.ID, loc.node, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
+	}
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
 	return nil, NodeWriteOut{
 		Page:     in.Page,
@@ -1052,13 +1109,15 @@ func (h *handlers) moveSection(
 	order = slices.Insert(order, in.To, in.ID)
 	*loc.order = order
 
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
-	if err != nil {
-		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
-	}
+	// Outlined before the save: a block the catalogue no longer defines is
+	// refused with nothing written, never after a write that landed.
 	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, in.ID, loc.node, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
+	}
+	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
 	return nil, NodeWriteOut{
 		Page:     in.Page,
@@ -1187,6 +1246,74 @@ func applyTexts(
 		}
 	}
 	return nil
+}
+
+// startBlocks replaces node's preset children with blocks, each built from
+// its own default preset with the caller's settings and texts. It answers
+// the new children's ids in the order of blocks, or what is wrong with
+// blocks, each problem named by its place there (/blocks/<i>).
+func startBlocks(
+	cat *parsedCatalogue, parent *catalogueBlock, node *draftNode,
+	blocks []AddBlockIn, used map[string]struct{}, i18n draftI18n,
+) ([]string, []mcptool.Problem) {
+	var probs []mcptool.Problem
+	if limit, ok := parent.Limits["maxBlocks"]; ok && len(blocks) > limit {
+		probs = append(probs, mcptool.Problem{
+			Path:    "/blocks",
+			Code:    "too_many_blocks",
+			Message: fmt.Sprintf("%s holds at most %d blocks", parent.Type, limit),
+		})
+	}
+	for i, in := range blocks {
+		at := "/blocks/" + strconv.Itoa(i)
+		cb, ok := cat.byType[in.Type]
+		if !ok || !slices.Contains(cb.Kinds, "block") ||
+			!slices.Contains(parent.Children.Allowed, in.Type) {
+			probs = append(probs, mcptool.Problem{
+				Path:    at + "/type",
+				Code:    "child_not_allowed",
+				Message: fmt.Sprintf("block %q is not allowed inside %q", in.Type, parent.Type),
+			})
+			continue
+		}
+		if ptr, hit := patchTouchesTranslatable("", in.Settings, cb.Translatable); hit {
+			probs = append(probs, mcptool.Problem{
+				Path:    at + "/settings" + ptr,
+				Code:    "translatable_setting",
+				Message: ptr + " is a translatable text field; pass it in texts",
+			})
+		}
+	}
+	if len(probs) > 0 {
+		return nil, probs
+	}
+
+	node.Blocks = make(map[string]*draftNode, len(blocks))
+	node.BlockOrder = make([]string, 0, len(blocks))
+	for i, in := range blocks {
+		child, err := instantiateBlock(cat, in.Type, in.Settings, nil, used)
+		if err != nil {
+			return nil, []mcptool.Problem{{
+				Path: "/blocks/" + strconv.Itoa(i), Code: "invalid", Message: err.Error(),
+			}}
+		}
+		cid := uniqueNodeID(in.Type, used)
+		cb := cat.byType[in.Type]
+		if tprobs := applyTexts(cid, child.Settings, i18n, in.Texts,
+			cb.Translatable, cat.languages.Base, cat.languages.Overlays); len(tprobs) > 0 {
+			for j := range tprobs {
+				tprobs[j].Path = "/blocks/" + strconv.Itoa(i) + "/texts" + tprobs[j].Path
+			}
+			probs = append(probs, tprobs...)
+			continue
+		}
+		node.Blocks[cid] = child
+		node.BlockOrder = append(node.BlockOrder, cid)
+	}
+	if len(probs) > 0 {
+		return nil, probs
+	}
+	return node.BlockOrder, nil
 }
 
 // validateOverlayTexts validates every non-base language edited in texts by

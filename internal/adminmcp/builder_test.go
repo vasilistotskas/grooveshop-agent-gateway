@@ -1129,6 +1129,134 @@ func TestAddSectionRefusesInvalidPresetChildren(t *testing.T) {
 		seenPaths[p.Path] = true
 	}
 	assert.Len(t, seenPaths, 3)
+	assert.Contains(t, te.Hint, "pass blocks")
+}
+
+func TestAddSectionStartsWithTheBlocksGiven(t *testing.T) {
+	item := func(q, a, qEn string) map[string]any {
+		return map[string]any{
+			"type": "faq_item",
+			"texts": map[string]any{
+				"/question": map[string]any{"el": q, "en": qEn},
+				"/answer":   map[string]any{"el": a},
+			},
+		}
+	}
+
+	t.Run("children_replace_the_preset", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "faq",
+				"blocks": []any{
+					item("Πότε;", "Αύριο.", "When?"),
+					item("Πού;", "Εδώ.", "Where?"),
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+
+		var putBody struct {
+			Draft draftDoc  `json:"draft"`
+			I18n  draftI18n `json:"i18n"`
+		}
+		for _, req := range f.recorded() {
+			if req.Method == http.MethodPut {
+				require.NoError(t, json.Unmarshal([]byte(req.Body), &putBody))
+			}
+		}
+		sec := putBody.Draft.Sections[putBody.Draft.Order[len(putBody.Draft.Order)-1]]
+		require.NotNil(t, sec)
+		require.Len(t, sec.BlockOrder, 2, "the blocks given, not the preset's three")
+		first := sec.Blocks[sec.BlockOrder[0]]
+		assert.Equal(t, "faq_item@1", first.Type)
+		assert.Equal(t, "Πότε;", first.Settings["question"])
+		assert.Equal(t, "Αύριο.", first.Settings["answer"])
+		assert.Equal(t, "When?", putBody.I18n["en"][sec.BlockOrder[0]]["/question"])
+		assert.Equal(t, "Πού;", sec.Blocks[sec.BlockOrder[1]].Settings["question"])
+	})
+
+	t.Run("refusals_name_the_place_in_blocks", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "faq",
+				"blocks": []any{
+					item("Πότε;", "Αύριο.", "When?"),
+					map[string]any{"type": "faq_item"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, te.Code)
+		require.NotEmpty(t, te.Problems)
+		for _, p := range te.Problems {
+			assert.Equal(t, "/blocks/1", p.Path)
+		}
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("a_child_the_parent_does_not_allow_or_text_in_settings", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "faq",
+				"blocks": []any{
+					map[string]any{"type": "hero_banner"},
+					map[string]any{
+						"type":     "faq_item",
+						"settings": map[string]any{"question": "Πότε;"},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		paths := make([]string, 0, len(te.Problems))
+		for _, p := range te.Problems {
+			paths = append(paths, p.Path+" "+p.Code)
+		}
+		assert.ElementsMatch(t, []string{
+			"/blocks/0/type child_not_allowed",
+			"/blocks/1/settings/question translatable_setting",
+		}, paths)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("no_more_than_the_parent_holds", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		many := make([]any, 31)
+		for i := range many {
+			many[i] = item("Πότε;", "Αύριο.", "When?")
+		}
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "faq", "blocks": many,
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		require.Len(t, te.Problems, 1)
+		assert.Equal(t, "too_many_blocks", te.Problems[0].Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
 }
 
 func TestOverlayTextsAreValidatedAgainstBlockSchema(t *testing.T) {
@@ -1327,6 +1455,36 @@ func TestGetPageRefreshesStaleCatalogueAndRefusesStillUnknownBlock(t *testing.T)
 		assert.Equal(t, int32(2), catCalls.Load(), "must refresh once then refuse")
 		contentJSON, _ := json.Marshal(res.Content)
 		assert.NotContains(t, string(contentJSON), "DO_NOT_LEAK_RAW_COPY")
+	})
+
+	t.Run("a_write_on_a_block_still_unknown_saves_nothing", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.docBody = []byte(`{
+			"key":"page:about","kind":"page","draftRevision":7,
+			"updatedAt":"2026-11-28T10:15:00Z","updatedBy":null,
+			"publishedVersion":null,"hasUnpublishedChanges":true,
+			"draft":{
+				"sections":{
+					"unk_1":{"type":"mystery_block@1","settings":{}},
+					"unk_2":{"type":"mystery_block@1","settings":{}}
+				},
+				"order":["unk_1","unk_2"]
+			},
+			"i18n":{},
+			"draftCatalogueHash":"abc123"
+		}`)
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "move_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "unk_2", "to": 0,
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		assert.Equal(t, mcptool.CodeUnavailable, toolError(t, res).Code)
+		assert.Zero(t, f.putCalls.Load(), "refused before the save, not after it")
 	})
 }
 

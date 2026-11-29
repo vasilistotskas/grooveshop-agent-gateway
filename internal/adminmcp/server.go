@@ -308,7 +308,9 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 		Annotations: mcptool.Adds("Add a section or block"),
 		Description: "Add a section or child block to a page draft from " +
 			"its default preset, applying optional non-text settings and " +
-			"per-language texts. Requires the revision from your last read " +
+			"per-language texts. Pass blocks to start it with your own " +
+			"child blocks instead of the preset's, which a block whose " +
+			"children need text (faq items) requires. Requires the revision from your last read " +
 			"or write; never publishes." + builderUntrustedNote,
 	}, h.addSection)
 	mcptool.Add(srv, rec, &mcp.Tool{
