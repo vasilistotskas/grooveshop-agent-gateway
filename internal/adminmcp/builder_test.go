@@ -39,6 +39,7 @@ type recordedReq struct {
 	Path    string
 	Query   string
 	IfMatch string
+	Auth    string
 	Body    string
 }
 
@@ -115,6 +116,7 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 			Path:    r.URL.Path,
 			Query:   r.URL.RawQuery,
 			IfMatch: r.Header.Get("If-Match"),
+			Auth:    r.Header.Get("Authorization"),
 			Body:    string(bodyBytes),
 		})
 		f.mu.Unlock()
