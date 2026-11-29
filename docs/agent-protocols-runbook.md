@@ -665,9 +665,9 @@ Callers are told "in progress" for three upstream timeouts after the mark. After
        .venv/bin/python manage.py shell -c "
      from uuid import UUID
      from django_tenants.utils import schema_context
-     from order.services import OrderService
+     from order.checkout.service import CheckoutService
      with schema_context('<schema>'):
-         o = OrderService.order_for_agent_checkout(UUID('<session id>'))
+         o = CheckoutService.order_for_agent_checkout(UUID('<session id>'))
          print(o.uuid if o else 'none')
      "
      ```
