@@ -3,8 +3,8 @@
 # grooveshop-agent-gateway
 
 Go service that makes every GrooveShop store shoppable by AI agents: MCP commerce tools, UCP and
-ACP agentic checkout, product feeds and the storefront's shopping chatbot, plus a read-only MCP
-server for the store's own team.
+ACP agentic checkout, product feeds and the storefront's shopping chatbot, plus an MCP server for
+the store's own team and the AI assistant of the store's page editor.
 
 GrooveShop is a multi-tenant e-commerce platform: a Django API, a Nuxt storefront, a media stream,
 this agent gateway, Kubernetes infrastructure and a documentation site. The gateway is a protocol
@@ -20,12 +20,13 @@ behind basic auth).
 | Path | What it serves |
 |---|---|
 | `POST /mcp` | MCP server (stateless streamable HTTP): catalogue, cart, shipping, pickup-point, store-policy, order-tracking and restock/price-drop alert tools, the UCP checkout capability's canonical tools, and account tools for shoppers who linked their account over OAuth |
-| `POST /mcp/admin` | Store-admin MCP server: the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages from their own AI app, by role and read only, with a staff token from Django's staff issuer |
+| `POST /mcp/admin` | Store-admin MCP server: the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages from their own AI app, and edits page-builder drafts (never publishes), by role, with a staff token from Django's staff issuer |
 | `GET /mcp/server-card`, `GET /.well-known/ard.json`, `GET /.well-known/ai-catalog.json` | Agent discovery: the MCP Server Card, the ARD manifest and the AI Catalog, built from the tools the store actually serves |
 | `GET /.well-known/ucp` | UCP business profile, with the platform's own payment handler (`space.grooveshop.payments`) |
 | `/acp/*` | ACP agentic checkout REST, enabled per store |
 | `/feeds/*` | Product feeds: `google.xml`, `meta.xml`, `tiktok.xml`, `acp.json` |
 | `POST /chat` | Backend of the storefront's shopping chatbot (server-sent events): an OpenAI-compatible model looping over the same commerce tools |
+| `POST /builder/assistant` | The page editor's AI assistant (server-sent events), called in the cluster by the storefront's server for a person signed in to the editor: the model runs `/mcp/admin`'s page tools on a copy of the edited page and streams the proposed changes; the person keeps them in the editor |
 | `/internal/*` | Cluster-only, shared secret: Django's order events, sent by its outbox (delivered to agents as signed UCP order webhooks within the call) and feed invalidation |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Liveness, readiness (gated on Redis and the signing keys' startup check, never on Django) and Prometheus metrics |
 
@@ -45,10 +46,9 @@ behind basic auth).
 - **Signed UCP requests.** A platform's RFC 9421 signature is verified against the keys its UCP
   profile publishes; `get_order` takes only signed requests, and a checkout a platform signed the
   creation of answers only that platform.
-- **Chat.** The model credential is per store (from `tenant/resolve`); the provider endpoint and
-  default model are configuration (the Gemini API's OpenAI-compatible endpoint by default). Spend is
-  bounded by per-IP and per-(store, client) rate limits and per-store and per-visitor turn quotas
-  in Redis.
+- **Chat and the editor's assistant.** The AI provider, model and key are the store's own (from
+  `tenant/resolve`). Spend is bounded by rate limits, per-store and per-visitor (or per-staff-member)
+  turn quotas in Redis, and the store's monthly AI token budget recorded in Django.
 
 ## Tech stack
 
@@ -109,8 +109,10 @@ internal/
 ├── acp/            # ACP checkout REST
 ├── checkout/       # Checkout sessions shared by UCP and ACP
 ├── feeds/          # Product feeds
-├── ai/             # Shared OpenAI-compatible model client (per-store AIProfile)
-├── chat/           # Chatbot handler, model loop, quotas
+├── ai/             # Shared OpenAI-compatible model client, AI budget and turn quotas
+├── modelloop/      # The model loop the AI surfaces share, and its MCP bridge
+├── chat/           # Chatbot handler and its conversations
+├── builderassistant/ # The page editor's assistant (/builder/assistant)
 ├── identity/       # Bearer verification for /mcp and /mcp/admin
 ├── storefront/     # Every link into the Nuxt storefront
 ├── integration/    # Docker-backed integration tests

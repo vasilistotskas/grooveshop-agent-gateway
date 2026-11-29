@@ -1,5 +1,5 @@
 // Package ai is the gateway's shared OpenAI-compatible model client layer.
-// Every AI surface (the shopping chatbot, the upcoming page-builder agent)
+// Every AI surface (the shopping chatbot, the page editor's assistant)
 // calls models through this package using the store's own AIProfile from
 // Django's tenant/resolve — never a platform-wide URL, model or key.
 package ai

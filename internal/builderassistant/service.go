@@ -1,0 +1,340 @@
+// Package builderassistant is the page editor's AI assistant,
+// POST /builder/assistant: the storefront's server calls it for a person
+// signed in to the store's editor, and it streams the model's words and
+// proposed changes back (.claude/rules/builder-assistant-sse.md). The
+// model runs on the store's own AI profile (internal/ai) through the
+// shared loop (internal/modelloop) with /mcp/admin's page tools
+// (adminmcp.Editor), whose every write lands in a copy of the page held
+// for the turn: nothing here reaches a Django write route. The person
+// keeps a change in the editor, which saves it itself.
+package builderassistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/adminmcp"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+)
+
+// Path is the assistant's route on the store's host. Only the
+// storefront's server calls it, in the cluster: no public route leads
+// here.
+const Path = "/builder/assistant"
+
+// QuotaCaller is what the turn quota counts a staff member under
+// (ai.Quota): their Django user id.
+const QuotaCaller = "staff"
+
+// bridgeClient is the name the bridge's MCP client connects under.
+const bridgeClient = "grooveshop-builder-assistant"
+
+// editingRoles are the roles that may edit drafts: Django lets every
+// other one read the builder only.
+var editingRoles = []string{"admin", "owner", "superuser"}
+
+// Service serves the assistant.
+type Service struct {
+	cfg    config.Config
+	dj     *django.Client
+	editor *adminmcp.Editor
+	quota  *ai.Quota
+	budget *ai.Budget
+	ai     *ai.Client
+	log    *slog.Logger
+	usage  modelloop.Reporter
+}
+
+// New builds the assistant. Every model call uses the store's own
+// AIProfile from tenant/resolve through internal/ai; opts are passed to
+// the AI client (tests route it to a fake model).
+func New(
+	cfg config.Config, dj *django.Client, editor *adminmcp.Editor,
+	quota *ai.Quota, budget *ai.Budget, log *slog.Logger,
+	metrics *obs.Metrics, opts ...option.RequestOption,
+) *Service {
+	return &Service{
+		cfg: cfg, dj: dj, editor: editor, quota: quota, budget: budget,
+		ai:  ai.New(cfg.AllowLocalWebhooks, opts...),
+		log: log,
+		usage: modelloop.Reporter{Budget: budget, Log: log,
+			Metrics: metrics, Timeout: cfg.UpstreamTimeout},
+	}
+}
+
+// Handler serves POST /builder/assistant behind the tenant middleware
+// that tops up the store's AI profile.
+func (s *Service) Handler() http.Handler {
+	return http.HandlerFunc(s.handle)
+}
+
+// refusal is the answer to a turn refused before its stream: the
+// gateway's {"error"} body with the code the editor acts on.
+type refusal struct {
+	Error    string `json:"error"`
+	Code     string `json:"code"`
+	ResetsAt string `json:"resetsAt,omitempty"`
+}
+
+func refuse(
+	w http.ResponseWriter, status int, lang, code string, resetsAt string,
+) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(refusal{
+		Error: messageFor(lang, code), Code: code, ResetsAt: resetsAt,
+	})
+}
+
+func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
+	t, ok := tenant.FromContext(r.Context())
+	if !ok {
+		refuse(w, http.StatusNotFound, "", codeAssistantUnavailable, "")
+		return
+	}
+	lang := t.DefaultLocale
+	if err := ai.ValidateProfile(t.AIProfile); err != nil {
+		if t.AIProfile != nil {
+			s.log.WarnContext(r.Context(),
+				"invalid tenant AI profile; builder assistant disabled",
+				slog.String("error", err.Error()))
+		}
+		refuse(w, http.StatusNotFound, lang, codeAssistantUnavailable, "")
+		return
+	}
+	req, err := decodeRequest(w, r, s.cfg.BuilderAssistantMaxBodyBytes,
+		s.cfg.BuilderAssistantMaxHistory)
+	if err != nil {
+		s.log.InfoContext(r.Context(), "builder assistant request refused",
+			slog.String("error", err.Error()))
+		refuse(w, http.StatusBadRequest, lang, codeBadRequest, "")
+		return
+	}
+	// Every refusal from here on speaks the editor's language.
+	lang = req.Locale
+	token, ok := httpmw.AuthToken(r, django.SchemeStaffBearer)
+	if !ok || token == "" {
+		refuse(w, http.StatusUnauthorized, lang, codeSessionExpired, "")
+		return
+	}
+	// The store's reads ask for the editor's language when the store
+	// serves it (the link targets' labels), else the store's default.
+	toolLang := t.DefaultLocale
+	if t.Serves(req.Locale) {
+		toolLang = req.Locale
+	}
+	ctx := django.WithLanguage(r.Context(), toolLang)
+	r = r.WithContext(ctx)
+
+	auth := django.StaffBearer(token)
+	staff, ok := s.verify(w, r, t, lang, auth)
+	if !ok {
+		return
+	}
+	turn, err := adminmcp.NewEditorTurn(req.DocumentKey, req.Document.Draft,
+		req.Document.I18n, req.node(), auth, staff.Role)
+	if err != nil {
+		s.log.InfoContext(ctx, "builder assistant request refused",
+			slog.String("error", err.Error()))
+		refuse(w, http.StatusBadRequest, lang, codeBadRequest, "")
+		return
+	}
+	if !s.allow(w, r, t, lang, staff) {
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		refuse(w, http.StatusInternalServerError, lang, codeUnavailable, "")
+		return
+	}
+	sse := &sseWriter{w: w, f: flusher}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	usage, err := s.runTurn(ctx, t, turn, req, sse)
+	if err != nil {
+		s.endFailed(ctx, lang, sse, err)
+	} else {
+		sse.event("done", struct{}{})
+	}
+	s.usage.Report(ctx, t.SchemaName, t.AIProfile, ai.FeatureBuilder, usage)
+}
+
+// verify asks Django whose session token is and refuses a turn for no
+// session, or for a person whose role may not edit drafts.
+func (s *Service) verify(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant, lang string,
+	auth django.Auth,
+) (django.BuilderSessionStaff, bool) {
+	ctx := r.Context()
+	session, err := s.dj.BuilderStaffSession(ctx, t.Domain,
+		django.Language(ctx, t.TenantConfig), auth)
+	switch {
+	case err == nil:
+	case errors.Is(err, django.ErrUnauthorized):
+		refuse(w, http.StatusUnauthorized, lang, codeSessionExpired, "")
+		return django.BuilderSessionStaff{}, false
+	case errors.Is(err, django.ErrForbidden):
+		refuse(w, http.StatusForbidden, lang, codeCannotEdit, "")
+		return django.BuilderSessionStaff{}, false
+	case errors.Is(err, django.ErrThrottled):
+		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
+			apiErr.RetryAfter > 0 {
+			w.Header().Set("Retry-After",
+				strconv.Itoa(httpmw.RetryAfterSeconds(apiErr.RetryAfter)))
+		}
+		refuse(w, http.StatusTooManyRequests, lang, codeRateLimited, "")
+		return django.BuilderSessionStaff{}, false
+	case ctx.Err() != nil:
+		return django.BuilderSessionStaff{}, false
+	default:
+		s.log.ErrorContext(ctx, "builder session check failed",
+			slog.String("error", err.Error()))
+		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
+		return django.BuilderSessionStaff{}, false
+	}
+	if !slices.Contains(editingRoles, session.Staff.Role) {
+		refuse(w, http.StatusForbidden, lang, codeCannotEdit, "")
+		return django.BuilderSessionStaff{}, false
+	}
+	return session.Staff, true
+}
+
+// allow spends a turn from the store's and the staff member's quota,
+// counted only for a valid turn, then checks the store's monthly AI
+// budget, both before any model call. A Redis or Django failure refuses
+// the turn.
+func (s *Service) allow(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant, lang string,
+	staff django.BuilderSessionStaff,
+) bool {
+	ctx := r.Context()
+	retryAfter, err := s.quota.Allow(ctx, t.SchemaName,
+		strconv.FormatInt(staff.ID, 10), time.Now())
+	if err != nil {
+		s.log.ErrorContext(ctx, "builder assistant quota check failed",
+			slog.String("error", err.Error()))
+		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
+		return false
+	}
+	if retryAfter > 0 {
+		s.log.InfoContext(ctx, "builder assistant turn refused by quota")
+		w.Header().Set("Retry-After",
+			strconv.Itoa(httpmw.RetryAfterSeconds(retryAfter)))
+		refuse(w, http.StatusTooManyRequests, lang, codeRateLimited, "")
+		return false
+	}
+	verdict, err := s.budget.Allow(ctx, t.SchemaName)
+	if err != nil {
+		s.log.ErrorContext(ctx, "builder assistant AI budget check failed",
+			slog.String("error", err.Error()))
+		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
+		return false
+	}
+	if verdict.Exhausted {
+		s.log.InfoContext(ctx,
+			"builder assistant turn refused by the store's AI budget")
+		refuse(w, http.StatusForbidden, lang, codeBudgetExhausted,
+			verdict.ResetsAt.Format(time.RFC3339))
+		return false
+	}
+	return true
+}
+
+// runTurn runs the model over the page tools on the turn's copy and
+// answers the usage of its model calls, failed or not.
+func (s *Service) runTurn(
+	ctx context.Context, t *tenant.Tenant, turn *adminmcp.EditorTurn,
+	req assistantRequest, sse *sseWriter,
+) (ai.Usage, error) {
+	// The tools read the turn off the bridge's context, as the chat's
+	// read the store off it.
+	br, err := modelloop.Connect(adminmcp.WithEditorTurn(ctx, turn),
+		s.editor.Server(req.Mode), bridgeClient)
+	if err != nil {
+		return ai.Usage{}, err
+	}
+	defer br.Close()
+	tools, err := br.Tools(ctx, func(string) bool { return true })
+	if err != nil {
+		return ai.Usage{}, err
+	}
+
+	messages := make(
+		[]openai.ChatCompletionMessageParamUnion, 0, len(req.History)+2)
+	messages = append(messages, openai.SystemMessage(
+		systemPrompt(t, turn, req.Mode, req.Locale)))
+	for _, m := range req.History {
+		if m.Role == roleAssistant {
+			messages = append(messages, openai.AssistantMessage(m.Text))
+		} else {
+			messages = append(messages, openai.UserMessage(m.Text))
+		}
+	}
+	messages = append(messages, openai.UserMessage(req.Message))
+
+	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
+		Profile:       t.AIProfile,
+		Messages:      messages,
+		Tools:         tools,
+		MaxIterations: s.cfg.BuilderAssistantMaxIterations,
+		MaxTokens:     s.cfg.BuilderAssistantMaxTokens,
+		Timeout:       s.cfg.BuilderAssistantTurnTimeout,
+		Refusal:       messageFor(req.Locale, msgRefusal),
+		Incomplete:    messageFor(req.Locale, msgIncomplete),
+	}, &editorSurface{br: br, turn: turn, sse: sse})
+	return res.Usage, err
+}
+
+// endFailed ends a turn that failed: whoever still reads the stream gets
+// the error event, in the editor's language.
+func (s *Service) endFailed(
+	ctx context.Context, lang string, sse *sseWriter, err error,
+) {
+	failure := func(code string) errorEvent {
+		return errorEvent{Message: messageFor(lang, code), Code: code}
+	}
+	switch {
+	case errors.Is(context.Cause(ctx), httpmw.ErrShuttingDown):
+		// The pod is stopping: the editor offers the retry, which another
+		// pod serves.
+		s.log.InfoContext(ctx, "builder assistant turn cut by shutdown")
+		sse.event("error", failure(codeShuttingDown))
+	case ctx.Err() != nil:
+		// The person stopped or left: nobody reads the stream, and a
+		// disconnect is not a server fault.
+		s.log.InfoContext(ctx, "builder assistant turn abandoned by client")
+	default:
+		f := modelloop.LogFailure(ctx, s.log, "builder assistant turn failed",
+			err)
+		ev := failure(codeTurnFailed)
+		switch {
+		case f.Throttled:
+			ev = failure(codeRateLimited)
+			ev.RetryAfter = f.RetryAfter
+		case f.Provider:
+			ev = failure(codeProviderError)
+		case errors.Is(err, context.DeadlineExceeded):
+			ev = failure(codeTurnTimeout)
+		}
+		sse.event("error", ev)
+	}
+}

@@ -1,5 +1,6 @@
 // Package server assembles the HTTP mux and middleware chain. Every route
-// group (MCP, UCP, ACP, feeds, chat, internal events) registers here;
+// group (MCP, UCP, ACP, feeds, chat, the editor's assistant, internal
+// events) registers here;
 // tenant-scoped groups wrap their handlers with the tenant middleware
 // INSIDE routing so route patterns stay visible to metrics.
 package server
@@ -17,6 +18,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/acp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/adminmcp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/builderassistant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/chat"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
@@ -41,9 +43,10 @@ type Deps struct {
 	Resolver *tenant.Resolver
 	Version  string
 
-	// ChatOpts are extra chat-model client options; the e2e suite
-	// injects a fake API base URL here.
-	ChatOpts []option.RequestOption
+	// AIOpts are extra model client options for the AI surfaces (the
+	// chat, the page editor's assistant); the e2e suite injects a fake
+	// API base URL here.
+	AIOpts []option.RequestOption
 
 	// Keys serves the per-schema signing keys that sign UCP order
 	// webhooks and publish in each tenant's profile.
@@ -225,7 +228,7 @@ func New(d Deps) http.Handler {
 		aiBudget,
 		d.Log,
 		d.Metrics,
-		d.ChatOpts...,
+		d.AIOpts...,
 	)
 	// The chat surface pays per token — it gets its own, stricter
 	// per-(host, client) limiter on top of the global one. Whether chat is
@@ -237,6 +240,23 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /chat",
 		tenantSecretsMW(tenant.RequireAgentCommerce(
 			chatLimiter.Middleware()(chatSvc.Handler()))))
+
+	// The page editor's assistant: the storefront's server calls it for a
+	// person signed in to the store's editor, in the cluster (no public
+	// route leads here). Its gate is the store's AI profile and the
+	// editor's session, not agent commerce or staff AI access: this is
+	// the store's own editor, not an outside AI app.
+	assistant := builderassistant.New(d.Cfg, d.Django,
+		adminmcp.NewEditor(adminmcp.Deps{
+			Django: d.Django, Log: d.Log, Metrics: d.Metrics,
+			Version: d.Version,
+		}),
+		ai.NewQuota(d.Redis, ai.FeatureBuilder, builderassistant.QuotaCaller,
+			d.Cfg.BuilderAssistantStoreTurnsPerHour,
+			d.Cfg.BuilderAssistantStaffTurnsPerDay),
+		aiBudget, d.Log, d.Metrics, d.AIOpts...)
+	mux.Handle("POST "+builderassistant.Path,
+		tenantSecretsMW(assistant.Handler()))
 
 	limiter := httpmw.NewRateLimiter(
 		d.Cfg.RateLimitPerMin, d.Cfg.RateLimitBurst, d.Metrics,
