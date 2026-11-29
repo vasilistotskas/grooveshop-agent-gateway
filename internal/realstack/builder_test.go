@@ -29,9 +29,9 @@ const homePage = "template:home"
 
 // faqPage is the page the app edits, which a person made and released.
 // Not the seeded home page until django#873 ships: it holds the offers and
-// loyalty blocks, whose features are off here, and Django refuses an app's
-// save of any draft that still holds one (feature_disabled), even its
-// removal of the other.
+// loyalty blocks, whose features are off here, and Django refuses every
+// app write on a draft that holds any such block (feature_disabled), its
+// removal included, because it checks the draft it replaces too.
 const (
 	faqSlug = "realstack-faq"
 	faqPage = "page:" + faqSlug
@@ -142,7 +142,7 @@ func byLanguage(el, en string) map[string]string {
 	return map[string]string{"el": el, "en": en}
 }
 
-// An ADMIN's app reads the store's home page, adds a section, writes its
+// An ADMIN's app reads a page a person released, adds a section, writes its
 // texts in both languages and its settings, shares a preview and
 // restores the page, every change a draft credited to the app. A write on
 // an old revision is refused once, and no tool publishes: Django refuses
@@ -326,26 +326,42 @@ func TestABuilderWriteNotOpenToTheAppIsRefused(t *testing.T) {
 	}
 }
 
-// setStaffAIAccess switches the store's staff AI access on or off.
-func setStaffAIAccess(t *testing.T, on bool) {
-	t.Helper()
-	value := "False"
-	if on {
-		value = "True"
-	}
-	managePy(t, `
-from django_tenants.utils import schema_context
-from extra_settings.models import Setting
-with schema_context("demostore"):
-    Setting.objects.update_or_create(
-        name="STAFF_AI_ACCESS_ENABLED",
-        defaults={"value_type": "bool", "value_bool": `+value+`})
-`)
+// toolAnswer is what /mcp/admin answers a tools/call: its HTTP status
+// and, on 200, whether the result is a tool error and its text.
+type toolAnswer struct {
+	status  int
+	isError bool
+	text    string
 }
 
-// tenantCacheTTL is how long the gateway keeps a store's settings
-// (TENANT_CACHE_TTL, unset here, so its default).
-const tenantCacheTTL = 5 * time.Minute
+// answerOf reads and closes resp.
+func answerOf(resp *http.Response) (toolAnswer, error) {
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return toolAnswer{}, err
+	}
+	answer := toolAnswer{status: resp.StatusCode, text: string(body)}
+	if resp.StatusCode != http.StatusOK {
+		return answer, nil
+	}
+	var rpc struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &rpc); err != nil {
+		return toolAnswer{}, fmt.Errorf("%w: %s", err, body)
+	}
+	answer.isError = rpc.Result.IsError
+	if len(rpc.Result.Content) > 0 {
+		answer.text = rpc.Result.Content[0].Text
+	}
+	return answer, nil
+}
 
 // A store that switches staff AI access off cuts a connected app at the
 // next call: Django answers 404, and the gateway answers access_off, or
@@ -355,41 +371,46 @@ func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
 		builderScopes)
 	getPage(t, s, homePage)
 
-	setStaffAIAccess(t, false)
+	managePy(t, staffAIAccess(false))
 	// Deferred, not a cleanup: a cleanup runs with the test's context
 	// already canceled.
 	defer func() {
-		setStaffAIAccess(t, true)
+		managePy(t, staffAIAccess(true))
 		// The gateway may have read the switch while it was off, and keeps
-		// that for its tenant cache's life: wait it out, so the tests
-		// after this one find access on.
-		require.Eventually(t, func() bool {
-			resp := adminToolCall(t, token, "whoami", map[string]any{})
-			return resp.StatusCode == http.StatusOK
-		}, tenantCacheTTL+time.Minute, 5*time.Second)
+		// that for tenantCacheTTL: wait it out, so the tests after this one
+		// find access on.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			req, err := adminToolRequest(t.Context(), token, "whoami",
+				map[string]any{})
+			if !assert.NoError(c, err) {
+				return
+			}
+			resp, err := client.Do(req)
+			if !assert.NoError(c, err) {
+				return
+			}
+			answer, err := answerOf(resp)
+			if !assert.NoError(c, err) {
+				return
+			}
+			assert.Equal(c, http.StatusOK, answer.status, answer.text)
+			assert.False(c, answer.isError, answer.text)
+		}, tenantCacheTTL+30*time.Second, 2*time.Second)
 	}()
 
 	status, body := storeAPI(t, http.MethodGet,
 		"/builder/documents/"+homePage, token, nil)
 	assert.Equal(t, http.StatusNotFound, status, body)
 
-	resp := adminToolCall(t, token, "get_page",
-		map[string]any{"page": homePage})
-	answer := read(t, resp)
-	if resp.StatusCode == http.StatusNotFound {
+	answer, err := answerOf(adminToolCall(t, token, "get_page",
+		map[string]any{"page": homePage}))
+	require.NoError(t, err)
+	if answer.status == http.StatusNotFound {
+		t.Log("the gateway had read the switch: /mcp/admin answered 404")
 		return
 	}
-	require.Equal(t, http.StatusOK, resp.StatusCode, answer)
-	var rpc struct {
-		Result struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(answer), &rpc), answer)
-	require.True(t, rpc.Result.IsError, answer)
-	require.NotEmpty(t, rpc.Result.Content, answer)
-	assert.Contains(t, rpc.Result.Content[0].Text, `"code":"access_off"`)
+	t.Log("the gateway still held access on: the tool answered")
+	require.Equal(t, http.StatusOK, answer.status, answer.text)
+	require.True(t, answer.isError, answer.text)
+	assert.Contains(t, answer.text, `"code":"access_off"`)
 }

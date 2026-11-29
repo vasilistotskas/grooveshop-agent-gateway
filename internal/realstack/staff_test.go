@@ -4,6 +4,7 @@ package realstack
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -195,14 +196,30 @@ func adminToolCall(
 	t *testing.T, token, name string, args map[string]any,
 ) *http.Response {
 	t.Helper()
+	req, err := adminToolRequest(t.Context(), token, name, args)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// adminToolRequest is the tools/call request adminToolCall sends.
+func adminToolRequest(
+	ctx context.Context, token, name string, args map[string]any,
+) (*http.Request, error) {
 	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": name, "arguments": args},
 	})
-	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		running.gatewayURL+"/mcp/admin", bytes.NewReader(body))
-	require.NoError(t, err)
+	if err != nil {
+		return nil, err
+	}
 	req.Host = storeHost
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -210,10 +227,7 @@ func adminToolCall(
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	return req, nil
 }
 
 // A staff member connects an AI app end to end: discovery from the store,

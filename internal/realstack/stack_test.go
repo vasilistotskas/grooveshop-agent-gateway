@@ -82,10 +82,37 @@ var paymentHosts = []string{
 // unless every carrier URL Django reads is this.
 const carrierDead = "http://profile:9"
 
+// stubPort is where the profile container serves its files.
+const stubPort = "8090"
+
 // storefrontURL is where Django asks the storefront for the catalogue every
 // page-builder save is validated against. The storefront does not run here:
-// the profile container answers for it, with catalogueFile.
-const storefrontURL = "http://storefront:8090"
+// the profile container answers for it, with catalogueFile. Django's cache
+// purge reads the same base URL, and stays off here, as it was: it also
+// needs NUXT_CACHE_PURGE_TOKEN, which this stack does not set.
+const storefrontURL = "http://storefront:" + stubPort
+
+// tenantCacheTTL is how long the gateway keeps a store's settings here
+// (TENANT_CACHE_TTL): short, so a test that switches a store setting waits
+// little for the gateway to see it.
+const tenantCacheTTL = 30 * time.Second
+
+// staffAIAccess is the Django shell script that switches the store's staff
+// AI access on or off.
+func staffAIAccess(on bool) string {
+	value := "False"
+	if on {
+		value = "True"
+	}
+	return `
+from django_tenants.utils import schema_context
+from extra_settings.models import Setting
+with schema_context("demostore"):
+    Setting.objects.update_or_create(
+        name="STAFF_AI_ACCESS_ENABLED",
+        defaults={"value_type": "bool", "value_bool": ` + value + `})
+`
+}
 
 // catalogueFile is the storefront's catalogue for a store without a design
 // of its own, as the Django release pins it (its seeds are derived from it,
@@ -375,15 +402,8 @@ func startStack(ctx context.Context) (*stack, func(), error) {
 	}
 	// The demo store lets its team connect an AI app to /mcp/admin (off
 	// by default). Set before the gateway first resolves the store, which
-	// it then keeps for minutes.
-	if _, err := manage(nil, "shell", "-c", `
-from django_tenants.utils import schema_context
-from extra_settings.models import Setting
-with schema_context("demostore"):
-    Setting.objects.update_or_create(
-        name="STAFF_AI_ACCESS_ENABLED",
-        defaults={"value_type": "bool", "value_bool": True})
-`); err != nil {
+	// it then keeps for tenantCacheTTL.
+	if _, err := manage(nil, "shell", "-c", staffAIAccess(true)); err != nil {
 		return nil, cleanup, err
 	}
 	if _, err := manage(nil, "meilisearch_sync_all_indexes",
@@ -454,10 +474,10 @@ with schema_context("demostore"):
 			ContainerFilePath: "/srv/other.json",
 			FileMode:          0o644,
 		}),
-		testcontainers.WithCmd("httpd", "-f", "-p", "8090", "-h", "/srv"),
-		testcontainers.WithExposedPorts("8090/tcp"),
+		testcontainers.WithCmd("httpd", "-f", "-p", stubPort, "-h", "/srv"),
+		testcontainers.WithExposedPorts(stubPort+"/tcp"),
 		testcontainers.WithWaitStrategyAndDeadline(startupDeadline,
-			wait.ForListeningPort("8090/tcp")),
+			wait.ForListeningPort(stubPort+"/tcp")),
 	); err != nil {
 		return nil, cleanup, err
 	}
@@ -474,6 +494,7 @@ with schema_context("demostore"):
 			"ASSETS_HOST":                "assets.localhost",
 			"STAFF_CONNECT_HOST":         connectHost,
 			"STOREFRONT_DEFAULT_LOCALE":  "el",
+			"TENANT_CACHE_TTL":           tenantCacheTTL.String(),
 			// The suite sends every call from one client to one store,
 			// so the default per-(host, client) budget runs out late in
 			// the run and a test is refused 429 before it is served. The

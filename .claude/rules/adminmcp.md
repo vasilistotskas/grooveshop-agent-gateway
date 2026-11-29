@@ -71,9 +71,9 @@ Loads when working on the staff server. It must not import
     catalogue leaves it out): after one refetch, `get_page` shows it opaque
     (`unavailable`, none of its copy) and every write on it is refused
     `block_not_offered` before the save; `remove_section` sends its removal.
-    Until django#873 ships, Django refuses an app's save of any draft that
-    still holds a block whose store feature is off (`feature_disabled`), so
-    a page holding two such blocks cannot be changed by an app at all, and
+    Until django#873 ships, Django refuses every app write on a draft that
+    holds any block whose store feature is off (`feature_disabled`), that
+    removal included, because it also checks the draft the write replaces;
     the real-stack test edits a page a person made instead of the seeded
     home page.
     A miss refetches the catalogue once per cached catalogue

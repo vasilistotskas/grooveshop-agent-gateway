@@ -555,7 +555,7 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 
 Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` and `admin:builder:write`) on the consent page. Then ask it, one step at a time:
 
-1. In the editor, make and publish an empty page, `page:ai-probe`. Do not use the home page until django#873 ships: Django refuses an app's save of any draft that still holds a block whose store feature is off, and the seeded home page holds the offers and loyalty blocks. Then `get_page` on `page:ai-probe`. Note its revision; its languages are `el` and `en`.
+1. In the editor, make and publish an empty page, `page:ai-probe`. Do not use the home page until django#873 ships: Django refuses every app write on a draft that holds any block whose store feature is off, its removal included, and the seeded home page holds the offers and loyalty blocks. Then `get_page` on `page:ai-probe`. Note its revision; its languages are `el` and `en`.
 2. `add_section`: an `faq` section with one `faq_item` (question and answer) and a heading, each in both languages, on that revision.
 3. `set_texts` on the new section's `/heading`, in both languages, on the revision step 2 answered.
 4. `set_texts` again, on the revision of step 2. It must answer `revision_conflict` naming the current revision, and the app must not send it again by itself.
@@ -569,7 +569,7 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 
 **Real-stack test** (`internal/realstack/builder_test.go`), against a real Django served the storefront's catalogue as the Django release pins it (`src/builder/catalogues/default.json`):
 - **An ADMIN's app edits a page a person released** (`page:realstack-faq`): `get_page`, `list_blocks` and `find_media` read; `add_section` with an FAQ's `blocks`, `set_texts` in `el` and `en` and `update_section` each save a draft, and the newest version names the app. A write on an old revision answers `revision_conflict` and the draft stays at the current revision. `check_page` lists the page as changed. The `preview_link` opens, in both languages, through the share route the storefront reads, while the released page does not show the FAQ. Django refuses the app's token a release (403 `agent_cannot_publish`), and `tools/list` holds no publish tool. `restore_version` brings the page back and is credited to the app.
-- **Refused before the store is asked:** a STAFF member is offered `admin:builder:read` and never `admin:builder:write`, and their app's `add_section` is `not_allowed`; an ADMIN's app granted only `admin:builder:read` gets `not_granted`. Neither changes the draft.
+- **Refused by role and by scope:** a STAFF member is offered `admin:builder:read` and never `admin:builder:write`, and their app's `add_section` is `not_allowed`; an ADMIN's app granted only `admin:builder:read` gets `not_granted`. Neither changes the draft. That the gateway refuses both without asking Django is proved in `internal/adminmcp` by `TestAStaffRoleReadsButIsRefusedWrites` (the role) and `TestAScopeNotGrantedIsRefusedWithoutAskingTheStore` (the scope).
 - **Access off:** Django answers the app's token 404, and the gateway `access_off`, or 404 once it has read the switch.
 
 ## 8. Behaviour to know
