@@ -1,6 +1,8 @@
 ---
 paths:
   - "internal/chat/**"
+  - "internal/modelloop/**"
+  - "internal/ai/quota.go"
   - "internal/mcpsrv/turn.go"
   - "internal/mcpsrv/cart_activity.go"
   - "internal/mcpsrv/shopper_attribution.go"
@@ -88,7 +90,7 @@ cross-repo change. The code wins over this page.
   store's default. The refusals and SSE `error` messages speak the
   turn's language, and the prompt tells the model to reply in the
   language of the shopper's latest message, else in the turn's, named in
-  English (`chat.languageName`). A placed order's lines are the
+  English (`text.LanguageName`). A placed order's lines are the
   exception to the turn's language: they show the name the line was sold
   under, in the order's language (`OrderItem.ProductName`), never the
   live product's name. `track_order` shows the SKU it was sold under too
@@ -158,18 +160,18 @@ Chat spend is bounded in four layers:
 
 - Traefik's `rate-limit-chat`, per IP.
 - The gateway's per-pod `(host, client)` limiter (`CHAT_RATE_LIMIT_*`).
-- The Redis turn quota in `internal/chat/quota.go`, shared by every pod and counted only for valid turns, before any model call:
+- The Redis turn quota (`ai.Quota`, `internal/ai/quota.go`, keys `ag:{schema}:chat:quota:…`), shared by every pod and counted only for valid turns, before any model call:
   - `CHAT_STORE_TURNS_PER_HOUR` per store per clock hour;
   - `CHAT_VISITOR_TURNS_PER_DAY` per client per store per UTC day.
-- The store's monthly AI token budget (`internal/ai/budget.go`), checked right after the turn quota succeeds and before any model call. Django (`GET /api/v1/tenant/ai-usage`) is the single record; Redis (`ag:{schema}:ai:budget`) caches its `ok`/`exhausted` answer for `AI_BUDGET_CHECK_TTL` (default 60s). An exhausted store gets HTTP 403 with the localized `ai_paused` message (a Redis or Django failure fails closed with 503). After every turn that reached the model (finished or failed), and after the final SSE event (`done` or `error`) is written, the gateway reports the summed input+output tokens to Django (`POST /api/v1/tenant/ai-usage`) on `context.WithoutCancel` bounded by `UPSTREAM_TIMEOUT` and refreshes the Redis cache from Django's post-write answer ("exhausted" always wins until it expires: it is written over anything, "ok" only where nothing is cached, with `SET NX`, so an older "ok" from a cache fill or a report that finished out of order never reopens a store Django refused; a raised budget or a new month takes effect when the entry expires); a report failure is logged at error and counted on `gateway_ai_usage_report_failures_total`. The tokens are what the provider reported, and a provider reports a call's usage only in its stream's last chunk: a model call cut before it (the shopper stops or leaves, `CHAT_TURN_TIMEOUT`, the shutdown cut) counts nothing, though the provider bills its prompt; the turn's finished calls still count. The turn quota above bounds that unmetered spend.
+- The store's monthly AI token budget (`internal/ai/budget.go`), checked right after the turn quota succeeds and before any model call. Django (`GET /api/v1/tenant/ai-usage`) is the single record; Redis (`ag:{schema}:ai:budget:v2`) caches its `ok`/`exhausted` answer, an exhausted one with Django's `resetsAt` (when the month's budget renews, `ai.Verdict`), for `AI_BUDGET_CHECK_TTL` (default 60s); the key is versioned with that shape (v1 cached `exhausted` without the date). An exhausted store gets HTTP 403 with the localized `ai_paused` message and no date: a shopper has no use for the store's renewal date, which only the page editor's assistant passes on (`.claude/rules/builder-assistant-sse.md`). A Redis or Django failure, or a renewal date that does not parse, fails closed with 503. After every turn that reached the model (finished or failed), and after the final SSE event (`done` or `error`) is written, the gateway reports the summed input+output tokens to Django (`POST /api/v1/tenant/ai-usage`) on `context.WithoutCancel` bounded by `UPSTREAM_TIMEOUT` and refreshes the Redis cache from Django's post-write answer ("exhausted" always wins until it expires: it is written over anything, "ok" only where nothing is cached, with `SET NX`, so an older "ok" from a cache fill or a report that finished out of order never reopens a store Django refused; a raised budget or a new month takes effect when the entry expires); a report failure is logged at error and counted on `gateway_ai_usage_report_failures_total`. The tokens are what the provider reported, and a provider reports a call's usage only in its stream's last chunk: a model call cut before it (the shopper stops or leaves, `CHAT_TURN_TIMEOUT`, the shutdown cut) counts nothing, though the provider bills its prompt; the turn's finished calls still count. The turn quota above bounds that unmetered spend.
 
 The gateway's "client" is `httpmw.ClientBucket`, the one key both use: an IPv4 address (IPv4-mapped IPv6 included), or an IPv6 address's /64.
 
 A turn refused by the quota spends from neither quota window and gets the store's localized `rate_limited` message with a 429 and a `Retry-After` until the full window resets. A turn refused by the store's AI budget has already spent a quota turn and gets 403 `ai_paused`.
 
-Inside a turn (`chat.runTurn`):
+Inside a turn (`chat.runTurn`, over the model loop the editor's assistant shares, `modelloop.Run`):
 
-- At most `CHAT_MAX_ITERATIONS` model calls. The last one is sent `tool_choice: none`, and tool calls a provider returns there anyway are not run.
-- The model client is built once (`chat.New`) with no SDK retries. A provider throttle, answered as a 429 or sent as an error inside the stream (`chat.providerErrorOf`), ends the turn after one call with SSE `error {code: rate_limited, retryAfter}`.
+- At most `CHAT_MAX_ITERATIONS` model calls. The last one is sent `tool_choice: none`, and tool calls a provider returns there anyway are not run. A response's tool calls run only when it finished as `tool_calls` or `stop` (Gemini's OpenAI-compatible endpoint streams a tool call with `stop`); one cut by its token cap, a content filter or a stream with no finish runs none, and the turn fails (`modelloop.toolCallFinishes`), on the last iteration too, rather than answer the cut words. A tool call the shopper's hang-up or the shutdown cuts still gets its `tool {status: error}` event before the turn's own end.
+- The model client is built once (`chat.New`) with no SDK retries. A provider throttle, answered as a 429 or sent as an error inside the stream (`modelloop.Describe`), ends the turn after one call with SSE `error {code: rate_limited, retryAfter}`.
 - `CHAT_TURN_TIMEOUT`, counted from the turn's start, bounds the model calls and when a tool call may start. Once it has passed, no further tool call of the batch starts, and the turn ends with the generic, retryable `error {message}`; a stalled provider ends the same way. A tool call already running is never cut, so a cart call is not cut midway. A turn that fails after a cart change Django accepted says so: its `error` event carries `done`'s cart members (`cartMutated`, `cartId` for a visitor, `cartTokenRefused`), and a visitor's cart the turn filled is kept in the stored conversation, which `error.conversationId` names (`Service.endFailed`; above). Those members are what the turn's tools had recorded when it ended: a cart call still running when the shopper leaves or the shutdown cuts the turn is not in them, though the store may accept it, so `cartMutated: false` does not prove the cart is unchanged. A retry with the same `turnId` does not add a product twice: `add_to_cart` sends an `Idempotency-Key` derived from the turn (`mcpsrv.Turn`), which Django's `core/middleware/idempotency.py` answers with the first outcome.
 - A shutdown cancels the deadline's context too, and `handle` checks for it (`httpmw.ErrShuttingDown`) before anything else, so a turn cut by shutdown is reported as one.

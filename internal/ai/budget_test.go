@@ -145,40 +145,70 @@ func TestBudgetAllowCacheHitAndMiss(t *testing.T) {
 	b := NewBudget(fr.client(), dj, time.Minute)
 
 	// Miss -> asks Django and caches "ok".
-	allowed, err := b.Allow(t.Context(), "demostore")
+	verdict, err := b.Allow(t.Context(), "demostore")
 	require.NoError(t, err)
-	assert.True(t, allowed)
+	assert.False(t, verdict.Exhausted)
 	assert.Equal(t, 1, dj.usageCalls)
 	assert.Equal(t, fakeRedisEntry{val: budgetOK, ttl: time.Minute},
-		fr.kv["ag:demostore:ai:budget"])
+		fr.kv["ag:demostore:ai:budget:v2"])
 
 	// Hit -> does not call Django again.
-	allowed, err = b.Allow(t.Context(), "demostore")
+	verdict, err = b.Allow(t.Context(), "demostore")
 	require.NoError(t, err)
-	assert.True(t, allowed)
+	assert.False(t, verdict.Exhausted)
 	assert.Equal(t, 1, dj.usageCalls)
 }
 
+// resetsAt is when the test month's budget renews, as Django sends it.
+const resetsAt = "2026-12-01T00:00:00+02:00"
+
+var resetsAtUTC = time.Date(2026, 11, 30, 22, 0, 0, 0, time.UTC)
+
+// exhaustedEntry is the cached answer for a store refused until resetsAt.
+const exhaustedEntry = budgetExhausted + " 2026-11-30T22:00:00Z"
+
+// An exhausted store is refused with Django's renewal date, from Django
+// on a miss and from the cache after.
 func TestBudgetAllowExhausted(t *testing.T) {
 	fr := newFakeRedis(t)
 	dj := &fakeBudgetClient{
 		usageFn: func(context.Context, string) (django.AIBudget, error) {
-			return django.AIBudget{MonthTokens: 50000, Exhausted: true}, nil
+			return django.AIBudget{MonthTokens: 50000, Exhausted: true,
+				ResetsAt: resetsAt}, nil
 		},
 	}
 	b := NewBudget(fr.client(), dj, 30*time.Second)
 
-	allowed, err := b.Allow(t.Context(), "demostore")
+	verdict, err := b.Allow(t.Context(), "demostore")
 	require.NoError(t, err)
-	assert.False(t, allowed)
-	assert.Equal(t, fakeRedisEntry{val: budgetExhausted, ttl: 30 * time.Second},
-		fr.kv["ag:demostore:ai:budget"])
+	assert.Equal(t, Verdict{Exhausted: true, ResetsAt: resetsAtUTC}, verdict)
+	assert.Equal(t, fakeRedisEntry{val: exhaustedEntry, ttl: 30 * time.Second},
+		fr.kv["ag:demostore:ai:budget:v2"])
 
-	// Cached exhausted hit returns false without calling Django again.
-	allowed, err = b.Allow(t.Context(), "demostore")
+	// A cached refusal answers without calling Django again.
+	verdict, err = b.Allow(t.Context(), "demostore")
 	require.NoError(t, err)
-	assert.False(t, allowed)
+	assert.Equal(t, Verdict{Exhausted: true, ResetsAt: resetsAtUTC}, verdict)
 	assert.Equal(t, 1, dj.usageCalls)
+}
+
+// An exhausted answer whose renewal date does not parse fails closed and
+// caches nothing; so does a cached answer the gateway did not write.
+func TestBudgetAllowRefusesWhatItCannotRead(t *testing.T) {
+	fr := newFakeRedis(t)
+	dj := &fakeBudgetClient{
+		usageFn: func(context.Context, string) (django.AIBudget, error) {
+			return django.AIBudget{Exhausted: true, ResetsAt: "soon"}, nil
+		},
+	}
+	b := NewBudget(fr.client(), dj, time.Minute)
+	_, err := b.Allow(t.Context(), "demostore")
+	require.Error(t, err)
+	assert.Empty(t, fr.kv)
+
+	fr.kv[budgetKey("demostore")] = fakeRedisEntry{val: budgetExhausted}
+	_, err = b.Allow(t.Context(), "demostore")
+	require.Error(t, err)
 }
 
 func TestBudgetAllowErrorsFailClosed(t *testing.T) {
@@ -191,9 +221,8 @@ func TestBudgetAllowErrorsFailClosed(t *testing.T) {
 		}
 		b := NewBudget(fr.client(), dj, time.Minute)
 
-		allowed, err := b.Allow(t.Context(), "demostore")
+		_, err := b.Allow(t.Context(), "demostore")
 		require.Error(t, err)
-		assert.False(t, allowed)
 		assert.Empty(t, fr.kv)
 	})
 
@@ -208,9 +237,8 @@ func TestBudgetAllowErrorsFailClosed(t *testing.T) {
 		}
 		b := NewBudget(fr.client(), dj, time.Minute)
 
-		allowed, err := b.Allow(t.Context(), "demostore")
+		_, err := b.Allow(t.Context(), "demostore")
 		require.Error(t, err)
-		assert.False(t, allowed)
 	})
 }
 
@@ -218,7 +246,8 @@ func TestBudgetRecordSetsRedisAndSkipsZeroUsage(t *testing.T) {
 	fr := newFakeRedis(t)
 	dj := &fakeBudgetClient{
 		reportFn: func(_ context.Context, r django.AIUsageReport) (django.AIBudget, error) {
-			return django.AIBudget{MonthTokens: 50000, Exhausted: true}, nil
+			return django.AIBudget{MonthTokens: 50000, Exhausted: true,
+				ResetsAt: resetsAt}, nil
 		},
 	}
 	b := NewBudget(fr.client(), dj, 45*time.Second)
@@ -240,8 +269,8 @@ func TestBudgetRecordSetsRedisAndSkipsZeroUsage(t *testing.T) {
 		InputTokens:  120,
 		OutputTokens: 45,
 	}, dj.lastReport)
-	assert.Equal(t, fakeRedisEntry{val: budgetExhausted, ttl: 45 * time.Second},
-		fr.kv["ag:demostore:ai:budget"])
+	assert.Equal(t, fakeRedisEntry{val: exhaustedEntry, ttl: 45 * time.Second},
+		fr.kv["ag:demostore:ai:budget:v2"])
 }
 
 func TestBudgetAllowNeverReplacesAFresherReportAnswer(t *testing.T) {
@@ -253,7 +282,7 @@ func TestBudgetAllowNeverReplacesAFresherReportAnswer(t *testing.T) {
 			// A report on another pod crosses the budget while Django is
 			// asked, and stores its post-write answer first.
 			fr.mu.Lock()
-			fr.kv[key] = fakeRedisEntry{val: budgetExhausted, ttl: time.Minute}
+			fr.kv[key] = fakeRedisEntry{val: exhaustedEntry, ttl: time.Minute}
 			fr.mu.Unlock()
 			return django.AIBudget{Exhausted: false}, nil
 		},
@@ -265,7 +294,7 @@ func TestBudgetAllowNeverReplacesAFresherReportAnswer(t *testing.T) {
 
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	assert.Equal(t, budgetExhausted, fr.kv[key].val)
+	assert.Equal(t, exhaustedEntry, fr.kv[key].val)
 }
 
 func TestBudgetAnOlderOkNeverReopensAnExhaustedStore(t *testing.T) {
@@ -275,7 +304,8 @@ func TestBudgetAnOlderOkNeverReopensAnExhaustedStore(t *testing.T) {
 		reportFn: func(context.Context, django.AIUsageReport) (django.AIBudget, error) {
 			exhausted := answers[0]
 			answers = answers[1:]
-			return django.AIBudget{Exhausted: exhausted}, nil
+			return django.AIBudget{Exhausted: exhausted,
+				ResetsAt: resetsAt}, nil
 		},
 	}
 	b := NewBudget(fr.client(), dj, time.Minute)
@@ -286,5 +316,5 @@ func TestBudgetAnOlderOkNeverReopensAnExhaustedStore(t *testing.T) {
 
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	assert.Equal(t, budgetExhausted, fr.kv[budgetKey("acme")].val)
+	assert.Equal(t, exhaustedEntry, fr.kv[budgetKey("acme")].val)
 }

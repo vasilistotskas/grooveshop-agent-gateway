@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/builderassistant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
@@ -25,10 +26,13 @@ import (
 )
 
 // A burst of order events from one Celery pod must all land: a 429
-// here would hold each event back for the outbox's backoff.
-func TestInternalRoutesBypassTheRateLimiter(t *testing.T) {
+// here would hold each event back for the outbox's backoff. Every editor
+// behind one storefront pod reaches the editor's assistant from that
+// pod's address, so it is not limited per client either: its turn quota
+// bounds it.
+func TestInClusterRoutesBypassTheRateLimiter(t *testing.T) {
 	limiter := httpmw.NewRateLimiter(1, 1, obs.NewMetrics())
-	h := exceptInternal(limiter.Middleware(), http.HandlerFunc(
+	h := exceptInCluster(limiter.Middleware(), http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}))
@@ -43,9 +47,26 @@ func TestInternalRoutesBypassTheRateLimiter(t *testing.T) {
 	for range 10 {
 		assert.Equal(t, http.StatusNoContent,
 			status("/internal/events/order-status"))
+		assert.Equal(t, http.StatusNoContent,
+			status(builderassistant.Path))
 	}
 	assert.Equal(t, http.StatusNoContent, status("/mcp"))
 	assert.Equal(t, http.StatusTooManyRequests, status("/mcp"))
+}
+
+// The payments host's ingress sends every path to the gateway, the
+// assistant's included, but it is no store: the tenant middleware answers
+// the unknown store's 404 before the assistant's handler runs.
+func TestTheAssistantIsNoRouteOnThePaymentsHost(t *testing.T) {
+	h := gateway(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, builderassistant.Path,
+		strings.NewReader(`{}`))
+	req.Host = ucp.HandlerDocsHost
+	req.Header.Set("Authorization", "StaffBearer tok")
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.JSONEq(t, `{"error":"unknown store"}`, rec.Body.String())
 }
 
 // A handler panic still leaves the request's access line and metric, and

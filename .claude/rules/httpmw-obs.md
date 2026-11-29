@@ -13,7 +13,11 @@ Loads when working on the global middleware chain, logging, metrics or health. T
   recover, outermost first (`server.withGlobalChain`). The rate
   limiter's middleware names the request's caller in its context
   (`ClientFrom`, as `ClientBucket` names it), which the budgets kept per
-  caller further in read (UCP discovery's share). The chain sits inside the
+  caller further in read (UCP discovery's share). It skips the routes only
+  callers in the cluster reach (`server.exceptInCluster`): `/internal/*`
+  and the page editor's assistant, `POST /builder/assistant`, whose
+  storefront pods would put every editor in one client bucket; the
+  assistant's own turn quota bounds it. The chain sits inside the
   server's `surfaceErrors` ("ACP errors are the spec's",
   `.claude/rules/acp.md`). Recover wraps
   the mux (through `server.unrouted`), so a handler panic is logged and still gets its access

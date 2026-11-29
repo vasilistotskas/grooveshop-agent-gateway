@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 )
 
@@ -251,6 +252,11 @@ func (p *parsedCatalogue) validateNodeTree(
 	return probs, nil
 }
 
+// catalogueSource is where a cache miss fetches the store's catalogue.
+type catalogueSource interface {
+	BuilderCatalogue(ctx context.Context) (*django.BuilderCatalogue, error)
+}
+
 type cachedCatalogue struct {
 	cat     *parsedCatalogue
 	expires time.Time
@@ -278,8 +284,7 @@ func newCatalogueCache() *catalogueCache {
 }
 
 func (c *catalogueCache) get(
-	ctx context.Context, dj *django.Client,
-	schema, host, lang, token string,
+	ctx context.Context, p catalogueSource, schema string,
 ) (*parsedCatalogue, error) {
 	c.mu.Lock()
 	if e, ok := c.entries[schema]; ok && time.Now().Before(e.expires) {
@@ -287,7 +292,7 @@ func (c *catalogueCache) get(
 		return e.cat, nil
 	}
 	c.mu.Unlock()
-	return c.fetch(ctx, dj, schema, host, lang, token, false)
+	return c.fetch(ctx, p, schema, false)
 }
 
 // refresh answers the catalogue to use after seen lacked a block: the one
@@ -295,8 +300,7 @@ func (c *catalogueCache) get(
 // refetch it answers seen, so a block the store does not offer costs one
 // fetch per catalogue, not one per call.
 func (c *catalogueCache) refresh(
-	ctx context.Context, dj *django.Client,
-	schema, host, lang, token string, seen *parsedCatalogue,
+	ctx context.Context, p catalogueSource, schema string, seen *parsedCatalogue,
 ) (*parsedCatalogue, error) {
 	c.mu.Lock()
 	e, ok := c.entries[schema]
@@ -312,12 +316,11 @@ func (c *catalogueCache) refresh(
 	delete(c.entries, schema)
 	c.gen[schema]++
 	c.mu.Unlock()
-	return c.fetch(ctx, dj, schema, host, lang, token, true)
+	return c.fetch(ctx, p, schema, true)
 }
 
 func (c *catalogueCache) fetch(
-	ctx context.Context, dj *django.Client,
-	schema, host, lang, token string, refetched bool,
+	ctx context.Context, p catalogueSource, schema string, refetched bool,
 ) (*parsedCatalogue, error) {
 	c.mu.Lock()
 	startGen := c.gen[schema]
@@ -326,7 +329,11 @@ func (c *catalogueCache) fetch(
 	v, err, _ := c.flight.Do(key, func() (any, error) {
 		// Shared by every caller waiting on this fetch: one caller giving up
 		// must not fail the others.
-		raw, err := dj.BuilderCatalogue(context.WithoutCancel(ctx), host, lang, token)
+		// The server's shutdown still cuts it (httpmw.UntilShutdown), as it
+		// cuts every tool.
+		fetchCtx, stop := httpmw.UntilShutdown(context.WithoutCancel(ctx))
+		defer stop()
+		raw, err := p.BuilderCatalogue(fetchCtx)
 		if err != nil {
 			return nil, err
 		}

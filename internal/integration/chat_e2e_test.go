@@ -215,7 +215,7 @@ func chatGatewayHandler(
 		Django: dj, Resolver: resolver, Version: "test",
 		Keys:     newKeys(t, rdb, testKEK(t)),
 		Profiles: newProfiles(t),
-		ChatOpts: []option.RequestOption{
+		AIOpts: []option.RequestOption{
 			option.WithBaseURL(modelSrv.URL),
 		},
 	})

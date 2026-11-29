@@ -1,8 +1,11 @@
-package chat
+package modelloop
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +28,15 @@ func TestModelRetryAfter(t *testing.T) {
 	assert.Equal(t, 13, hinted.retryAfter())
 
 	assert.Equal(t, 0, providerError{body: "quota exceeded"}.retryAfter())
+
+	dated := providerError{header: http.Header{"Retry-After": {
+		time.Now().Add(30 * time.Second).UTC().Format(http.TimeFormat)}}}
+	assert.InDelta(t, 30, dated.retryAfter(), 1, "an HTTP date counts")
+
+	past := providerError{header: http.Header{"Retry-After": {
+		time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat)}},
+		body: "retry in 3s"}
+	assert.Equal(t, 3, past.retryAfter(), "a past date falls to the hint")
 }
 
 // A provider error is read the same way whether the provider answered the
@@ -64,8 +76,23 @@ func TestProviderErrorOf(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestSecondsRoundsUp(t *testing.T) {
-	assert.Equal(t, 1, seconds(10*time.Millisecond))
-	assert.Equal(t, 60, seconds(time.Minute))
-	assert.Equal(t, 61, seconds(time.Minute+time.Millisecond))
+// A provider's failure never logs the request it was sent: that is the
+// whole conversation, a shopper's words or a page not yet published.
+func TestAFailureLogsNoRequestBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost,
+		"https://provider.test/v1/chat/completions",
+		strings.NewReader(`{"messages":[{"content":"unpublished copy"}]}`))
+	req.Header.Set("Authorization", "Bearer sk-secret")
+	f := Describe(&openai.Error{
+		StatusCode: http.StatusBadRequest,
+		Request:    req,
+		Response: &http.Response{StatusCode: http.StatusBadRequest,
+			Header: http.Header{},
+			Body:   io.NopCloser(strings.NewReader(`{"error":{}}`))},
+	})
+	require.True(t, f.Provider)
+	logged := fmt.Sprint(f.Attrs...)
+	assert.NotContains(t, logged, "unpublished copy")
+	assert.NotContains(t, logged, "sk-secret")
+	assert.Contains(t, logged, "provider.test")
 }

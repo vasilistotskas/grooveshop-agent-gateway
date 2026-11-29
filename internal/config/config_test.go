@@ -131,6 +131,13 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 40, cfg.RateLimitBurst)
 	assert.Equal(t, time.Minute, cfg.ChatTurnTimeout)
 	assert.Equal(t, time.Minute, cfg.AIBudgetCheckTTL)
+	assert.Equal(t, 10, cfg.BuilderAssistantMaxIterations)
+	assert.Equal(t, 4096, cfg.BuilderAssistantMaxTokens)
+	assert.Equal(t, 2*time.Minute, cfg.BuilderAssistantTurnTimeout)
+	assert.Equal(t, 1<<20, cfg.BuilderAssistantMaxBodyBytes)
+	assert.Equal(t, 20, cfg.BuilderAssistantMaxHistory)
+	assert.Equal(t, 120, cfg.BuilderAssistantStoreTurnsPerHour)
+	assert.Equal(t, 100, cfg.BuilderAssistantStaffTurnsPerDay)
 }
 
 func TestLoadMissingRequired(t *testing.T) {
@@ -189,6 +196,10 @@ func TestLoadRejectsNonPositiveValues(t *testing.T) {
 		"ORDER_CREATE_ATTEMPTS":     "0",
 		"ORDER_CREATE_RETRY_DELAY":  "0s",
 		"AI_BUDGET_CHECK_TTL":       "0s",
+
+		"BUILDER_ASSISTANT_TURN_TIMEOUT":   "0s",
+		"BUILDER_ASSISTANT_MAX_BODY_BYTES": "0",
+		"BUILDER_ASSISTANT_MAX_HISTORY":    "-1",
 	} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -186,4 +187,22 @@ func TestLoggingNamesTheRequestAndItsTenant(t *testing.T) {
 	assert.Equal(t, "req-1", line["request_id"])
 	assert.Equal(t, "demostore", line["tenant"])
 	assert.InDelta(t, http.StatusNoContent, line["status"], 0)
+}
+
+func TestRetryAfterSecondsRoundsUp(t *testing.T) {
+	assert.Equal(t, 1, RetryAfterSeconds(10*time.Millisecond))
+	assert.Equal(t, 60, RetryAfterSeconds(time.Minute))
+	assert.Equal(t, 61, RetryAfterSeconds(time.Minute+time.Millisecond))
+}
+
+// A credential is read only in the scheme asked for, whatever its case.
+func TestAuthTokenReadsOnlyItsScheme(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Set("Authorization", "staffbearer  tok-1 ")
+	token, ok := AuthToken(r, "StaffBearer")
+	assert.True(t, ok)
+	assert.Equal(t, "tok-1", token)
+
+	_, ok = BearerToken(r)
+	assert.False(t, ok)
 }

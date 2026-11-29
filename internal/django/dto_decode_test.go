@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -335,6 +336,9 @@ func TestDecodeAIBudget(t *testing.T) {
 	require.NotNil(t, capped.MonthlyTokenBudget)
 	assert.Equal(t, int64(50000), *capped.MonthlyTokenBudget)
 	assert.False(t, capped.Exhausted)
+	resets, err := capped.Resets()
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 11, 30, 22, 0, 0, 0, time.UTC), resets)
 
 	unlimited := decodeFixture[AIBudget](t, "tenant_ai_usage_unlimited.json")
 	assert.Equal(t, int64(1234), unlimited.MonthTokens)

@@ -29,13 +29,13 @@ func staffName(s *django.BuilderStaff) *mcptool.Untrusted {
 }
 
 func (h *handlers) catalogue(
-	ctx context.Context, t *tenant.Tenant, lang, token string,
+	ctx context.Context, t *tenant.Tenant, p pages,
 ) (*parsedCatalogue, error) {
-	return h.cats.get(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token)
+	return h.cats.get(ctx, p, t.SchemaName)
 }
 
 func (h *handlers) outlineNode(
-	ctx context.Context, t *tenant.Tenant, lang, token string,
+	ctx context.Context, t *tenant.Tenant, p pages,
 	cat *parsedCatalogue, id string, n *draftNode, i18n draftI18n,
 ) (OutlineNode, error) {
 	built, unknown := buildOutlineNode(id, n, i18n, cat, cat.languages.Base)
@@ -43,7 +43,7 @@ func (h *handlers) outlineNode(
 		return built, nil
 	}
 	// Refetched once: a cached catalogue may predate a storefront deploy.
-	cat, err := h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token, cat)
+	cat, err := h.cats.refresh(ctx, p, t.SchemaName, cat)
 	if err != nil {
 		return OutlineNode{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -58,13 +58,13 @@ func (h *handlers) outlineNode(
 // catalogue once (a cached copy may predate a storefront deploy); a type
 // still missing is one the store does not offer.
 func (h *handlers) blockDef(
-	ctx context.Context, t *tenant.Tenant, lang, token string,
+	ctx context.Context, t *tenant.Tenant, p pages,
 	seen *parsedCatalogue, bare string,
 ) (*parsedCatalogue, *catalogueBlock, error) {
 	if b := seen.byType[bare]; b != nil {
 		return seen, b, nil
 	}
-	cat, err := h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token, seen)
+	cat, err := h.cats.refresh(ctx, p, t.SchemaName, seen)
 	if err != nil {
 		return nil, nil, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -96,7 +96,7 @@ func notOfferedErr(types []string) *mcptool.ToolError {
 }
 
 func (h *handlers) saveDraft(
-	ctx context.Context, t *tenant.Tenant, lang, token, page string,
+	ctx context.Context, t *tenant.Tenant, p pages, page string,
 	revision int64, draft *draftDoc, i18n draftI18n,
 ) (*django.BuilderDocumentDetail, error) {
 	draftRaw, err := json.Marshal(draft)
@@ -107,10 +107,8 @@ func (h *handlers) saveDraft(
 	if err != nil {
 		return nil, err
 	}
-	saved, err := h.deps.Django.SaveBuilderDraft(
-		ctx, t.Domain, lang, token, page, revision,
-		django.BuilderDraftWrite{Draft: draftRaw, I18n: i18nRaw},
-	)
+	saved, err := p.SaveBuilderDraft(ctx, page, revision,
+		django.BuilderDraftWrite{Draft: draftRaw, I18n: i18nRaw})
 	if err != nil {
 		if isStaleCatalogueErr(err) {
 			h.cats.drop(t.SchemaName)
@@ -151,7 +149,7 @@ func (h *handlers) listPages(
 	out := ListPagesOut{Pages: []PageSummary{}}
 	for pageNum := 1; ; pageNum++ {
 		page, err := h.deps.Django.BuilderDocuments(
-			ctx, t.Domain, lang, staff.Bearer, in.Kind, pageNum, listPagesPageSize)
+			ctx, t.Domain, lang, django.Bearer(staff.Bearer), in.Kind, pageNum, listPagesPageSize)
 		if err != nil {
 			return nil, ListPagesOut{}, h.upstreamErr(ctx, err, "no pages found")
 		}
@@ -211,16 +209,16 @@ type PageOutlineOut struct {
 func (h *handlers) getPage(
 	ctx context.Context, _ *mcp.CallToolRequest, in PageIn,
 ) (*mcp.CallToolResult, PageOutlineOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
 	if err != nil {
 		return nil, PageOutlineOut{}, err
 	}
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	doc, err := p.BuilderDocument(ctx, in.Page)
 	if err != nil {
 		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err,
 			"no page with that key; call list_pages to see available pages")
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -257,7 +255,7 @@ func (h *handlers) getPage(
 		// Refetched once: a cached catalogue may predate a storefront
 		// deploy. A block still missing is one the store does not offer,
 		// and comes back opaque, so the rest of the page stays readable.
-		cat, err = h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, staff.Bearer, cat)
+		cat, err = h.cats.refresh(ctx, p, t.SchemaName, cat)
 		if err != nil {
 			return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 		}
@@ -305,11 +303,11 @@ type ListBlocksOut struct {
 func (h *handlers) listBlocks(
 	ctx context.Context, _ *mcp.CallToolRequest, in PageIn,
 ) (*mcp.CallToolResult, ListBlocksOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
 	if err != nil {
 		return nil, ListBlocksOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, ListBlocksOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -418,11 +416,11 @@ type GetBlockOut struct {
 func (h *handlers) getBlock(
 	ctx context.Context, _ *mcp.CallToolRequest, in GetBlockIn,
 ) (*mcp.CallToolResult, GetBlockOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
 	if err != nil {
 		return nil, GetBlockOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, GetBlockOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -430,7 +428,7 @@ func (h *handlers) getBlock(
 	if !ok {
 		// Refetched once: a block a storefront deploy or a feature just
 		// switched on added is offered at once, not after the cache expires.
-		cat, err = h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, staff.Bearer, cat)
+		cat, err = h.cats.refresh(ctx, p, t.SchemaName, cat)
 		if err != nil {
 			return nil, GetBlockOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 		}
@@ -518,13 +516,12 @@ func decodeLinkTargetID(raw json.RawMessage) any {
 func (h *handlers) findLinkTargets(
 	ctx context.Context, _ *mcp.CallToolRequest, in FindLinkTargetsIn,
 ) (*mcp.CallToolResult, FindLinkTargetsOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	_, lang, p, err := h.pagesCall(ctx, ScopeBuilderRead)
 	if err != nil {
 		return nil, FindLinkTargetsOut{}, err
 	}
-	res, err := h.deps.Django.BuilderLinkSearch(
-		ctx, t.Domain, lang, staff.Bearer,
-		in.Query, strings.Join(in.Kinds, ","), lang)
+	res, err := p.BuilderLinkSearch(
+		ctx, in.Query, strings.Join(in.Kinds, ","), lang)
 	if err != nil {
 		return nil, FindLinkTargetsOut{}, h.upstreamErr(ctx, err, "no link targets found")
 	}
@@ -563,12 +560,11 @@ type FindMediaOut struct {
 func (h *handlers) findMedia(
 	ctx context.Context, _ *mcp.CallToolRequest, in FindMediaIn,
 ) (*mcp.CallToolResult, FindMediaOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderRead)
+	_, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
 	if err != nil {
 		return nil, FindMediaOut{}, err
 	}
-	page, err := h.deps.Django.BuilderMedia(
-		ctx, t.Domain, lang, staff.Bearer, in.Query, 0, in.Limit)
+	page, err := p.BuilderMedia(ctx, in.Query, 0, in.Limit)
 	if err != nil {
 		return nil, FindMediaOut{}, h.upstreamErr(ctx, err, "no media assets found")
 	}
@@ -614,7 +610,7 @@ func (h *handlers) checkPage(
 		}
 	}
 	res, err := h.deps.Django.BuilderPublishCheck(
-		ctx, t.Domain, lang, staff.Bearer,
+		ctx, t.Domain, lang, django.Bearer(staff.Bearer),
 		django.BuilderPublishCheckRequest{Documents: in.Pages})
 	if err != nil {
 		return nil, CheckPageOut{}, h.upstreamErr(ctx, err,
@@ -674,7 +670,7 @@ func (h *handlers) listVersions(
 		return nil, ListVersionsOut{}, err
 	}
 	page, err := h.deps.Django.BuilderVersions(
-		ctx, t.Domain, lang, staff.Bearer, in.Page, 50)
+		ctx, t.Domain, lang, django.Bearer(staff.Bearer), in.Page, 50)
 	if err != nil {
 		return nil, ListVersionsOut{}, h.upstreamErr(ctx, err,
 			"no page with that key; call list_pages")
@@ -736,7 +732,7 @@ func (h *handlers) previewLink(
 		revs[p.Page] = p.Revision
 	}
 	created, err := h.deps.Django.CreateBuilderPreviewLink(
-		ctx, t.Domain, lang, staff.Bearer,
+		ctx, t.Domain, lang, django.Bearer(staff.Bearer),
 		django.BuilderPreviewLinkCreate{
 			Documents: docs,
 			Revisions: revs,
@@ -777,6 +773,36 @@ type AddSectionIn struct {
 	Blocks   []AddBlockIn                 `json:"blocks,omitempty" jsonschema:"child blocks to start with, in order, replacing the default preset's; needed when the preset's children have required text (e.g. faq items)"`
 }
 
+// parentType is the catalogue entry of the node add_section adds a child
+// to; nil for a top-level section.
+func parentType(
+	parent string, cat *parsedCatalogue, draft *draftDoc,
+) *catalogueBlock {
+	if parent == "" {
+		return nil
+	}
+	loc, found := findNode(draft, parent)
+	if !found {
+		return nil
+	}
+	return cat.byType[bareBlockType(loc.node.Type)]
+}
+
+// childLimit is how many entries a list may hold: the document's sections
+// (parent nil) or a block's children, the block's own maxBlocks and the
+// store's maxBlocksPerNode, whichever is lower; 0 for no limit.
+func childLimit(cat *parsedCatalogue, parent *catalogueBlock) int {
+	if parent == nil {
+		return cat.limits.MaxSectionsPerDocument
+	}
+	limit := cat.limits.MaxBlocksPerNode
+	if own, ok := parent.Limits["maxBlocks"]; ok && own > 0 &&
+		(limit <= 0 || own < limit) {
+		limit = own
+	}
+	return limit
+}
+
 // AddBlockIn is one child block add_section starts a new block with.
 type AddBlockIn struct {
 	Type     string                       `json:"type" jsonschema:"bare block type the parent allows as a child (get_block)"`
@@ -787,11 +813,11 @@ type AddBlockIn struct {
 func (h *handlers) addSection(
 	ctx context.Context, _ *mcp.CallToolRequest, in AddSectionIn,
 ) (*mcp.CallToolResult, NodeWriteOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -799,7 +825,7 @@ func (h *handlers) addSection(
 	if !ok {
 		// Refetched once: a block a storefront deploy or a feature just
 		// switched on added is offered at once, not after the cache expires.
-		cat, err = h.cats.refresh(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, staff.Bearer, cat)
+		cat, err = h.cats.refresh(ctx, p, t.SchemaName, cat)
 		if err != nil {
 			return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 		}
@@ -817,7 +843,7 @@ func (h *handlers) addSection(
 		}
 	}
 
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	doc, err := p.BuilderDocument(ctx, in.Page)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err,
 			"no page with that key; call list_pages")
@@ -873,6 +899,22 @@ func (h *handlers) addSection(
 		}
 		targetOrder = &parentLoc.node.BlockOrder
 		targetMap = parentLoc.node.Blocks
+	}
+
+	// The store's limits (GET /builder/catalogue) are checked here, as
+	// Django checks them on the save: the editor's assistant saves into a
+	// copy, which Django never sees.
+	if limit := childLimit(cat, parentType(in.Parent, cat, draft)); limit > 0 &&
+		len(*targetOrder) >= limit {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path:    "/parent",
+				Code:    "too_many_blocks",
+				Message: fmt.Sprintf("this list already holds its limit of %d", limit),
+			}},
+			Hint: "remove or reuse an existing section or block instead",
+		}
 	}
 
 	idx := len(*targetOrder)
@@ -991,11 +1033,11 @@ func (h *handlers) addSection(
 
 	// Outlined before the save: a block the catalogue no longer defines is
 	// refused with nothing written, never after a write that landed.
-	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, newID, node, i18n)
+	nodeOut, err := h.outlineNode(ctx, t, p, cat, newID, node, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	saved, err := h.saveDraft(ctx, t, p, in.Page, in.Revision, draft, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1017,15 +1059,15 @@ type UpdateSectionIn struct {
 func (h *handlers) updateSection(
 	ctx context.Context, _ *mcp.CallToolRequest, in UpdateSectionIn,
 ) (*mcp.CallToolResult, NodeWriteOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	doc, err := p.BuilderDocument(ctx, in.Page)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1049,7 +1091,7 @@ func (h *handlers) updateSection(
 	b := cat.byType[bare]
 	if in.Settings != nil {
 		if b == nil {
-			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, cat, bare)
+			cat, b, err = h.blockDef(ctx, t, p, cat, bare)
 			if err != nil {
 				return nil, NodeWriteOut{}, err
 			}
@@ -1086,11 +1128,11 @@ func (h *handlers) updateSection(
 
 	// Outlined before the save: a block the catalogue no longer defines is
 	// refused with nothing written, never after a write that landed.
-	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, in.ID, loc.node, i18n)
+	nodeOut, err := h.outlineNode(ctx, t, p, cat, in.ID, loc.node, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	saved, err := h.saveDraft(ctx, t, p, in.Page, in.Revision, draft, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1111,15 +1153,15 @@ type MoveSectionIn struct {
 func (h *handlers) moveSection(
 	ctx context.Context, _ *mcp.CallToolRequest, in MoveSectionIn,
 ) (*mcp.CallToolResult, NodeWriteOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	doc, err := p.BuilderDocument(ctx, in.Page)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1158,11 +1200,11 @@ func (h *handlers) moveSection(
 
 	// Outlined before the save: a block the catalogue no longer defines is
 	// refused with nothing written, never after a write that landed.
-	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, in.ID, loc.node, i18n)
+	nodeOut, err := h.outlineNode(ctx, t, p, cat, in.ID, loc.node, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	saved, err := h.saveDraft(ctx, t, p, in.Page, in.Revision, draft, i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1188,11 +1230,11 @@ type RemoveSectionOut struct {
 func (h *handlers) removeSection(
 	ctx context.Context, _ *mcp.CallToolRequest, in RemoveSectionIn,
 ) (*mcp.CallToolResult, RemoveSectionOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, RemoveSectionOut{}, err
 	}
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	doc, err := p.BuilderDocument(ctx, in.Page)
 	if err != nil {
 		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1224,7 +1266,7 @@ func (h *handlers) removeSection(
 		}
 	}
 
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	saved, err := h.saveDraft(ctx, t, p, in.Page, in.Revision, draft, i18n)
 	if err != nil {
 		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1304,7 +1346,7 @@ func startBlocks(
 	blocks []AddBlockIn, used map[string]struct{}, i18n draftI18n,
 ) ([]string, []mcptool.Problem) {
 	var probs []mcptool.Problem
-	if limit, ok := parent.Limits["maxBlocks"]; ok && len(blocks) > limit {
+	if limit := childLimit(cat, parent); limit > 0 && len(blocks) > limit {
 		probs = append(probs, mcptool.Problem{
 			Path:    "/blocks",
 			Code:    "too_many_blocks",
@@ -1410,15 +1452,15 @@ func validateOverlayTexts(
 func (h *handlers) setTexts(
 	ctx context.Context, _ *mcp.CallToolRequest, in SetTextsIn,
 ) (*mcp.CallToolResult, SetTextsOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, SetTextsOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, in.Page)
+	doc, err := p.BuilderDocument(ctx, in.Page)
 	if err != nil {
 		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1470,7 +1512,7 @@ func (h *handlers) setTexts(
 		bare := bareBlockType(loc.node.Type)
 		b := cat.byType[bare]
 		if b == nil {
-			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, cat, bare)
+			cat, b, err = h.blockDef(ctx, t, p, cat, bare)
 			if err != nil {
 				return nil, SetTextsOut{}, err
 			}
@@ -1511,7 +1553,7 @@ func (h *handlers) setTexts(
 		}
 	}
 
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, in.Page, in.Revision, draft, i18n)
+	saved, err := h.saveDraft(ctx, t, p, in.Page, in.Revision, draft, i18n)
 	if err != nil {
 		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
@@ -1639,11 +1681,11 @@ func applyThemeScheme(
 func (h *handlers) setTheme(
 	ctx context.Context, _ *mcp.CallToolRequest, in SetThemeIn,
 ) (*mcp.CallToolResult, SetThemeOut, error) {
-	t, lang, staff, err := h.call(ctx, ScopeBuilderWrite)
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderWrite)
 	if err != nil {
 		return nil, SetThemeOut{}, err
 	}
-	cat, err := h.catalogue(ctx, t, lang, staff.Bearer)
+	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
@@ -1652,7 +1694,7 @@ func (h *handlers) setTheme(
 		return nil, SetThemeOut{}, catalogueBrokenErr(
 			"the store's catalogue has no theme definition; nothing was saved; retry shortly")
 	}
-	doc, err := h.deps.Django.BuilderDocument(ctx, t.Domain, lang, staff.Bearer, "theme")
+	doc, err := p.BuilderDocument(ctx, "theme")
 	if err != nil {
 		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "theme document not found")
 	}
@@ -1737,7 +1779,7 @@ func (h *handlers) setTheme(
 	}
 
 	draft.Settings = settings
-	saved, err := h.saveDraft(ctx, t, lang, staff.Bearer, "theme", in.Revision, draft, i18n)
+	saved, err := h.saveDraft(ctx, t, p, "theme", in.Revision, draft, i18n)
 	if err != nil {
 		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "theme document not found")
 	}
@@ -1768,7 +1810,7 @@ func (h *handlers) restoreVersion(
 		return nil, RestoreVersionOut{}, err
 	}
 	restored, err := h.deps.Django.RestoreBuilderVersion(
-		ctx, t.Domain, lang, staff.Bearer, in.Page, in.Number, in.Revision)
+		ctx, t.Domain, lang, django.Bearer(staff.Bearer), in.Page, in.Number, in.Revision)
 	if err != nil {
 		return nil, RestoreVersionOut{}, h.upstreamErr(ctx, err,
 			"page or version not found; call list_versions")

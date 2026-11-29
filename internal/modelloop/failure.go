@@ -1,7 +1,6 @@
-package chat
+package modelloop
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -14,61 +13,64 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
-// failTurn logs a turn that failed while the request was still live and
-// ends its stream with failure, the error event, worded for a throttle
-// when the model provider throttled the turn.
-func (s *Service) failTurn(
-	ctx context.Context, lang string, conv *Conversation, sse *sseWriter,
-	failure errorEvent, err error,
-) {
-	attrs := []any{
-		slog.String("conversation", conv.ID),
+// Failure is what a failed turn's error says about the model provider,
+// and what to log about it.
+type Failure struct {
+	// Provider: the provider answered the turn with an error, or sent
+	// one inside its stream.
+	Provider bool
+	// Throttled: the provider throttled the turn (429). RetryAfter is
+	// then its wait in whole seconds, 0 when it named none.
+	Throttled  bool
+	RetryAfter int
+	// Attrs are what the turn's error line carries: the error, and what
+	// the provider answered. The request a provider error carries is
+	// there as its method, URL and headers, credentials redacted, never
+	// its body: that is the whole conversation, with whatever a shopper
+	// typed or a page the editor has not published, at any log level.
+	Attrs []any
+}
+
+// Describe reads a failed turn's error.
+func Describe(err error) Failure {
+	f := Failure{Attrs: []any{
 		// A provider error's text carries its body: capped like
 		// upstream_response.
 		slog.String("error", text.Ellipsize(err.Error(), 2048)),
-	}
+	}}
 	// The status line alone is undebuggable — surface the model
 	// API's error body and the failing request shape.
 	if apierr, ok := errors.AsType[*openai.Error](err); ok {
-		attrs = append(attrs,
-			// Method, URL and headers only: the body is the whole
-			// conversation, with whatever personal data the shopper
-			// typed, and does not belong in an ERROR log.
-			slog.String("upstream_request",
-				redactAuth(string(apierr.DumpRequest(false)))),
-		)
-		s.log.DebugContext(ctx, "chat turn failed request body",
-			slog.String("conversation", conv.ID),
-			slog.String("upstream_request", text.Ellipsize(
-				redactAuth(string(apierr.DumpRequest(true))), 8192)))
+		f.Attrs = append(f.Attrs, slog.String("upstream_request",
+			redactAuth(string(apierr.DumpRequest(false)))))
 	}
-	if perr, ok := providerErrorOf(err); ok {
-		attrs = append(attrs, slog.String("upstream_response",
-			text.Ellipsize(perr.body, 2048)))
-		if perr.status != 0 {
-			attrs = append(attrs,
-				slog.Int("upstream_status", perr.status))
-		}
-		// Rate limits are the one upstream failure the shopper can
-		// act on (wait) — don't present them as a generic outage.
-		// Lift which quota died out of the body so triage reads one
-		// field instead of a 2KB blob.
-		if perr.status == http.StatusTooManyRequests {
-			failure.Message = messageFor(lang, msgRateLimited)
-			failure.Code = codeRateLimited
-			failure.RetryAfter = perr.retryAfter()
-			for field, re := range quotaFields {
-				if m := re.FindStringSubmatch(perr.body); m != nil {
-					attrs = append(attrs, slog.String(field, m[1]))
-				}
+	perr, ok := providerErrorOf(err)
+	if !ok {
+		return f
+	}
+	f.Provider = true
+	f.Attrs = append(f.Attrs, slog.String("upstream_response",
+		text.Ellipsize(perr.body, 2048)))
+	if perr.status != 0 {
+		f.Attrs = append(f.Attrs, slog.Int("upstream_status", perr.status))
+	}
+	// Rate limits are the one upstream failure the person can act on
+	// (wait). Lift which quota died out of the body so triage reads one
+	// field instead of a 2KB blob.
+	if perr.status == http.StatusTooManyRequests {
+		f.Throttled = true
+		f.RetryAfter = perr.retryAfter()
+		for field, re := range quotaFields {
+			if m := re.FindStringSubmatch(perr.body); m != nil {
+				f.Attrs = append(f.Attrs, slog.String(field, m[1]))
 			}
 		}
 	}
-	s.log.ErrorContext(ctx, "chat turn failed", attrs...)
-	sse.event("error", failure)
+	return f
 }
 
 // quotaFields lift the salient parts of a Gemini RESOURCE_EXHAUSTED body
@@ -124,24 +126,26 @@ func providerErrorOf(err error) (providerError, bool) {
 }
 
 // retryAfter is how long the model provider asked to wait, in whole
-// seconds rounded up: its Retry-After header, else the hint in its body
-// (Gemini's "retry in 12.3s"); 0 when it said neither.
+// seconds rounded up: its Retry-After header, in seconds or as an HTTP
+// date (RFC 9110), else the hint in its body (Gemini's "retry in
+// 12.3s"); 0 when it said neither.
 func (m providerError) retryAfter() int {
-	if s, err := strconv.Atoi(m.header.Get("Retry-After")); err == nil &&
-		s > 0 {
-		return s
+	if header := m.header.Get("Retry-After"); header != "" {
+		if s, err := strconv.Atoi(header); err == nil && s > 0 {
+			return s
+		}
+		if at, err := http.ParseTime(header); err == nil {
+			if wait := time.Until(at); wait > 0 {
+				return httpmw.RetryAfterSeconds(wait)
+			}
+		}
 	}
 	if hint := quotaFields["retry_hint"].FindStringSubmatch(m.body); hint != nil {
 		if d, err := time.ParseDuration(hint[1]); err == nil && d > 0 {
-			return seconds(d)
+			return httpmw.RetryAfterSeconds(d)
 		}
 	}
 	return 0
-}
-
-// seconds rounds d up to whole seconds, at least one.
-func seconds(d time.Duration) int {
-	return max(1, int((d+time.Second-1)/time.Second))
 }
 
 // redactAuth strips credential header values from a dumped HTTP request

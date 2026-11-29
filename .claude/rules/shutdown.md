@@ -1,6 +1,7 @@
 ---
 paths:
   - "cmd/gateway/**"
+  - "internal/modelloop/usage.go"
   - "internal/httpmw/shutdown.go"
   - "internal/mcptool/**"
   - "internal/checkout/flow.go"
@@ -21,9 +22,10 @@ Loads when working on the wiring, the shutdown cut, or what must fit in its fina
   as a value (`httpmw.WithShutdown`) and `mcptool.Add` ends each
   handler's context on it (`httpmw.UntilShutdown`). Then the final
   window begins: a stream writes its last event (the chat sends its
-  `turn_failed` `error`, then reports the turn's AI usage: one Django
-  POST and one Redis SET on a `context.WithoutCancel` bounded by one
-  `UPSTREAM_TIMEOUT`, `chat.Service.reportUsage`), and an order completion that detached before
+  `turn_failed` `error`, the editor's assistant its `shutting_down`
+  `error`, then each reports the turn's AI usage: one Django POST and one
+  Redis SET on a `context.WithoutCancel` bounded by one
+  `UPSTREAM_TIMEOUT`, `modelloop.Reporter`), and an order completion that detached before
   the cut finishes (`completionTail`: `checkout.CompletionTail`, which
   is `CompletionBudget` and the settle steps after it, each on a
   `Store.Settling` context of one `UPSTREAM_TIMEOUT`: settle its key,

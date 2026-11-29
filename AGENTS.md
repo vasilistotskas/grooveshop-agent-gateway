@@ -8,8 +8,9 @@ GrooveShop **agent gateway** — a Go microservice that makes every tenant
 storefront AI-shoppable. One binary serves six public surfaces on the
 storefront's own domain (Traefik path-routes them here): the shoppers'
 MCP server, the store-admin MCP server, UCP, ACP, the product feeds and
-the chat, with the documents that describe them, plus cluster-only
-internal endpoints and the operational routes:
+the chat, with the documents that describe them, plus the page editor's
+assistant, which only the storefront's server calls in the cluster, the
+cluster-only internal endpoints and the operational routes:
 
 | Path | Surface |
 |---|---|
@@ -22,6 +23,7 @@ internal endpoints and the operational routes:
 | `/acp/*` | ACP agentic checkout REST (spec 2026-04-17) |
 | `/feeds/*` | Product feeds: google.xml, meta.xml, tiktok.xml, acp.json |
 | `POST /chat` | First-party shopping chatbot (SSE; OpenAI-compatible protocol via `internal/ai` — provider, model, API key and reasoning effort per store from Django's `tenant/resolve`) |
+| `POST /builder/assistant` | The page editor's AI assistant (SSE, `internal/builderassistant`), called in the cluster by the storefront's server only (no public route): `/mcp/admin`'s page tools on a copy of the edited page, verified with the editor's `StaffBearer` session; streams proposals, never writes to Django |
 | `/internal/*` | Cluster-only, shared-secret header: Django's order events, sent by its outbox (`POST /internal/events/order-status`) and feed invalidation (`POST /internal/feeds/invalidate`) |
 | `GET /healthz`, `GET /readyz` | Liveness / readiness (readiness gates on Redis and the startup check of the signing keys; Django is reported, never gating) |
 | `GET /metrics` | Prometheus metrics (registry from `internal/obs`) |
@@ -81,8 +83,8 @@ detail is in the rule that loads with its files.
 ```text
 cmd/gateway    cmd/ucp-sign                  wiring and serve; sign as a platform
 internal/server                              mux assembly, /internal/* routes
-chat → mcpsrv, ai    adminmcp    acp    feeds    the surfaces
-ucp                                          profile, negotiation, webhooks, keys
+chat → mcpsrv, modelloop    builderassistant → adminmcp, modelloop    acp    feeds    the surfaces
+ucp    modelloop → ai                        UCP; the AI surfaces' model loop
 checkout    identity → mcptool               sessions; bearers; tool answers
 tenant                                       resolver and middleware
 django                                       the typed Django client
@@ -96,9 +98,11 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/config` | Env config, fail-fast `Load()`: a value that would boot and then misbehave refuses to boot. Per-tenant values come from Django `tenant/resolve` at request time, never env | `config.md` |
 | `internal/server` | Mux assembly; new route groups register here | `httpmw-obs.md`, `acp.md` |
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
-| `internal/adminmcp` | `/mcp/admin`, the store's own team (reads + page-builder draft writes, never publishes) | `adminmcp.md` |
-| `internal/ai` | Shared OpenAI-compatible model client and per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | |
+| `internal/adminmcp` | `/mcp/admin`, the store's own team (reads + page-builder draft writes, never publishes); the same page tools on a turn's copy for the editor's assistant (`Editor`) | `adminmcp.md` |
+| `internal/ai` | Shared OpenAI-compatible model client, per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`) and the Redis turn quota of each AI surface (`Quota`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | `chat-sse-contract.md` |
+| `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), a provider failure's reading (`Describe`) and the usage report (`Reporter`) | `chat-sse-contract.md` |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
+| `internal/builderassistant` | `/builder/assistant`, the page editor's AI assistant (SSE) | `builder-assistant-sse.md`, `adminmcp.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
 | `internal/httpsig` | RFC 9421 message signatures with RFC 9530 `Content-Digest` | `ucp.md` |
@@ -338,6 +342,13 @@ not serve. The rule and how to split a change are in
   per-(host, client) limiter, a Redis turn quota, and the store's
   monthly AI token budget recorded in Django), and a turn by its
   own limits: `.claude/rules/chat-sse-contract.md`.
+- The storefront's page editor (its `POST /api/builder/assistant` server
+  route) reads the `/builder/assistant` SSE events: the request, the
+  refusals, the events and their codes are in
+  `.claude/rules/builder-assistant-sse.md` (loads with
+  `internal/builderassistant/**`). A change there is a storefront change
+  too. Django's side is `GET /builder/staff-session`, the `builder` AI
+  feature and `AIBudget.resetsAt` (django #866), which ship first.
 - Infra repo: manifests under `manifests/app-constructs/grooveshop/base/`,
   path rules on the storefront ingress.
 - B2B/wholesale pricing (Django `b2b/` app) is RETAIL-ONLY here by

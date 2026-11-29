@@ -1,6 +1,6 @@
 package chat
 
-import "strings"
+import "github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 
 // Shopper-facing message keys. Everything the /chat surface says outside
 // the model's own output goes through messageFor so it follows the
@@ -71,12 +71,8 @@ var messages = map[string]map[string]string{
 // Locales normalize by lowercasing and stripping the region ("el-GR" and
 // "el_GR" → "el"); languages without a table fall back to English.
 func messageFor(locale, key string) string {
-	lang := strings.ToLower(locale)
-	if i := strings.IndexAny(lang, "-_"); i >= 0 {
-		lang = lang[:i]
-	}
-	if text, ok := messages[lang][key]; ok {
-		return text
+	if msg, ok := messages[text.BaseLanguage(locale)][key]; ok {
+		return msg
 	}
 	return messages["en"][key]
 }

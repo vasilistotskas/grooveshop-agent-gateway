@@ -1,6 +1,7 @@
 ---
 paths:
   - "internal/adminmcp/**"
+  - "internal/builderassistant/**"
   - "internal/django/client_staff.go"
   - "internal/django/client_builder.go"
 ---
@@ -66,7 +67,13 @@ Loads when working on the staff server. It must not import
     every generated child included, and an overlay language's text is checked
     under that language (`/texts/<pointer>/<language>`). `add_section` takes
     `blocks` to start a block with its own children, because a preset's text
-    comes from the editor's labels, which the catalogue does not carry.
+    comes from the editor's labels, which the catalogue does not carry. It
+    refuses an entry past its list's limit (`too_many_blocks`), and
+    `blocks` longer than it: a block's own `maxBlocks` and the catalogue's
+    `maxBlocksPerNode`, whichever is lower, or `maxSectionsPerDocument` at
+    the top (`childLimit`). The
+    shared catalogue fetch outlives a caller that gives up but ends at the
+    shutdown cut (`httpmw.UntilShutdown`).
   - **A block the store does not offer** (its feature off, so Django's
     catalogue leaves it out): after one refetch, `get_page` shows it opaque
     (`unavailable`, none of its copy) and every write on it is refused
@@ -86,3 +93,27 @@ Loads when working on the staff server. It must not import
   - **No presence**: the gateway never sends builder presence heartbeats.
   - Any other write tool outside page-builder drafts still needs the owner's
     approval first (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
+- **The page editor's assistant** (`POST /builder/assistant`,
+  `.claude/rules/builder-assistant-sse.md`) runs the same page tools, one
+  tool layer: every tool reaches documents, drafts, the catalogue, link
+  targets and media through a `pages` value its server's `surface` gives
+  it. On `/mcp/admin` (`adminSurface`) that is Django with the AI app's
+  `Bearer`. For the assistant (`Editor`, `editorSurface`) the catalogue,
+  link and media reads go to Django with the editor's `StaffBearer`
+  session, while the edited document is the turn's copy (`EditorTurn`, on
+  the bridge's context through `WithEditorTurn`): `get_page` reads it, and
+  a draft save is checked by the tools exactly as on `/mcp/admin`, then
+  replaces it and moves its revision by one (it starts at 1), a stale
+  revision answered `revision_conflict`. Another document is `not_found`.
+  With a node selected, a save that changes anything outside it and its
+  children, or moves or removes it, is refused `outside_selection`
+  (`changedOnlyWithin`). Offered: `get_page`, `list_blocks`, `get_block`,
+  `find_link_targets`, `find_media`, and in `change` mode `add_section`,
+  `update_section`, `move_section`, `remove_section`, `set_texts`; in
+  `ideas` mode `offer_ideas` instead of the writes, which applies 1 to 3
+  versions of the selected node (settings replaced, texts in every store
+  language) each to its own copy with `update_section`'s and `set_texts`'
+  checks and offers them only when all are valid. No tool there reaches a
+  Django write route (`TestNoEditorToolReachesADjangoWriteRoute`,
+  `TestTheEditorWritesOnlyInsideTheSelection`). A 404 there is not
+  checked against `/agent/staff/me`: the editor has no access switch.

@@ -155,11 +155,31 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"as the connected person's role allows. Nothing here publishes; " +
 			"a person publishes in the editor.",
 	})
-	h := &handlers{deps: d, cats: cats}
+	h := &handlers{deps: d, cats: cats, surface: adminSurface{dj: d.Django}}
 	rec := mcptool.Recorder{Server: mcptool.ServerAdmin, Log: d.Log,
 		Metrics: d.Metrics}
+	addTools(srv, rec, h, func(string) bool { return true })
+	return srv
+}
 
-	mcptool.Add(srv, rec, &mcp.Tool{
+// add registers a tool on srv (mcptool.Add) when keep keeps its name.
+func add[In, Out any](
+	srv *mcp.Server, rec mcptool.Recorder, keep func(name string) bool,
+	def *mcp.Tool, h mcp.ToolHandlerFor[In, Out],
+) {
+	if keep(def.Name) {
+		mcptool.Add(srv, rec, def, h)
+	}
+}
+
+// addTools registers the tools keep keeps, each served by h: every one
+// on /mcp/admin, the page tools offered for the editor's assistant.
+func addTools(
+	srv *mcp.Server, rec mcptool.Recorder, h *handlers,
+	keep func(name string) bool,
+) {
+
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "whoami",
 		Annotations: mcptool.ReadOnly("Who is connected"),
 		Description: "Which store this connection reads, as whom (email " +
@@ -167,7 +187,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"and whether the role allows it. Call it first when a tool is " +
 			"refused.",
 	}, h.whoami)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_orders",
 		Annotations: mcptool.ReadOnly("List orders"),
 		Description: "The store's orders, newest first: status, payment " +
@@ -178,7 +198,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"the order id, customer email or name." +
 			untrustedNote,
 	}, h.listOrders)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_order",
 		Annotations: mcptool.ReadOnly("Get an order"),
 		Description: "One order in full: lines, totals, payment and " +
@@ -186,7 +206,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"and country (never the street or phone), and the customer's " +
 			"note." + untrustedNote,
 	}, h.getOrder)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "sales_report",
 		Annotations: mcptool.ReadOnly("Sales and turnover"),
 		Description: "The store's turnover as its admin report computes " +
@@ -197,7 +217,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"(day, week, month, quarter) for one row per period. Amounts " +
 			"are decimal strings in the report's currency.",
 	}, h.salesReport)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "profit_report",
 		Annotations: mcptool.ReadOnly("Profit"),
 		Description: "The store's profit as its owner's admin report " +
@@ -207,7 +227,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"payments a fee (coverage, percent). The store's owner only. " +
 			"Same range and bucket as sales_report.",
 	}, h.profitReport)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_products",
 		Annotations: mcptool.ReadOnly("Products and stock"),
 		Description: "Products with SKU, price, final price, stock and " +
@@ -215,7 +235,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"lowStock lists only products at or under their low-stock " +
 			"threshold, lowest first.",
 	}, h.listProducts)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "find_customers",
 		Annotations: mcptool.ReadOnly("Find customers"),
 		Description: "The store's customers, newest first: name, email, " +
@@ -223,21 +243,21 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"placed. Search by email or name. No addresses or phones." +
 			untrustedNote,
 	}, h.findCustomers)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_reviews",
 		Annotations: mcptool.ReadOnly("Product reviews"),
 		Description: "Product reviews, newest first, with their rating " +
 			"(1–10) and status: NEW waits for approval, TRUE is approved, " +
 			"FALSE rejected." + untrustedNote,
 	}, h.listReviews)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_messages",
 		Annotations: mcptool.ReadOnly("Contact messages"),
 		Description: "Messages sent through the store's contact form, " +
 			"newest first: sender, email, subject and message." +
 			untrustedNote,
 	}, h.listMessages)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_pages",
 		Annotations: mcptool.ReadOnly("List builder pages"),
 		Description: "The store's page-builder documents (pages, templates, " +
@@ -245,7 +265,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"published and whether there are unpublished changes." +
 			builderUntrustedNote,
 	}, h.listPages)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_page",
 		Annotations: mcptool.ReadOnly("Read a page draft"),
 		Description: "Read one page-builder document's draft outline: " +
@@ -253,21 +273,21 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"its ordered sections and child blocks with settings separated " +
 			"from translatable texts." + builderUntrustedNote,
 	}, h.getPage)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_blocks",
 		Annotations: mcptool.ReadOnly("List allowed blocks"),
 		Description: "Block and section types allowed in one page-builder " +
 			"document, with their child rules, limits, translatable " +
 			"pointers, reference kinds and preset names.",
 	}, h.listBlocks)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_block",
 		Annotations: mcptool.ReadOnly("Get a block schema"),
 		Description: "Full JSON Schema, version, translatable pointers, " +
 			"references, link references, data props and default preset " +
 			"for one block type.",
 	}, h.getBlock)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:         "find_link_targets",
 		Annotations:  mcptool.ReadOnly("Find link targets"),
 		OutputSchema: findLinkTargetsOutputSchema(),
@@ -275,14 +295,14 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"blog posts and blog categories that a builder link setting " +
 			"can point to." + builderUntrustedNote,
 	}, h.findLinkTargets)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "find_media",
 		Annotations: mcptool.ReadOnly("Find media assets"),
 		Description: "Search the store's builder media library for image " +
 			"assets (id, alt text by language, dimensions)." +
 			builderUntrustedNote,
 	}, h.findMedia)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "check_page",
 		Annotations: mcptool.ReadOnly("Check pages for publishing"),
 		Description: "Run the store's publish validation on one or more " +
@@ -290,21 +310,21 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"validation, contrast or broken-reference problems." +
 			builderUntrustedNote,
 	}, h.checkPage)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_versions",
 		Annotations: mcptool.ReadOnly("List page versions"),
 		Description: "Version history of a page-builder document, newest " +
 			"first, including who saved each version and which AI app " +
 			"created it (if any)." + builderUntrustedNote,
 	}, h.listVersions)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "preview_link",
 		Annotations: mcptool.Adds("Create a preview link"),
 		Description: "Freeze the reviewed draft revisions of one or more " +
 			"pages behind a short-lived shareable preview URL. Does not " +
 			"publish anything to shoppers.",
 	}, h.previewLink)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "add_section",
 		Annotations: mcptool.Adds("Add a section or block"),
 		Description: "Add a section or child block to a page draft from " +
@@ -314,7 +334,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"children need text (faq items) requires. Requires the revision from your last read " +
 			"or write; never publishes." + builderUntrustedNote,
 	}, h.addSection)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "update_section",
 		Annotations: mcptool.Changes("Update a section or block"),
 		Description: "Merge non-text settings or toggle disabled on one " +
@@ -322,28 +342,28 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"translatable text fields. Never publishes." +
 			builderUntrustedNote,
 	}, h.updateSection)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "move_section",
 		Annotations: mcptool.Changes("Move a section or block"),
 		Description: "Move a section or child block to a new 0-based " +
 			"index within its parent's list in a page draft. Never " +
 			"publishes." + builderUntrustedNote,
 	}, h.moveSection)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "remove_section",
 		Annotations: mcptool.Changes("Remove a section or block"),
 		Description: "Remove a section or block (and its children) from a " +
 			"page draft. Can be undone via list_versions and " +
 			"restore_version. Never publishes.",
 	}, h.removeSection)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "set_texts",
 		Annotations: mcptool.Changes("Set section or page texts"),
 		Description: "Set translatable text fields on a section, block or " +
 			"\"@document\" (SEO/page root) in one or more store languages. " +
 			"Never publishes." + builderUntrustedNote,
 	}, h.setTexts)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "set_theme",
 		Annotations: mcptool.Changes("Update theme draft"),
 		Description: "Update the store's theme draft (light/dark brand " +
@@ -352,18 +372,18 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"11-shade OKLCH scales. Call check_page([\"theme\"]) afterward " +
 			"to check colour contrast. Never publishes.",
 	}, h.setTheme)
-	mcptool.Add(srv, rec, &mcp.Tool{
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "restore_version",
 		Annotations: mcptool.Changes("Restore a page version"),
 		Description: "Restore an older version from list_versions back " +
 			"into the page's draft. Never publishes.",
 	}, h.restoreVersion)
-	return srv
 }
 
 type handlers struct {
-	deps Deps
-	cats *catalogueCache
+	deps    Deps
+	cats    *catalogueCache
+	surface surface
 }
 
 // call is what every tool does first: the store, the language, the
@@ -377,7 +397,7 @@ func (h *handlers) call(
 		return nil, "", nil, errors.New(
 			"internal error: request is missing store context; retry")
 	}
-	staff, ok := staffFrom(ctx)
+	staff, ok := h.surface.staff(ctx)
 	if !ok {
 		return nil, "", nil, errors.New(
 			"internal error: request is missing its credential; retry")
@@ -394,6 +414,18 @@ func (h *handlers) call(
 		}
 	}
 	return t, django.Language(ctx, t.TenantConfig), staff, nil
+}
+
+// pagesCall is call for a page tool: it answers the call's pages in place
+// of its credential.
+func (h *handlers) pagesCall(
+	ctx context.Context, scope string,
+) (*tenant.Tenant, string, pages, error) {
+	t, lang, staff, err := h.call(ctx, scope)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return t, lang, h.surface.pages(ctx, t, lang, staff), nil
 }
 
 func scopeRefusal(p *django.StaffProfile, scope string) error {
@@ -424,10 +456,15 @@ func scopeRefusal(p *django.StaffProfile, scope string) error {
 func (h *handlers) upstreamErr(
 	ctx context.Context, err error, notFound string,
 ) error {
+	// The editor's pages answer their own refusals (a document the turn
+	// does not edit, a change outside the selection) as tool errors.
+	if te, ok := errors.AsType[*mcptool.ToolError](err); ok {
+		return te
+	}
 	apiErr, _ := errors.AsType[*django.APIError](err)
 	switch {
 	case errors.Is(err, django.ErrNotFound):
-		if h.accessOff(ctx) {
+		if h.surface.accessGated() && h.accessOff(ctx) {
 			return &mcptool.ToolError{Code: mcptool.CodeAccessOff,
 				Hint: "the store has switched AI app access off for its " +
 					"team; tell the person: an Owner or Admin can turn it " +

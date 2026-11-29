@@ -182,6 +182,23 @@ type Config struct {
 	// AIBudgetCheckTTL is how long Redis caches a store's monthly AI
 	// token budget status (ok or exhausted) from Django.
 	AIBudgetCheckTTL time.Duration
+
+	// The page editor's assistant (POST /builder/assistant), on the same
+	// per-tenant AI profile as the chat. A turn makes at most
+	// BuilderAssistantMaxIterations model calls of up to
+	// BuilderAssistantMaxTokens each, within BuilderAssistantTurnTimeout
+	// (as ChatTurnTimeout bounds a chat turn). A request is at most
+	// BuilderAssistantMaxBodyBytes (it carries the whole working copy of
+	// the edited document) and BuilderAssistantMaxHistory earlier
+	// messages. Shared by every pod (Redis): turns per store per clock
+	// hour and per staff member per store per UTC day.
+	BuilderAssistantMaxIterations     int
+	BuilderAssistantMaxTokens         int
+	BuilderAssistantTurnTimeout       time.Duration
+	BuilderAssistantMaxBodyBytes      int
+	BuilderAssistantMaxHistory        int
+	BuilderAssistantStoreTurnsPerHour int
+	BuilderAssistantStaffTurnsPerDay  int
 }
 
 // Load reads the environment and fails fast on missing or malformed
@@ -288,6 +305,27 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.AIBudgetCheckTTL, err = positiveOr("AI_BUDGET_CHECK_TTL", time.Minute, time.ParseDuration); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantMaxIterations, err = positiveOr("BUILDER_ASSISTANT_MAX_ITERATIONS", 10, strconv.Atoi); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantMaxTokens, err = positiveOr("BUILDER_ASSISTANT_MAX_TOKENS", 4096, strconv.Atoi); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantTurnTimeout, err = positiveOr("BUILDER_ASSISTANT_TURN_TIMEOUT", 2*time.Minute, time.ParseDuration); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantMaxBodyBytes, err = positiveOr("BUILDER_ASSISTANT_MAX_BODY_BYTES", 1<<20, strconv.Atoi); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantMaxHistory, err = positiveOr("BUILDER_ASSISTANT_MAX_HISTORY", 20, strconv.Atoi); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantStoreTurnsPerHour, err = positiveOr("BUILDER_ASSISTANT_STORE_TURNS_PER_HOUR", 120, strconv.Atoi); err != nil {
+		return Config{}, err
+	}
+	if cfg.BuilderAssistantStaffTurnsPerDay, err = positiveOr("BUILDER_ASSISTANT_STAFF_TURNS_PER_DAY", 100, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
 	if cfg.FeedFreshTTL, err = positiveOr("FEED_FRESH_TTL", 6*time.Hour, time.ParseDuration); err != nil {
