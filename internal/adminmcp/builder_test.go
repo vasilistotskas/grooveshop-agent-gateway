@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -35,6 +37,7 @@ func loadFixture(t *testing.T, name string) []byte {
 type recordedReq struct {
 	Method  string
 	Path    string
+	Query   string
 	IfMatch string
 	Body    string
 }
@@ -51,6 +54,7 @@ type builderFake struct {
 	docBody     []byte
 	themeBody   []byte
 	catBody     []byte
+	catHandler  func(r *http.Request) []byte
 	docsHandler func(r *http.Request) []byte
 	putStatus   int
 	putRespBody []byte
@@ -91,7 +95,7 @@ func newBuilderFake(t *testing.T) *builderFake {
 		themeBody:   themeDoc,
 		catBody:     catRaw,
 		putStatus:   http.StatusOK,
-		previewResp: []byte(`{"id":9,"token":"prev-tok","expiresAt":"2026-11-28T11:15:00Z"}`),
+		previewResp: loadFixture(t, "builder_preview_link.json"),
 	}
 }
 
@@ -109,6 +113,7 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 		f.reqs = append(f.reqs, recordedReq{
 			Method:  r.Method,
 			Path:    r.URL.Path,
+			Query:   r.URL.RawQuery,
 			IfMatch: r.Header.Get("If-Match"),
 			Body:    string(bodyBytes),
 		})
@@ -189,7 +194,11 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 			}
 			_, _ = w.Write(f.docBody)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/catalogue":
-			_, _ = w.Write(f.catBody)
+			if f.catHandler != nil {
+				_, _ = w.Write(f.catHandler(r))
+			} else {
+				_, _ = w.Write(f.catBody)
+			}
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/builder/publish/check":
 			_, _ = w.Write(checkFixture)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/link-search":
@@ -486,6 +495,27 @@ func TestTextsGoToTheDraftOrTheOverlayByLanguage(t *testing.T) {
 
 func TestAddSectionPinsTheCurrentVersionAndStartsFromTheDefaultPreset(t *testing.T) {
 	f := newBuilderFake(t)
+	// Give the faq default preset valid child settings so it passes schema validation.
+	var catObj map[string]any
+	require.NoError(t, json.Unmarshal(f.catBody, &catObj))
+	blocks := catObj["catalogue"].(map[string]any)["blocks"].([]any)
+	for _, rawBlock := range blocks {
+		bm := rawBlock.(map[string]any)
+		if bm["type"] == "faq" {
+			presets := bm["presets"].([]any)
+			p0 := presets[0].(map[string]any)
+			for _, child := range p0["blocks"].([]any) {
+				child.(map[string]any)["settings"] = map[string]any{
+					"question": "Sample question?",
+					"answer":   "Sample answer.",
+				}
+			}
+		}
+	}
+	var err error
+	f.catBody, err = json.Marshal(catObj)
+	require.NoError(t, err)
+
 	session := connect(t, stack(f.serve(t), acme()))
 
 	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
@@ -1040,6 +1070,19 @@ func TestListPagesFollowsPaginationAndCaps(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &out))
 		assert.True(t, out.Truncated)
 		assert.Len(t, out.Pages, listPagesMaxPages)
+		var pagesRequested []string
+		for _, req := range f.recorded() {
+			if req.Method == http.MethodGet && req.Path == "/api/v1/builder/documents" {
+				q, err := url.ParseQuery(req.Query)
+				require.NoError(t, err)
+				pagesRequested = append(pagesRequested, q.Get("page"))
+			}
+		}
+		wantPages := make([]string, listPagesMaxPages)
+		for i := range listPagesMaxPages {
+			wantPages[i] = strconv.Itoa(i + 1)
+		}
+		assert.Equal(t, wantPages, pagesRequested, "page 21 must never be requested")
 	})
 }
 
@@ -1059,4 +1102,477 @@ func TestAnAppsNameComesBackMarkedUntrusted(t *testing.T) {
 	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "app", Text: "Claude"},
 		out.Versions[0].Agent, "the app chose its name when it registered")
 	assert.Nil(t, out.Versions[1].Agent, "a person's version names no app")
+}
+
+func TestAddSectionRefusesInvalidPresetChildren(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	// In builder_catalogue.json, faq's default preset creates 3 faq_item
+	// children with empty settings, violating faq_item's required question/answer.
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "add_section",
+		Arguments: map[string]any{
+			"page": "page:about", "revision": 7, "type": "faq",
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	te := toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, te.Code)
+	assert.Zero(t, f.putCalls.Load(), "must not PUT when preset children fail schema")
+	require.Len(t, te.Problems, 3)
+	seenPaths := map[string]bool{}
+	for _, p := range te.Problems {
+		assert.Equal(t, "invalid_settings", p.Code)
+		assert.True(t, strings.HasPrefix(p.Path, "/blocks/faq_item_"), "problem path %q", p.Path)
+		seenPaths[p.Path] = true
+	}
+	assert.Len(t, seenPaths, 3)
+}
+
+func TestOverlayTextsAreValidatedAgainstBlockSchema(t *testing.T) {
+	t.Run("set_texts_refuses_invalid_overlay", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "set_texts",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "faq_1",
+				"texts": map[string]any{
+					"/heading": map[string]any{"en": strings.Repeat("x", 250)},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, te.Code)
+		require.Len(t, te.Problems, 1)
+		assert.Equal(t, "/heading", te.Problems[0].Path)
+		assert.Equal(t, "invalid_settings", te.Problems[0].Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("set_texts_keeps_valid_overlay_separate_from_base", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "set_texts",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "faq_1",
+				"texts": map[string]any{
+					"/heading": map[string]any{"en": "Frequently Asked"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+		assert.Equal(t, int32(1), f.putCalls.Load())
+
+		var putBody struct {
+			Draft draftDoc  `json:"draft"`
+			I18n  draftI18n `json:"i18n"`
+		}
+		for _, req := range f.recorded() {
+			if req.Method == http.MethodPut {
+				require.NoError(t, json.Unmarshal([]byte(req.Body), &putBody))
+			}
+		}
+		assert.Equal(t, "Frequently Asked", putBody.I18n["en"]["faq_1"]["/heading"])
+		assert.NotEqual(t, "Frequently Asked", putBody.Draft.Sections["faq_1"].Settings["heading"])
+	})
+
+	t.Run("add_section_refuses_invalid_overlay", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "hero_banner",
+				"texts": map[string]any{
+					"/heading": map[string]any{
+						"el": "Καλή",
+						"en": strings.Repeat("y", 250),
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, te.Code)
+		require.Len(t, te.Problems, 1)
+		assert.Equal(t, "/heading", te.Problems[0].Path)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("add_section_keeps_valid_overlay_separate_from_base", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "hero_banner",
+				"texts": map[string]any{
+					"/heading": map[string]any{
+						"el": "Τίτλος",
+						"en": "Title",
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+		assert.Equal(t, int32(1), f.putCalls.Load())
+
+		var putBody struct {
+			Draft draftDoc  `json:"draft"`
+			I18n  draftI18n `json:"i18n"`
+		}
+		for _, req := range f.recorded() {
+			if req.Method == http.MethodPut {
+				require.NoError(t, json.Unmarshal([]byte(req.Body), &putBody))
+			}
+		}
+		newID := putBody.Draft.Order[len(putBody.Draft.Order)-1]
+		assert.Equal(t, "Τίτλος", putBody.Draft.Sections[newID].Settings["heading"])
+		assert.Equal(t, "Title", putBody.I18n["en"][newID]["/heading"])
+	})
+}
+
+func TestGetPageRefreshesStaleCatalogueAndRefusesStillUnknownBlock(t *testing.T) {
+	t.Run("refreshes_once_on_missing_block", func(t *testing.T) {
+		f := newBuilderFake(t)
+		fullCat := f.catBody
+
+		// Build a stale catalogue that lacks hero_banner.
+		var catObj map[string]any
+		require.NoError(t, json.Unmarshal(fullCat, &catObj))
+		rawBlocks := catObj["catalogue"].(map[string]any)["blocks"].([]any)
+		var filtered []any
+		for _, b := range rawBlocks {
+			if b.(map[string]any)["type"] != "hero_banner" {
+				filtered = append(filtered, b)
+			}
+		}
+		catObj["catalogue"].(map[string]any)["blocks"] = filtered
+		staleCat, err := json.Marshal(catObj)
+		require.NoError(t, err)
+
+		var catCalls atomic.Int32
+		f.catHandler = func(_ *http.Request) []byte {
+			if catCalls.Add(1) == 1 {
+				return staleCat
+			}
+			return fullCat
+		}
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+		assert.Equal(t, int32(2), catCalls.Load(), "must drop stale catalogue and re-fetch once")
+
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out PageOutlineOut
+		require.NoError(t, json.Unmarshal(raw, &out))
+		require.NotEmpty(t, out.Sections)
+		hero := out.Sections[0]
+		assert.Equal(t, "hero_banner", hero.Type)
+		assert.NotContains(t, hero.Settings, "heading", "translatable copy must not leak into settings")
+		require.Contains(t, hero.Texts, "/heading")
+		assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "page", Text: "Καλώς ήρθατε"},
+			hero.Texts["/heading"]["el"])
+	})
+
+	t.Run("refuses_unavailable_when_still_unknown_without_leaking_raw_text", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.docBody = []byte(`{
+			"key":"page:about","kind":"page","draftRevision":7,
+			"updatedAt":"2026-11-28T10:15:00Z","updatedBy":null,
+			"publishedVersion":null,"hasUnpublishedChanges":true,
+			"draft":{
+				"sections":{
+					"unk_1":{
+						"type":"mystery_block@1",
+						"settings":{"secret":"DO_NOT_LEAK_RAW_COPY"}
+					}
+				},
+				"order":["unk_1"]
+			},
+			"i18n":{},
+			"draftCatalogueHash":"abc123"
+		}`)
+		var catCalls atomic.Int32
+		f.catHandler = func(_ *http.Request) []byte {
+			catCalls.Add(1)
+			return f.catBody
+		}
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, te.Code)
+		assert.Equal(t, int32(2), catCalls.Load(), "must refresh once then refuse")
+		contentJSON, _ := json.Marshal(res.Content)
+		assert.NotContains(t, string(contentJSON), "DO_NOT_LEAK_RAW_COPY")
+	})
+}
+
+func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			close(inFlight)
+			<-release
+			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"]}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	dj := django.New(srv.URL+"/api/v1", "api.acme.test", "secret",
+		5*time.Second, quietLog(), obs.NewMetrics())
+	cache := newCatalogueCache()
+
+	type res struct {
+		cat *parsedCatalogue
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		cat, err := cache.get(t.Context(), dj, "acme", "shop.acme.test", "el", "tok")
+		done <- res{cat, err}
+	}()
+
+	<-inFlight
+	cache.drop("acme")
+	close(release)
+
+	first := <-done
+	require.NoError(t, first.err)
+	assert.Equal(t, "v1", first.cat.hash, "in-flight caller still receives its own fetch result")
+
+	second, err := cache.get(t.Context(), dj, "acme", "shop.acme.test", "el", "tok")
+	require.NoError(t, err)
+	assert.Equal(t, "v2", second.hash, "stale in-flight fetch must not populate cache after drop")
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestSchemaProblemsEscapeJSONPointerTokens(t *testing.T) {
+	cat := &parsedCatalogue{
+		hash:    "test",
+		schemas: map[string]*jsonschema.Schema{},
+	}
+	rawSchema := json.RawMessage(`{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"properties": {
+			"a/b": {"type": "string"},
+			"c~d": {"type": "string"}
+		}
+	}`)
+	probs, err := cat.validateSettings("block:esc", rawSchema, map[string]any{
+		"a/b": 123,
+		"c~d": 456,
+	})
+	require.NoError(t, err)
+	paths := make([]string, len(probs))
+	for i, p := range probs {
+		paths[i] = p.Path
+	}
+	slices.Sort(paths)
+	assert.Equal(t, []string{"/a~1b", "/c~0d"}, paths)
+}
+
+func TestPatchTouchesTranslatableRejectsRemovedParentAndAllowsSibling(t *testing.T) {
+	translatable := []string{"/cta/label"}
+
+	ptr, hit := patchTouchesTranslatable("", map[string]any{"cta": nil}, translatable)
+	assert.True(t, hit)
+	assert.Equal(t, "/cta/label", ptr)
+
+	ptr, hit = patchTouchesTranslatable("", map[string]any{"cta": "not-an-object"}, translatable)
+	assert.True(t, hit)
+	assert.Equal(t, "/cta/label", ptr)
+
+	ptr, hit = patchTouchesTranslatable("", map[string]any{"cta": map[string]any{"label": "Buy"}}, translatable)
+	assert.True(t, hit)
+	assert.Equal(t, "/cta/label", ptr)
+
+	ptr, hit = patchTouchesTranslatable("", map[string]any{"cta": map[string]any{"href": "https://example.com"}}, translatable)
+	assert.False(t, hit)
+	assert.Empty(t, ptr)
+
+	ptr, hit = patchTouchesTranslatable("", map[string]any{"cta2": nil}, translatable)
+	assert.False(t, hit)
+	assert.Empty(t, ptr)
+}
+
+func TestFindLinkTargetsPreservesIntegerAndStringIDs(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "find_link_targets",
+		Arguments: map[string]any{"query": "blue"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	var decoded struct {
+		Results []struct {
+			Kind string          `json:"kind"`
+			ID   json.RawMessage `json:"id"`
+			Slug string          `json:"slug"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.Len(t, decoded.Results, 2)
+	assert.Equal(t, "product", decoded.Results[0].Kind)
+	assert.Equal(t, "42", string(decoded.Results[0].ID), "product id must stay a JSON integer")
+	assert.Equal(t, "page", decoded.Results[1].Kind)
+	assert.Equal(t, `"about"`, string(decoded.Results[1].ID), "page id must stay a JSON string")
+
+	toolsRes, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var idTypes []string
+	for _, tool := range toolsRes.Tools {
+		if tool.Name == "find_link_targets" {
+			schemaRaw, err := json.Marshal(tool.OutputSchema)
+			require.NoError(t, err)
+			var schema struct {
+				Properties struct {
+					Results struct {
+						Items struct {
+							Properties struct {
+								ID struct {
+									Type []string `json:"type"`
+								} `json:"id"`
+							} `json:"properties"`
+						} `json:"items"`
+					} `json:"results"`
+				} `json:"properties"`
+			}
+			require.NoError(t, json.Unmarshal(schemaRaw, &schema))
+			idTypes = schema.Properties.Results.Items.Properties.ID.Type
+		}
+	}
+	assert.Equal(t, []string{"integer", "string"}, idTypes)
+}
+
+func TestPreviewLinkDuplicatePages(t *testing.T) {
+	t.Run("conflicting_revisions_refused", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "preview_link",
+			Arguments: map[string]any{
+				"pages": []map[string]any{
+					{"page": "page:about", "revision": 7},
+					{"page": "page:about", "revision": 8},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, te.Code)
+		assert.Equal(t, "name each page once", te.Hint)
+		for _, req := range f.recorded() {
+			assert.NotEqual(t, "/api/v1/builder/preview-links", req.Path)
+		}
+	})
+
+	t.Run("same_revision_twice_allowed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "preview_link",
+			Arguments: map[string]any{
+				"pages": []map[string]any{
+					{"page": "page:about", "revision": 7},
+					{"page": "page:about", "revision": 7},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+
+		var previewPosts int
+		var body django.BuilderPreviewLinkCreate
+		for _, req := range f.recorded() {
+			if req.Method == http.MethodPost && req.Path == "/api/v1/builder/preview-links" {
+				previewPosts++
+				require.NoError(t, json.Unmarshal([]byte(req.Body), &body))
+			}
+		}
+		assert.Equal(t, 1, previewPosts)
+		assert.Equal(t, []string{"page:about"}, body.Documents)
+		assert.Equal(t, map[string]int64{"page:about": 7}, body.Revisions)
+	})
+}
+
+func TestAddSectionRefusesTranslatableSettings(t *testing.T) {
+	t.Run("refuses_translatable_in_settings", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "hero_banner",
+				"settings": map[string]any{"heading": "Bypass"},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, te.Code)
+		assert.Equal(t, []mcptool.Problem{{
+			Path:    "/heading",
+			Code:    "translatable_setting",
+			Message: "/heading is a translatable text field",
+		}}, te.Problems)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("allows_preset_copy_and_texts", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "hero_banner",
+				"texts": map[string]any{
+					"/heading": map[string]any{"el": "Καλώς ήρθατε"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+		assert.Equal(t, int32(1), f.putCalls.Load())
+	})
 }

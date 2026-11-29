@@ -223,7 +223,8 @@ func mergePatch(target, patch map[string]any) map[string]any {
 }
 
 // patchTouchesTranslatable reports the first translatable pointer modified
-// by patch (using RFC 6901 pointers like "/heading" or "/cta/label").
+// by patch (using RFC 6901 pointers like "/heading" or "/cta/label"),
+// including a null or non-object replacement of an ancestor.
 func patchTouchesTranslatable(
 	prefix string, patch map[string]any, translatable []string,
 ) (string, bool) {
@@ -238,6 +239,13 @@ func patchTouchesTranslatable(
 		if sub, ok := v.(map[string]any); ok {
 			if hit, found := patchTouchesTranslatable(ptr, sub, translatable); found {
 				return hit, true
+			}
+		} else {
+			childPrefix := ptr + "/"
+			for _, t := range translatable {
+				if strings.HasPrefix(t, childPrefix) {
+					return t, true
+				}
 			}
 		}
 	}
@@ -366,25 +374,37 @@ func splitSettingsAndTexts(
 	return cleaned, texts
 }
 
+type unknownBlockError struct {
+	blockType string
+}
+
+func (e unknownBlockError) Error() string {
+	return fmt.Sprintf("block type %q is not in the catalogue", e.blockType)
+}
+
 func buildOutlineNode(
 	id string, n *draftNode, i18n draftI18n,
 	cat *parsedCatalogue, defaultLang string,
-) OutlineNode {
+) (OutlineNode, error) {
 	bare := bareBlockType(n.Type)
-	var translatable []string
-	if cat != nil {
-		if b, ok := cat.byType[bare]; ok {
-			translatable = b.Translatable
-		}
+	if cat == nil {
+		return OutlineNode{}, unknownBlockError{blockType: bare}
+	}
+	b, ok := cat.byType[bare]
+	if !ok {
+		return OutlineNode{}, unknownBlockError{blockType: bare}
 	}
 	settings, texts := splitSettingsAndTexts(
-		id, n.Settings, i18n, translatable, defaultLang)
+		id, n.Settings, i18n, b.Translatable, defaultLang)
 
 	children := make([]any, 0, len(n.BlockOrder))
 	for _, cid := range n.BlockOrder {
 		if child, ok := n.Blocks[cid]; ok {
-			children = append(children,
-				buildOutlineNode(cid, child, i18n, cat, defaultLang))
+			built, err := buildOutlineNode(cid, child, i18n, cat, defaultLang)
+			if err != nil {
+				return OutlineNode{}, err
+			}
+			children = append(children, built)
 		}
 	}
 	return OutlineNode{
@@ -394,7 +414,7 @@ func buildOutlineNode(
 		Settings: settings,
 		Texts:    texts,
 		Blocks:   children,
-	}
+	}, nil
 }
 
 // instantiateBlock creates a draftNode for blockType starting from its

@@ -197,7 +197,11 @@ func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {
 	if len(ve.Causes) == 0 {
 		path := ""
 		if len(ve.InstanceLocation) > 0 {
-			path = "/" + strings.Join(ve.InstanceLocation, "/")
+			escaped := make([]string, len(ve.InstanceLocation))
+			for i, tok := range ve.InstanceLocation {
+				escaped[i] = escapePointerToken(tok)
+			}
+			path = "/" + strings.Join(escaped, "/")
 		}
 		return []mcptool.Problem{{
 			Path:    path,
@@ -212,6 +216,40 @@ func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {
 	return out
 }
 
+// validateNodeTree validates n and every descendant against its own block
+// schema, prefixing child problem paths with /blocks/<id>.
+func (p *parsedCatalogue) validateNodeTree(
+	n *draftNode, prefix string,
+) ([]mcptool.Problem, error) {
+	bare := bareBlockType(n.Type)
+	b, ok := p.byType[bare]
+	if !ok {
+		return nil, fmt.Errorf("adminmcp: block type %q is not in catalogue", bare)
+	}
+	probs, err := p.validateSettings("block:"+b.Type, b.Schema, n.Settings)
+	if err != nil {
+		return nil, err
+	}
+	if prefix != "" {
+		for i := range probs {
+			probs[i].Path = prefix + probs[i].Path
+		}
+	}
+	for _, cid := range n.BlockOrder {
+		child, ok := n.Blocks[cid]
+		if !ok || child == nil {
+			continue
+		}
+		childPrefix := prefix + "/blocks/" + escapePointerToken(cid)
+		cprobs, err := p.validateNodeTree(child, childPrefix)
+		if err != nil {
+			return nil, err
+		}
+		probs = append(probs, cprobs...)
+	}
+	return probs, nil
+}
+
 type cachedCatalogue struct {
 	cat     *parsedCatalogue
 	expires time.Time
@@ -222,10 +260,14 @@ type cachedCatalogue struct {
 type catalogueCache struct {
 	mu      sync.Mutex
 	entries map[string]cachedCatalogue
+	gen     map[string]uint64
 }
 
 func newCatalogueCache() *catalogueCache {
-	return &catalogueCache{entries: map[string]cachedCatalogue{}}
+	return &catalogueCache{
+		entries: map[string]cachedCatalogue{},
+		gen:     map[string]uint64{},
+	}
 }
 
 func (c *catalogueCache) get(
@@ -238,6 +280,7 @@ func (c *catalogueCache) get(
 		c.mu.Unlock()
 		return e.cat, nil
 	}
+	startGen := c.gen[schema]
 	c.mu.Unlock()
 
 	raw, err := dj.BuilderCatalogue(ctx, host, lang, token)
@@ -251,6 +294,9 @@ func (c *catalogueCache) get(
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.gen[schema] != startGen {
+		return parsed, nil
+	}
 	if len(c.entries) >= maxCachedCatalogues {
 		c.entries = map[string]cachedCatalogue{}
 	}
@@ -264,6 +310,7 @@ func (c *catalogueCache) get(
 func (c *catalogueCache) drop(schema string) {
 	c.mu.Lock()
 	delete(c.entries, schema)
+	c.gen[schema]++
 	c.mu.Unlock()
 }
 

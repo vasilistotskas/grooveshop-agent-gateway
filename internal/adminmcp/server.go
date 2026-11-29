@@ -8,11 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	googlejsonschema "github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
@@ -266,8 +268,9 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 			"for one block type.",
 	}, h.getBlock)
 	mcptool.Add(srv, rec, &mcp.Tool{
-		Name:        "find_link_targets",
-		Annotations: mcptool.ReadOnly("Find link targets"),
+		Name:         "find_link_targets",
+		Annotations:  mcptool.ReadOnly("Find link targets"),
+		OutputSchema: findLinkTargetsOutputSchema(),
 		Description: "Search products, categories, pages, content pages, " +
 			"blog posts and blog categories that a builder link setting " +
 			"can point to." + builderUntrustedNote,
@@ -525,4 +528,15 @@ func (h *handlers) accessOff(ctx context.Context) bool {
 	_, err := h.deps.Django.StaffMe(ctx, t.Domain,
 		django.Language(ctx, t.TenantConfig), staff.Bearer)
 	return errors.Is(err, django.ErrNotFound)
+}
+
+func findLinkTargetsOutputSchema() *googlejsonschema.Schema {
+	s := mcptool.OutputSchema(reflect.TypeFor[FindLinkTargetsOut]())
+	if results, ok := s.Properties["results"]; ok && results.Items != nil {
+		results.Items.Properties["id"] = &googlejsonschema.Schema{
+			Types:       []string{"integer", "string"},
+			Description: "integer id for product, category, blogCategory and blogPost; string id for page and contentPage",
+		}
+	}
+	return s
 }

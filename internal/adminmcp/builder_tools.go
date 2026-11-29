@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,6 +31,32 @@ func (h *handlers) catalogue(
 	ctx context.Context, t *tenant.Tenant, lang, token string,
 ) (*parsedCatalogue, error) {
 	return h.cats.get(ctx, h.deps.Django, t.SchemaName, t.Domain, lang, token)
+}
+
+func (h *handlers) outlineNode(
+	ctx context.Context, t *tenant.Tenant, lang, token string,
+	cat *parsedCatalogue, id string, n *draftNode, i18n draftI18n,
+) (OutlineNode, error) {
+	for attempt := range 2 {
+		built, err := buildOutlineNode(id, n, i18n, cat, cat.languages.Base)
+		if err == nil {
+			return built, nil
+		}
+		if _, ok := errors.AsType[unknownBlockError](err); !ok {
+			return OutlineNode{}, err
+		}
+		if attempt == 1 {
+			return OutlineNode{}, catalogueBrokenErr(
+				"the store's block catalogue does not define a block on this page; retry shortly")
+		}
+		h.cats.drop(t.SchemaName)
+		cat, err = h.catalogue(ctx, t, lang, token)
+		if err != nil {
+			return OutlineNode{}, h.upstreamErr(ctx, err, "catalogue not found")
+		}
+	}
+	return OutlineNode{}, catalogueBrokenErr(
+		"the store's block catalogue does not define a block on this page; retry shortly")
 }
 
 func (h *handlers) saveDraft(
@@ -167,18 +194,43 @@ func (h *handlers) getPage(
 		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "could not read translations")
 	}
 
-	var docTranslatable []string
-	if dk := cat.documentKinds[doc.Kind]; dk != nil {
-		docTranslatable = dk.Translatable
-	}
-	docSettings, docTexts := splitSettingsAndTexts(
-		documentNodeID, draft.Settings, i18n, docTranslatable, cat.languages.Base)
+	var docSettings map[string]any
+	var docTexts map[string]map[string]*mcptool.Untrusted
+	var sections []OutlineNode
+	for attempt := range 2 {
+		var docTranslatable []string
+		if dk := cat.documentKinds[doc.Kind]; dk != nil {
+			docTranslatable = dk.Translatable
+		}
+		docSettings, docTexts = splitSettingsAndTexts(
+			documentNodeID, draft.Settings, i18n, docTranslatable, cat.languages.Base)
 
-	sections := make([]OutlineNode, 0, len(draft.Order))
-	for _, id := range draft.Order {
-		if sec, ok := draft.Sections[id]; ok {
-			sections = append(sections,
-				buildOutlineNode(id, sec, i18n, cat, cat.languages.Base))
+		sections = make([]OutlineNode, 0, len(draft.Order))
+		var buildErr error
+		for _, id := range draft.Order {
+			if sec, ok := draft.Sections[id]; ok {
+				built, err := buildOutlineNode(id, sec, i18n, cat, cat.languages.Base)
+				if err != nil {
+					buildErr = err
+					break
+				}
+				sections = append(sections, built)
+			}
+		}
+		if buildErr == nil {
+			break
+		}
+		if _, ok := errors.AsType[unknownBlockError](buildErr); !ok {
+			return nil, PageOutlineOut{}, buildErr
+		}
+		if attempt == 1 {
+			return nil, PageOutlineOut{}, catalogueBrokenErr(
+				"the store's block catalogue does not define a block on this page; retry shortly")
+		}
+		h.cats.drop(t.SchemaName)
+		cat, err = h.catalogue(ctx, t, lang, staff.Bearer)
+		if err != nil {
+			return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 		}
 	}
 	return nil, PageOutlineOut{
@@ -403,7 +455,7 @@ type FindLinkTargetsIn struct {
 
 type LinkTarget struct {
 	Kind  string             `json:"kind"`
-	ID    string             `json:"id"`
+	ID    any                `json:"id"`
 	Label *mcptool.Untrusted `json:"label,omitempty"`
 	Slug  string             `json:"slug"`
 }
@@ -412,7 +464,11 @@ type FindLinkTargetsOut struct {
 	Results []LinkTarget `json:"results"`
 }
 
-func rawIDString(raw json.RawMessage) string {
+func decodeLinkTargetID(raw json.RawMessage) any {
+	var n int64
+	if json.Unmarshal(raw, &n) == nil {
+		return n
+	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		return s
@@ -441,7 +497,7 @@ func (h *handlers) findLinkTargets(
 		}
 		out.Results = append(out.Results, LinkTarget{
 			Kind:  r.Kind,
-			ID:    rawIDString(r.ID),
+			ID:    decodeLinkTargetID(r.ID),
 			Label: mcptool.MarkUntrusted("store", label),
 			Slug:  r.Slug,
 		})
@@ -628,6 +684,15 @@ func (h *handlers) previewLink(
 	docs := make([]string, 0, len(in.Pages))
 	revs := make(map[string]int64, len(in.Pages))
 	for _, p := range in.Pages {
+		if prev, seen := revs[p.Page]; seen {
+			if prev != p.Revision {
+				return nil, PreviewLinkOut{}, &mcptool.ToolError{
+					Code: mcptool.CodeInvalid,
+					Hint: "name each page once",
+				}
+			}
+			continue
+		}
 		docs = append(docs, p.Page)
 		revs[p.Page] = p.Revision
 	}
@@ -765,6 +830,20 @@ func (h *handlers) addSection(
 		idx = *in.At
 	}
 
+	if in.Settings != nil {
+		if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
+			return nil, NodeWriteOut{}, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    ptr,
+					Code:    "translatable_setting",
+					Message: ptr + " is a translatable text field",
+				}},
+				Hint: "pass translatable text fields in texts instead of settings",
+			}
+		}
+	}
+
 	used := collectNodeIDs(draft)
 	newID := uniqueNodeID(b.Type, used)
 	node, err := instantiateBlock(cat, b.Type, in.Settings, nil, used)
@@ -786,11 +865,19 @@ func (h *handlers) addSection(
 		}
 	}
 
-	probs, err := cat.validateSettings("block:"+b.Type, b.Schema, node.Settings)
+	probs, err := cat.validateNodeTree(node, "")
 	if err != nil {
 		return nil, NodeWriteOut{}, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
 	}
+	overlayProbs, err := validateOverlayTexts(
+		cat, "block:"+b.Type, b.Schema, node.Settings,
+		newID, i18n, in.Texts, cat.languages.Base)
+	if err != nil {
+		return nil, NodeWriteOut{}, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	probs = append(probs, overlayProbs...)
 	if len(probs) > 0 {
 		return nil, NodeWriteOut{}, &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
@@ -806,10 +893,14 @@ func (h *handlers) addSection(
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
+	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, newID, node, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, err
+	}
 	return nil, NodeWriteOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
-		Node:     buildOutlineNode(newID, node, i18n, cat, cat.languages.Base),
+		Node:     nodeOut,
 	}, nil
 }
 
@@ -895,10 +986,14 @@ func (h *handlers) updateSection(
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
+	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, in.ID, loc.node, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, err
+	}
 	return nil, NodeWriteOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
-		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, cat.languages.Base),
+		Node:     nodeOut,
 	}, nil
 }
 
@@ -961,10 +1056,14 @@ func (h *handlers) moveSection(
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
+	nodeOut, err := h.outlineNode(ctx, t, lang, staff.Bearer, cat, in.ID, loc.node, i18n)
+	if err != nil {
+		return nil, NodeWriteOut{}, err
+	}
 	return nil, NodeWriteOut{
 		Page:     in.Page,
 		Revision: saved.DraftRevision,
-		Node:     buildOutlineNode(in.ID, loc.node, i18n, cat, cat.languages.Base),
+		Node:     nodeOut,
 	}, nil
 }
 
@@ -1090,6 +1189,46 @@ func applyTexts(
 	return nil
 }
 
+// validateOverlayTexts validates every non-base language edited in texts by
+// applying that language's overlay entries onto a temporary copy of
+// baseSettings and checking it against rawSchema.
+func validateOverlayTexts(
+	cat *parsedCatalogue, schemaKey string, rawSchema json.RawMessage,
+	baseSettings map[string]any, nodeID string, i18n draftI18n,
+	texts map[string]map[string]string, baseLang string,
+) ([]mcptool.Problem, error) {
+	langSet := map[string]struct{}{}
+	for _, byLang := range texts {
+		for langCode := range byLang {
+			if langCode != baseLang {
+				langSet[langCode] = struct{}{}
+			}
+		}
+	}
+	if len(langSet) == 0 {
+		return nil, nil
+	}
+	langs := make([]string, 0, len(langSet))
+	for langCode := range langSet {
+		langs = append(langs, langCode)
+	}
+	slices.Sort(langs)
+
+	var all []mcptool.Problem
+	for _, langCode := range langs {
+		tmp := cloneMap(baseSettings)
+		for ptr, val := range i18n[langCode][nodeID] {
+			setAtPointer(tmp, ptr, val)
+		}
+		probs, err := cat.validateSettings(schemaKey, rawSchema, tmp)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, probs...)
+	}
+	return all, nil
+}
+
 func (h *handlers) setTexts(
 	ctx context.Context, _ *mcp.CallToolRequest, in SetTextsIn,
 ) (*mcp.CallToolResult, SetTextsOut, error) {
@@ -1170,6 +1309,14 @@ func (h *handlers) setTexts(
 		return nil, SetTextsOut{}, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
 	}
+	overlayProbs, err := validateOverlayTexts(
+		cat, schemaKey, rawSchema, targetSettings,
+		in.ID, i18n, in.Texts, cat.languages.Base)
+	if err != nil {
+		return nil, SetTextsOut{}, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	probs = append(probs, overlayProbs...)
 	if len(probs) > 0 {
 		return nil, SetTextsOut{}, &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
