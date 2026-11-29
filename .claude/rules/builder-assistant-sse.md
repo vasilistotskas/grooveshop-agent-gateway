@@ -70,9 +70,12 @@ nothing is spent:
   The builder reads ask for `locale` when the store serves it, else the
   store's default.
 
-Then the quota (`BUILDER_ASSISTANT_STORE_TURNS_PER_HOUR` per store per
+The global per-client rate limiter skips this route
+(`server.exceptInCluster`): every editor reaches it from the storefront
+pods' addresses, so a per-client bucket would lump them together. Its
+limit is the turn quota: `BUILDER_ASSISTANT_STORE_TURNS_PER_HOUR` per store per
 clock hour, `BUILDER_ASSISTANT_STAFF_TURNS_PER_DAY` per staff member per
-store per UTC day, `ai.Quota` under `ag:{schema}:builder:quota:…`): 429
+store per UTC day (`ai.Quota` under `ag:{schema}:builder:quota:…`): 429
 `rate_limited` with `Retry-After` until the full window resets. Then the
 store's monthly AI budget (`ai.Budget`, shared with the chat): 403
 `budget_exhausted` with `resetsAt`, Django's renewal date (RFC 3339, UTC).
@@ -128,3 +131,11 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   feature `builder` (`ai.FeatureBuilder`, `modelloop.Reporter`), on a
   context the hang-up and the shutdown cannot end, bounded by
   `UPSTREAM_TIMEOUT`: inside the shutdown's final window, as the chat's.
+- **Shutdown** (`.claude/rules/shutdown.md`): at the cut the request's
+  context ends with `httpmw.ErrShuttingDown`, which ends the model call at
+  once, and every tool's context with it (`mcptool.Add`); the tools make
+  only builder GETs and detach nothing. What runs after the cut is the
+  `shutting_down` event, then the usage report (one Django POST and one
+  Redis SET in one `UPSTREAM_TIMEOUT`), exactly the chat's tail, so the
+  final window and the Deployment's grace period need no change.
+  `BUILDER_ASSISTANT_TURN_TIMEOUT` does not count toward it.

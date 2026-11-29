@@ -257,11 +257,9 @@ func (e editorSurface) pages(
 	ctx context.Context, t *tenant.Tenant, lang string, _ *Staff,
 ) pages {
 	turn, _ := editorTurnFrom(ctx)
-	return editorPages{
-		storeReads: storeReads{dj: e.dj, host: t.Domain, lang: lang,
-			auth: turn.auth},
-		turn: turn,
-	}
+	reads := storeReads{dj: e.dj, host: t.Domain, lang: lang,
+		auth: turn.auth}
+	return editorPages{storeReads: reads, turn: turn}
 }
 
 // accessGated: the store's editor has no switch of its own here; a 404
@@ -277,7 +275,7 @@ type editorPages struct {
 	turn *EditorTurn
 }
 
-func (p editorPages) otherDocument(key string) *mcptool.ToolError {
+func (p editorPages) otherDocument() *mcptool.ToolError {
 	return &mcptool.ToolError{Code: mcptool.CodeNotFound,
 		Hint: fmt.Sprintf("this conversation edits only the page %q; "+
 			"read and change that one", p.turn.key)}
@@ -287,7 +285,7 @@ func (p editorPages) BuilderDocument(
 	_ context.Context, key string,
 ) (*django.BuilderDocumentDetail, error) {
 	if key != p.turn.key {
-		return nil, p.otherDocument(key)
+		return nil, p.otherDocument()
 	}
 	p.turn.mu.Lock()
 	defer p.turn.mu.Unlock()
@@ -302,7 +300,7 @@ func (p editorPages) SaveBuilderDraft(
 	body django.BuilderDraftWrite,
 ) (*django.BuilderDocumentDetail, error) {
 	if key != p.turn.key {
-		return nil, p.otherDocument(key)
+		return nil, p.otherDocument()
 	}
 	turn := p.turn
 	turn.mu.Lock()
@@ -335,12 +333,11 @@ func (p editorPages) SaveBuilderDraft(
 }
 
 func (e *EditorTurn) detailLocked() *django.BuilderDocumentDetail {
+	summary := django.BuilderDocumentSummary{
+		Key: e.key, Kind: e.kind, DraftRevision: e.revision,
+	}
 	return &django.BuilderDocumentDetail{
-		BuilderDocumentSummary: django.BuilderDocumentSummary{
-			Key: e.key, Kind: e.kind, DraftRevision: e.revision,
-		},
-		Draft: e.draft,
-		I18n:  e.i18n,
+		BuilderDocumentSummary: summary, Draft: e.draft, I18n: e.i18n,
 	}
 }
 

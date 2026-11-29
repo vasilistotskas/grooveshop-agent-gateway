@@ -3,7 +3,6 @@ package adminmcp
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -270,7 +269,7 @@ func TestOfferIdeasChecksEachIdea(t *testing.T) {
 	assert.Equal(t, "Warmer", ideas[0].Title)
 	assert.Contains(t, string(ideas[0].Draft), `"heading":"Καλώς ήρθες"`)
 	assert.Contains(t, string(ideas[0].Draft), `"imageDecorative":true`)
-	assert.True(t, strings.Contains(string(ideas[0].I18n), `"Welcome in"`))
+	assert.Contains(t, string(ideas[0].I18n), `"Welcome in"`)
 	after, _ := turn.Document()
 	assert.JSONEq(t, string(before), string(after))
 	assert.Equal(t, int64(1), turn.Revision())
@@ -292,7 +291,7 @@ func TestAnEditorTurnStartsOnlyFromADocumentItCanEdit(t *testing.T) {
 		{"page:about", "missing", draft},
 	} {
 		_, err := NewEditorTurn(c.key, c.draft, nil, c.node, auth, "owner")
-		assert.ErrorIs(t, err, ErrEditorDocument, "%s %s %s", c.key, c.node,
+		require.ErrorIs(t, err, ErrEditorDocument, "%s %s %s", c.key, c.node,
 			c.draft)
 	}
 	_, err := NewEditorTurn("template:home", draft, nil, "a", auth, "admin")

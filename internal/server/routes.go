@@ -279,7 +279,7 @@ func withGlobalChain(
 	// Outside Metrics: it hands the mux a new request, whose r.Pattern
 	// Metrics would not see.
 	h = django.RelayCaller(h)
-	h = exceptInternal(limiter.Middleware(), h)
+	h = exceptInCluster(limiter.Middleware(), h)
 	h = httpmw.Logging(log)(h)
 	h = httpmw.RequestID()(h)
 	return surfaceErrors(h)
@@ -345,17 +345,23 @@ func (a *muxAnswer) WriteHeader(status int) { a.status = status }
 
 func (a *muxAnswer) Write(b []byte) (int, error) { return len(b), nil }
 
-// exceptInternal applies mw to every route but /internal/*. Those are
-// Django's own workers pushing over the cluster Service (no ingress
-// routes them) and authenticated by the shared secret; a per-client bucket
-// would throttle a burst of events from one Celery pod, and Django's
-// outbox would wait out its backoff after each 429.
-func exceptInternal(
+// exceptInCluster applies mw to every route but those only callers in
+// the cluster reach: /internal/*, Django's own workers pushing over the
+// cluster Service (no ingress routes them), authenticated by the shared
+// secret, and the page editor's assistant, which only the storefront's
+// server calls. Both callers' pods stand for every caller behind them, so
+// a per-client bucket would lump them together: it would throttle a burst
+// of events from one Celery pod, and Django's outbox would wait out its
+// backoff after each 429, and every editor of every store on one
+// storefront pod would share one bucket. The assistant is bounded by its
+// own turn quota per store and per staff member instead.
+func exceptInCluster(
 	mw func(http.Handler) http.Handler, next http.Handler,
 ) http.Handler {
 	limited := mw(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/internal/") {
+		if strings.HasPrefix(r.URL.Path, "/internal/") ||
+			r.URL.Path == builderassistant.Path {
 			next.ServeHTTP(w, r)
 			return
 		}

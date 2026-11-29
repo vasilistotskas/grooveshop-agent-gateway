@@ -304,8 +304,8 @@ func pageBody(t *testing.T, overrides map[string]any) map[string]any {
 	body := map[string]any{
 		"documentKey": "page:about",
 		"document": map[string]any{
-			"draft": json.RawMessage(doc.Draft),
-			"i18n":  json.RawMessage(doc.I18n),
+			"draft": doc.Draft,
+			"i18n":  doc.I18n,
 		},
 		"nodeId":  nil,
 		"mode":    "change",

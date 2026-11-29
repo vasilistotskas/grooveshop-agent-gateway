@@ -323,8 +323,13 @@ func (s *Service) endFailed(
 		// disconnect is not a server fault.
 		s.log.InfoContext(ctx, "builder assistant turn abandoned by client")
 	default:
-		f := modelloop.LogFailure(ctx, s.log, "builder assistant turn failed",
-			err)
+		f := modelloop.Describe(err)
+		if f.RequestBody != "" {
+			s.log.DebugContext(ctx,
+				"builder assistant turn failed request body",
+				slog.String("upstream_request", f.RequestBody))
+		}
+		s.log.ErrorContext(ctx, "builder assistant turn failed", f.Attrs...)
 		ev := failure(codeTurnFailed)
 		switch {
 		case f.Throttled:

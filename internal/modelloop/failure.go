@@ -1,7 +1,6 @@
 package modelloop
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -18,7 +17,8 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
-// Failure is what a failed turn's error says about the model provider.
+// Failure is what a failed turn's error says about the model provider,
+// and what to log about it.
 type Failure struct {
 	// Provider: the provider answered the turn with an error, or sent
 	// one inside its stream.
@@ -27,57 +27,53 @@ type Failure struct {
 	// then its wait in whole seconds, 0 when it named none.
 	Throttled  bool
 	RetryAfter int
+	// Attrs are what the turn's error line carries: the error, and what
+	// the provider answered. The request a provider error carries is
+	// there without its body (the whole conversation, with whatever
+	// personal data the person typed) and without its credentials.
+	Attrs []any
+	// RequestBody is that request whole, credentials redacted, for a
+	// debug line of its own; "" for an error that carries none.
+	RequestBody string
 }
 
-// LogFailure logs a turn that failed while its request was still live, at
-// error as msg with attrs, adding what the model provider answered, and
-// reports what err says about the provider. The request a provider error
-// carries is logged without its body (the whole conversation, with
-// whatever personal data the person typed) and without its credentials;
-// the body goes to a debug line of its own, msg + " request body".
-func LogFailure(
-	ctx context.Context, log *slog.Logger, msg string, err error,
-	attrs ...any,
-) Failure {
-	named := attrs
-	attrs = append(attrs[:len(attrs):len(attrs)],
+// Describe reads a failed turn's error.
+func Describe(err error) Failure {
+	f := Failure{Attrs: []any{
 		// A provider error's text carries its body: capped like
 		// upstream_response.
-		slog.String("error", text.Ellipsize(err.Error(), 2048)))
+		slog.String("error", text.Ellipsize(err.Error(), 2048)),
+	}}
 	// The status line alone is undebuggable — surface the model
 	// API's error body and the failing request shape.
 	if apierr, ok := errors.AsType[*openai.Error](err); ok {
-		attrs = append(attrs,
-			slog.String("upstream_request",
-				redactAuth(string(apierr.DumpRequest(false)))),
-		)
-		log.DebugContext(ctx, msg+" request body", append(named,
-			slog.String("upstream_request", text.Ellipsize(
-				redactAuth(string(apierr.DumpRequest(true))), 8192)))...)
+		f.Attrs = append(f.Attrs, slog.String("upstream_request",
+			redactAuth(string(apierr.DumpRequest(false)))))
+		f.RequestBody = text.Ellipsize(
+			redactAuth(string(apierr.DumpRequest(true))), 8192)
 	}
-	var f Failure
-	if perr, ok := providerErrorOf(err); ok {
-		f.Provider = true
-		attrs = append(attrs, slog.String("upstream_response",
-			text.Ellipsize(perr.body, 2048)))
-		if perr.status != 0 {
-			attrs = append(attrs,
-				slog.Int("upstream_status", perr.status))
-		}
-		// Rate limits are the one upstream failure the person can act
-		// on (wait). Lift which quota died out of the body so triage
-		// reads one field instead of a 2KB blob.
-		if perr.status == http.StatusTooManyRequests {
-			f.Throttled = true
-			f.RetryAfter = perr.retryAfter()
-			for field, re := range quotaFields {
-				if m := re.FindStringSubmatch(perr.body); m != nil {
-					attrs = append(attrs, slog.String(field, m[1]))
-				}
+	perr, ok := providerErrorOf(err)
+	if !ok {
+		return f
+	}
+	f.Provider = true
+	f.Attrs = append(f.Attrs, slog.String("upstream_response",
+		text.Ellipsize(perr.body, 2048)))
+	if perr.status != 0 {
+		f.Attrs = append(f.Attrs, slog.Int("upstream_status", perr.status))
+	}
+	// Rate limits are the one upstream failure the person can act on
+	// (wait). Lift which quota died out of the body so triage reads one
+	// field instead of a 2KB blob.
+	if perr.status == http.StatusTooManyRequests {
+		f.Throttled = true
+		f.RetryAfter = perr.retryAfter()
+		for field, re := range quotaFields {
+			if m := re.FindStringSubmatch(perr.body); m != nil {
+				f.Attrs = append(f.Attrs, slog.String(field, m[1]))
 			}
 		}
 	}
-	log.ErrorContext(ctx, msg, attrs...)
 	return f
 }
 
