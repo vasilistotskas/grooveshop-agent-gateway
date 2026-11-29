@@ -28,8 +28,9 @@ Last run: the smoke check on 2026-11-07, gateway v1.37.2, on production (Django 
 | A1 ACP cash on delivery | Staging | PASS | **Not run:** needs the tenant's token |
 | A2 ACP cancel | Staging | PASS | **Not run:** needs the tenant's token |
 | Failure flows | Local | PASS | n/a |
-| S1 Store-admin smoke | Smoke | n/a | **Not run yet:** ships with gateway `/mcp/admin` |
-| S2 Staff connects an AI app | Staging | Real-stack test | **Not run yet:** ships with gateway `/mcp/admin` |
+| S1 Store-admin smoke | Smoke | n/a | **No run recorded yet** |
+| S2 Staff connects an AI app | Staging | Real-stack test | **Not run:** needs a store with staff AI access on and a staff member to sign in |
+| S3 An AI app edits a page draft | Staging | Real-stack test | **Not run:** needs the demo store's access switched on for the probe and an Owner or Admin to sign in |
 
 The staging run logged no ERROR or CRITICAL, checked in VictoriaLogs. The same filter finds 2 over the last 7 days, so the check does match real errors.
 
@@ -545,6 +546,31 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 - staff of another store;
 - leaving the team, which ends access at the next call;
 - a staff token on the shopper surface.
+
+### S3. An AI app edits a page draft
+
+**Label:** Staging. **Purpose:** before any store switches staff AI access on, prove on staging that an app's page edits land as drafts credited to the app, that a stale write is refused once, and that nothing reaches the shoppers. Django checks every save against the storefront's block catalogue, so this needs a real storefront: staging, not a local Django alone.
+
+**Needs:** the live staging cluster and a person. An Owner or Admin of the demo store signs in; a STAFF member is never offered page edits. Switch the demo store's **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on for the probe and off right after it, and allow the gateway its 5-minute tenant cache to see each change.
+
+Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` and `admin:builder:write`) on the consent page. Then ask it, one step at a time:
+
+1. In the editor, make and publish an empty page, `page:ai-probe`. Do not use the home page until django#873 ships: Django refuses an app's save of any draft that still holds a block whose store feature is off, and the seeded home page holds the offers and loyalty blocks. Then `get_page` on `page:ai-probe`. Note its revision; its languages are `el` and `en`.
+2. `add_section`: an `faq` section with one `faq_item` (question and answer) and a heading, each in both languages, on that revision.
+3. `set_texts` on the new section's `/heading`, in both languages, on the revision step 2 answered.
+4. `set_texts` again, on the revision of step 2. It must answer `revision_conflict` naming the current revision, and the app must not send it again by itself.
+5. `list_versions`: the newest versions name the app (`agent`).
+6. `preview_link` on the revision step 3 answered. Open the link in a private window: past the staging basic auth, the page shows the FAQ.
+7. The live page, `https://demo-staging.grooveshop.space/ai-probe`, does not show it, and the editor's releases list nothing new. Asked to publish, the app has no tool for it.
+8. `restore_version` to the newest version without an app's name: the FAQ is gone from the draft.
+9. Switch access off. The next call answers `access_off`, or the connector fails with 404 once the gateway has read the switch. Remove the connector, and delete `page:ai-probe` in the editor.
+
+**Expected:** every step as written, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet.
+
+**Real-stack test** (`internal/realstack/builder_test.go`), against a real Django served the storefront's catalogue as the Django release pins it (`src/builder/catalogues/default.json`):
+- **An ADMIN's app edits a page a person released** (`page:realstack-faq`): `get_page`, `list_blocks` and `find_media` read; `add_section` with an FAQ's `blocks`, `set_texts` in `el` and `en` and `update_section` each save a draft, and the newest version names the app. A write on an old revision answers `revision_conflict` and the draft stays at the current revision. `check_page` lists the page as changed. The `preview_link` opens, in both languages, through the share route the storefront reads, while the released page does not show the FAQ. Django refuses the app's token a release (403 `agent_cannot_publish`), and `tools/list` holds no publish tool. `restore_version` brings the page back and is credited to the app.
+- **Refused before the store is asked:** a STAFF member is offered `admin:builder:read` and never `admin:builder:write`, and their app's `add_section` is `not_allowed`; an ADMIN's app granted only `admin:builder:read` gets `not_granted`. Neither changes the draft.
+- **Access off:** Django answers the app's token 404, and the gateway `access_off`, or 404 once it has read the switch.
 
 ## 8. Behaviour to know
 

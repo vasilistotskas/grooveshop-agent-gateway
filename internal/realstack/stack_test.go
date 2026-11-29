@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -80,6 +81,17 @@ var paymentHosts = []string{
 // testdata/seed.py refuses to seed the carriers' placeholder credentials
 // unless every carrier URL Django reads is this.
 const carrierDead = "http://profile:9"
+
+// storefrontURL is where Django asks the storefront for the catalogue every
+// page-builder save is validated against. The storefront does not run here:
+// the profile container answers for it, with catalogueFile.
+const storefrontURL = "http://storefront:8090"
+
+// catalogueFile is the storefront's catalogue for a store without a design
+// of its own, as the Django release pins it (its seeds are derived from it,
+// and Django's drift check holds it to the storefront). Relative to the
+// image's working directory.
+const catalogueFile = "src/builder/catalogues/default.json"
 
 //go:embed testdata/seed.py
 var seedScript string
@@ -292,6 +304,7 @@ func startStack(ctx context.Context) (*stack, func(), error) {
 		"AGENT_GATEWAY_INTERNAL_URL":    "http://gateway:8080",
 		"IDP_OIDC_PRIVATE_KEY":          key,
 		"STAFF_CONNECT_HOST":            connectHost,
+		"NUXT_INTERNAL_BASE_URL":        storefrontURL,
 		// Every carrier host, so the placeholder credentials the seed
 		// gives the store reach no carrier (carrierDead). No Celery
 		// worker runs in this stack, so no carrier task runs either.
@@ -354,7 +367,8 @@ func startStack(ctx context.Context) (*stack, func(), error) {
 	); err != nil {
 		return nil, cleanup, err
 	}
-	// `pages` validates against a storefront, which this stack does not run.
+	// `pages` validates against the storefront's catalogue, which is
+	// served only once the backend runs (catalogueFile).
 	if _, err := manage(nil, "seed_demo_store", "--schema", "demostore",
 		"--skip", "pages"); err != nil {
 		return nil, cleanup, err
@@ -419,10 +433,19 @@ with schema_context("demostore"):
 	if err != nil {
 		return nil, cleanup, err
 	}
-	// It answers for the payment provider's hosts too, with nothing on 443.
+	catalogue, err := readFromContainer(ctx, django, catalogueFile)
+	if err != nil {
+		return nil, cleanup, err
+	}
+	// It answers for the payment provider's hosts too, with nothing on 443,
+	// and for the storefront, with its builder catalogue alone.
 	if _, err := startAs(profileImage,
-		append([]string{"profile"}, paymentHosts...),
+		append([]string{"profile", "storefront"}, paymentHosts...),
 		testcontainers.WithFiles(testcontainers.ContainerFile{
+			Reader:            bytes.NewReader(catalogue),
+			ContainerFilePath: "/srv/api/builder/catalogue",
+			FileMode:          0o644,
+		}, testcontainers.ContainerFile{
 			Reader:            bytes.NewReader(signerProfile),
 			ContainerFilePath: "/srv/profile.json",
 			FileMode:          0o644,
@@ -498,6 +521,25 @@ func containerLogs(
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// readFromContainer is the content of a file in c, a path relative to its
+// working directory.
+func readFromContainer(
+	ctx context.Context, c testcontainers.Container, file string,
+) ([]byte, error) {
+	code, out, err := c.Exec(ctx, []string{"cat", file}, tcexec.Multiplexed())
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+	content, err := io.ReadAll(out)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("read %s exited %d: %s", file, code, content)
+	}
+	return content, nil
 }
 
 func tail(s string) string {

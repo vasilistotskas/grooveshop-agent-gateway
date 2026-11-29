@@ -1,0 +1,395 @@
+//go:build realstack
+
+package realstack
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The page-builder draft tools on /mcp/admin against a real Django, whose
+// builder checks every save against the storefront's catalogue
+// (storefrontURL): what an AI app may change, that its work lands as a
+// draft credited to the app, and that none of it reaches the shoppers.
+
+// homePage is the document every new store is seeded with.
+const homePage = "template:home"
+
+// faqPage is the page the app edits, which a person made and released.
+// Not the seeded home page until django#873 ships: it holds the offers and
+// loyalty blocks, whose features are off here, and Django refuses an app's
+// save of any draft that still holds one (feature_disabled), even its
+// removal of the other.
+const (
+	faqSlug = "realstack-faq"
+	faqPage = "page:" + faqSlug
+)
+
+var builderScopes = []string{"admin:builder:read", "admin:builder:write"}
+
+// builderSession signs a new member with role in and connects an AI app
+// granted scopes. It returns the session and the app's token.
+func builderSession(
+	t *testing.T, email, role string, scopes []string,
+) (*mcp.ClientSession, string) {
+	t.Helper()
+	staffMember(t, email, role)
+	c := browser(t)
+	server, clientID := staffClient(t)
+	v := verifier(t)
+	resp, page := staffSignIn(t, c,
+		staffAuthorizeURL(server, clientID, v), email)
+	require.Equal(t, http.StatusOK, resp.StatusCode, tail(page))
+	token := grant(t, c, server, clientID, v, resp, page, scopes)
+	return connectAdmin(t, token), token
+}
+
+// storeAPI calls Django on the store's API host, as the storefront or an
+// app holding token would, and returns the status and the body.
+func storeAPI(
+	t *testing.T, method, route, token string, body any,
+) (int, string) {
+	t.Helper()
+	var payload io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		payload = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method,
+		"https://"+apiHost+"/api/v1"+route, payload)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := browser(t).Do(req)
+	require.NoError(t, err)
+	return resp.StatusCode, read(t, resp)
+}
+
+// personPublishesPage has a new OWNER of the store make the empty page key
+// and release it, through the services the editor's routes call.
+func personPublishesPage(t *testing.T, email, key string) {
+	t.Helper()
+	staffMember(t, email, "owner")
+	managePy(t, fmt.Sprintf(`
+from django_tenants.utils import (
+    get_public_schema_name, schema_context, tenant_context)
+from builder import services
+from tenant.auth_backends import PlatformStaffBackend
+from tenant.models import Tenant
+from user.models import UserAccount
+with schema_context(get_public_schema_name()):
+    person = PlatformStaffBackend().get_user(
+        UserAccount.objects.get(email=%q).pk)
+with tenant_context(Tenant.objects.get(schema_name="demostore")):
+    page = services.save_draft(person, key=%q,
+        draft={"sections": {}, "order": []}, i18n={}, expected_revision=0)
+    services.publish(person, keys=[%q],
+        reviewed={%q: page.draft_revision}, note="Made by a person")
+`, email, key, key, key))
+}
+
+func revisionOf(t *testing.T, out map[string]any) int64 {
+	t.Helper()
+	rev, ok := out["revision"].(float64)
+	require.True(t, ok, "no revision in %v", out)
+	return int64(rev)
+}
+
+// untrustedText is the text of a {untrusted, source, text} value.
+func untrustedText(t *testing.T, v any) string {
+	t.Helper()
+	marked, ok := v.(map[string]any)
+	require.True(t, ok, "not a marked text: %v", v)
+	assert.Equal(t, true, marked["untrusted"])
+	text, _ := marked["text"].(string)
+	return text
+}
+
+// sectionOf is the section id in a get_page outline, or nil.
+func sectionOf(outline map[string]any, id string) map[string]any {
+	for _, s := range outline["sections"].([]any) {
+		if section := s.(map[string]any); section["id"] == id {
+			return section
+		}
+	}
+	return nil
+}
+
+func getPage(t *testing.T, s *mcp.ClientSession, key string) map[string]any {
+	t.Helper()
+	return structured(t, call(t, s, "get_page", map[string]any{"page": key}))
+}
+
+func byLanguage(el, en string) map[string]string {
+	return map[string]string{"el": el, "en": en}
+}
+
+// An ADMIN's app reads the store's home page, adds a section, writes its
+// texts in both languages and its settings, shares a preview and
+// restores the page, every change a draft credited to the app. A write on
+// an old revision is refused once, and no tool publishes: Django refuses
+// the app's token a release.
+func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
+	personPublishesPage(t, "builder-owner@realstack.test", faqPage)
+	s, token := builderSession(t, "builder-admin@realstack.test", "admin",
+		builderScopes)
+
+	tools, err := s.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	for _, tool := range tools.Tools {
+		assert.NotContains(t, tool.Name, "publish")
+	}
+
+	page := getPage(t, s, faqPage)
+	start := revisionOf(t, page)
+	assert.Equal(t, "el", page["defaultLanguage"])
+	assert.ElementsMatch(t, []any{"el", "en"}, page["languages"])
+	assert.Empty(t, page["sections"], "the page as its person released it")
+
+	var offered []string
+	for _, b := range structured(t, call(t, s, "list_blocks",
+		map[string]any{"page": faqPage}))["blocks"].([]any) {
+		offered = append(offered, b.(map[string]any)["type"].(string))
+	}
+	require.Contains(t, offered, "faq")
+	assert.NotNil(t, structured(t, call(t, s, "find_media",
+		map[string]any{}))["assets"], "the library answers, empty or not")
+
+	question := byLanguage("Πότε φτάνει η παραγγελία;",
+		"When does my order arrive?")
+	answer := byLanguage("Σε δύο εργάσιμες.", "In two working days.")
+	added := structured(t, call(t, s, "add_section", map[string]any{
+		"page": faqPage, "revision": start, "type": "faq",
+		"texts": map[string]any{"/heading": byLanguage("Ερωτήσεις", "Questions")},
+		"blocks": []any{map[string]any{
+			"type": "faq_item",
+			"texts": map[string]any{
+				"/question": question, "/answer": answer,
+			},
+		}},
+	}))
+	added1 := revisionOf(t, added)
+	require.Greater(t, added1, start)
+	faq := added["node"].(map[string]any)["id"].(string)
+	require.NotEmpty(t, faq)
+
+	heading := byLanguage("Συχνές ερωτήσεις", "Frequently asked")
+	texts := structured(t, call(t, s, "set_texts", map[string]any{
+		"page": faqPage, "revision": added1, "id": faq,
+		"texts": map[string]any{"/heading": heading},
+	}))
+	texted := revisionOf(t, texts)
+	require.Greater(t, texted, added1)
+
+	updated := revisionOf(t, structured(t, call(t, s, "update_section",
+		map[string]any{
+			"page": faqPage, "revision": texted, "id": faq,
+			"settings": map[string]any{"surface": "muted"},
+		})))
+	require.Greater(t, updated, texted)
+
+	// The revision of two saves ago: Django refuses it, and the gateway
+	// reports that once instead of writing on the revision it now reads.
+	stale := errorText(t, call(t, s, "set_texts", map[string]any{
+		"page": faqPage, "revision": added1, "id": faq,
+		"texts": map[string]any{"/heading": map[string]any{"en": "Stale"}},
+	}))
+	assert.Contains(t, stale, `"code":"revision_conflict"`)
+	assert.Contains(t, stale, fmt.Sprintf("revision %d", updated))
+
+	page = getPage(t, s, faqPage)
+	assert.Equal(t, updated, revisionOf(t, page), "nothing was retried")
+	section := sectionOf(page, faq)
+	require.NotNil(t, section, "the section is in the draft")
+	assert.Equal(t, "muted", section["settings"].(map[string]any)["surface"])
+	sectionTexts := section["texts"].(map[string]any)["/heading"].(map[string]any)
+	assert.Equal(t, heading["el"], untrustedText(t, sectionTexts["el"]))
+	assert.Equal(t, heading["en"], untrustedText(t, sectionTexts["en"]))
+	items := section["blocks"].([]any)
+	require.Len(t, items, 1)
+	itemTexts := items[0].(map[string]any)["texts"].(map[string]any)
+	assert.Equal(t, question["en"],
+		untrustedText(t, itemTexts["/question"].(map[string]any)["en"]))
+
+	versions := structured(t, call(t, s, "list_versions",
+		map[string]any{"page": faqPage}))["versions"].([]any)
+	require.NotEmpty(t, versions)
+	newest := versions[0].(map[string]any)
+	assert.Equal(t, staffAppName, untrustedText(t, newest["agent"]),
+		"the app's save is credited to the app")
+	var before int64
+	for _, v := range versions {
+		if version := v.(map[string]any); version["agent"] == nil {
+			before = int64(version["number"].(float64))
+			break
+		}
+	}
+	require.NotZero(t, before, "a version from before the app: %v", versions)
+
+	checked := structured(t, call(t, s, "check_page",
+		map[string]any{"pages": []string{faqPage}}))
+	assert.Contains(t, checked["changed"], faqPage)
+
+	link := structured(t, call(t, s, "preview_link", map[string]any{
+		"pages": []any{map[string]any{"page": faqPage, "revision": updated}},
+	}))
+	shared, err := url.Parse(link["url"].(string))
+	require.NoError(t, err)
+	assert.Equal(t, storeHost, shared.Host)
+	assert.Equal(t, faqSlug, shared.Query().Get("page"))
+	require.True(t, strings.HasPrefix(shared.Path, "/_builder/preview/"),
+		shared.Path)
+	share := path.Base(shared.Path)
+	// Opened as the storefront's share page opens it: anyone holding the
+	// link sees the draft, in either language.
+	for language, want := range question {
+		status, body := storeAPI(t, http.MethodGet, "/builder/preview/"+
+			share+"/"+faqSlug+"?locale="+language, "", nil)
+		require.Equal(t, http.StatusOK, status, body)
+		assert.Contains(t, body, want)
+	}
+	// The shoppers still see the release.
+	status, body := storeAPI(t, http.MethodGet,
+		"/builder/published/"+faqSlug+"?locale=en", "", nil)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.NotContains(t, body, question["en"])
+
+	status, body = storeAPI(t, http.MethodPost, "/builder/publish", token,
+		map[string]any{
+			"documents": []string{faqPage},
+			"note":      "Released by the app",
+			"revisions": map[string]int64{faqPage: updated},
+		})
+	assert.Equal(t, http.StatusForbidden, status, body)
+	assert.Contains(t, body, "agent_cannot_publish")
+
+	restored := revisionOf(t, structured(t, call(t, s, "restore_version",
+		map[string]any{
+			"page": faqPage, "revision": updated, "number": before,
+		})))
+	require.Greater(t, restored, updated)
+	page = getPage(t, s, faqPage)
+	assert.Equal(t, restored, revisionOf(t, page))
+	assert.Nil(t, sectionOf(page, faq), "the page is as it was")
+	newest = structured(t, call(t, s, "list_versions",
+		map[string]any{"page": faqPage}))["versions"].([]any)[0].(map[string]any)
+	assert.Equal(t, "restore", newest["kind"])
+	assert.Equal(t, staffAppName, untrustedText(t, newest["agent"]))
+}
+
+// A STAFF member's app may read the pages and never write them, and an
+// ADMIN's app not granted the write scope may not either: the gateway
+// refuses both, and nothing is written.
+func TestABuilderWriteNotOpenToTheAppIsRefused(t *testing.T) {
+	staffMember(t, "builder-staff@realstack.test", "staff")
+	c := browser(t)
+	server, clientID := staffClient(t)
+	v := verifier(t)
+	resp, consent := staffSignIn(t, c, staffAuthorizeURL(server, clientID, v),
+		"builder-staff@realstack.test")
+	require.Equal(t, http.StatusOK, resp.StatusCode, tail(consent))
+	assert.Contains(t, consent, `value="admin:builder:read"`)
+	assert.NotContains(t, consent, `value="admin:builder:write"`,
+		"a STAFF role is never offered page edits")
+	staffApp := connectAdmin(t, grant(t, c, server, clientID, v, resp,
+		consent, []string{"admin:builder:read"}))
+	adminApp, _ := builderSession(t, "builder-reader@realstack.test",
+		"admin", []string{"admin:builder:read"})
+
+	for app, code := range map[*mcp.ClientSession]string{
+		staffApp: "not_allowed", adminApp: "not_granted",
+	} {
+		rev := revisionOf(t, getPage(t, app, homePage))
+		refused := errorText(t, call(t, app, "add_section", map[string]any{
+			"page": homePage, "revision": rev, "type": "faq",
+		}))
+		assert.Contains(t, refused, `"code":"`+code+`"`)
+		assert.Equal(t, rev, revisionOf(t, getPage(t, app, homePage)))
+	}
+}
+
+// setStaffAIAccess switches the store's staff AI access on or off.
+func setStaffAIAccess(t *testing.T, on bool) {
+	t.Helper()
+	value := "False"
+	if on {
+		value = "True"
+	}
+	managePy(t, `
+from django_tenants.utils import schema_context
+from extra_settings.models import Setting
+with schema_context("demostore"):
+    Setting.objects.update_or_create(
+        name="STAFF_AI_ACCESS_ENABLED",
+        defaults={"value_type": "bool", "value_bool": `+value+`})
+`)
+}
+
+// tenantCacheTTL is how long the gateway keeps a store's settings
+// (TENANT_CACHE_TTL, unset here, so its default).
+const tenantCacheTTL = 5 * time.Minute
+
+// A store that switches staff AI access off cuts a connected app at the
+// next call: Django answers 404, and the gateway answers access_off, or
+// 404 once it has read the switch itself.
+func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
+	s, token := builderSession(t, "builder-cut@realstack.test", "admin",
+		builderScopes)
+	getPage(t, s, homePage)
+
+	setStaffAIAccess(t, false)
+	// Deferred, not a cleanup: a cleanup runs with the test's context
+	// already canceled.
+	defer func() {
+		setStaffAIAccess(t, true)
+		// The gateway may have read the switch while it was off, and keeps
+		// that for its tenant cache's life: wait it out, so the tests
+		// after this one find access on.
+		require.Eventually(t, func() bool {
+			resp := adminToolCall(t, token, "whoami", map[string]any{})
+			return resp.StatusCode == http.StatusOK
+		}, tenantCacheTTL+time.Minute, 5*time.Second)
+	}()
+
+	status, body := storeAPI(t, http.MethodGet,
+		"/builder/documents/"+homePage, token, nil)
+	assert.Equal(t, http.StatusNotFound, status, body)
+
+	resp := adminToolCall(t, token, "get_page",
+		map[string]any{"page": homePage})
+	answer := read(t, resp)
+	if resp.StatusCode == http.StatusNotFound {
+		return
+	}
+	require.Equal(t, http.StatusOK, resp.StatusCode, answer)
+	var rpc struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(answer), &rpc), answer)
+	require.True(t, rpc.Result.IsError, answer)
+	require.NotEmpty(t, rpc.Result.Content, answer)
+	assert.Contains(t, rpc.Result.Content[0].Text, `"code":"access_off"`)
+}
