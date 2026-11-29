@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -424,7 +426,7 @@ type IdeaIn struct {
 	Title    string                       `json:"title" jsonschema:"a few words naming the idea, in the person's language"`
 	Summary  string                       `json:"summary" jsonschema:"one sentence on what it changes, in the person's language"`
 	Settings map[string]any               `json:"settings" jsonschema:"the block's non-text settings, replacing its current ones (get_page shows them; get_block gives the schema)"`
-	Texts    map[string]map[string]string `json:"texts" jsonschema:"the block's translatable fields: pointer to language-keyed text in every store language, e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+	Texts    map[string]map[string]string `json:"texts" jsonschema:"the block's translatable fields: pointer to language-keyed text, each in every store language (get_page lists them), e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
 }
 
 type OfferIdeasIn struct {
@@ -522,6 +524,23 @@ func applyIdea(
 			Code:    "translatable_setting",
 			Message: ptr + " is a translatable text field; pass it in texts",
 		}), nil
+	}
+	// An idea replaces the block's texts in every language, so each text
+	// it gives comes in every store language: one left out would keep no
+	// text of its own and show the old version's, or none.
+	for _, ptr := range slices.Sorted(maps.Keys(idea.Texts)) {
+		if !slices.Contains(b.Translatable, ptr) {
+			continue
+		}
+		for _, lang := range cat.allLanguages() {
+			if strings.TrimSpace(idea.Texts[ptr][lang]) == "" {
+				probs = append(probs, mcptool.Problem{
+					Path:    "/texts" + ptr + "/" + lang,
+					Code:    "missing_language",
+					Message: fmt.Sprintf("%s needs its text in %s too", ptr, lang),
+				})
+			}
+		}
 	}
 	draft, i18n, err := decodeDocument(baseDraft, baseI18n)
 	if err != nil {

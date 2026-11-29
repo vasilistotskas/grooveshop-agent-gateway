@@ -60,6 +60,9 @@ func acme() *tenant.Tenant {
 // fakeDjango answers the session check by token, the builder catalogue
 // and the AI budget, and records every request.
 type fakeDjango struct {
+	// onCatalogue, when set, runs before the catalogue is answered.
+	onCatalogue func(r *http.Request)
+
 	mu        sync.Mutex
 	requests  []string
 	exhausted bool
@@ -98,6 +101,9 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 		case "GET /api/v1/builder/catalogue":
 			assert.Equal(t, "StaffBearer owner-tok",
 				r.Header.Get("Authorization"))
+			if f.onCatalogue != nil {
+				f.onCatalogue(r)
+			}
 			_, _ = w.Write(fixture(t, "builder_catalogue.json"))
 		case "GET /api/v1/tenant/ai-usage":
 			f.mu.Lock()
@@ -633,4 +639,34 @@ func TestACutTurnSaysWhy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A tool call the shutdown cuts still ends its step with a tool error
+// event, before the turn's shutting_down.
+func TestAToolCallCutByShutdownEndsItsStep(t *testing.T) {
+	model, _ := scripted(t,
+		toolCall("get_page", map[string]any{"page": "page:about"}))
+	h := newHarness(t, model)
+	server, cut := context.WithCancelCause(t.Context())
+	defer cut(nil)
+	h.dj.onCatalogue = func(r *http.Request) {
+		cut(httpmw.ErrShuttingDown)
+		<-r.Context().Done()
+	}
+	raw, err := json.Marshal(pageBody(t, nil))
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(httpmw.WithShutdown(server),
+		http.MethodPost, Path, strings.NewReader(string(raw)))
+	req.Header.Set("Authorization", "StaffBearer owner-tok")
+	ctx, stop := httpmw.UntilShutdown(req.Context())
+	defer stop()
+	req = req.WithContext(tenant.NewContext(ctx, acme()))
+	rec := httptest.NewRecorder()
+	h.svc.Handler().ServeHTTP(rec, req)
+
+	evs := events(t, rec)
+	require.Equal(t, []string{"tool", "tool", "error"}, names(evs))
+	assert.Equal(t, map[string]any{"name": "get_page", "status": "error"},
+		evs[1].data)
+	assert.Equal(t, codeShuttingDown, evs[2].data["code"])
 }

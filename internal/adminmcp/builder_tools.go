@@ -773,6 +773,36 @@ type AddSectionIn struct {
 	Blocks   []AddBlockIn                 `json:"blocks,omitempty" jsonschema:"child blocks to start with, in order, replacing the default preset's; needed when the preset's children have required text (e.g. faq items)"`
 }
 
+// parentType is the catalogue entry of the node add_section adds a child
+// to; nil for a top-level section.
+func parentType(
+	parent string, cat *parsedCatalogue, draft *draftDoc,
+) *catalogueBlock {
+	if parent == "" {
+		return nil
+	}
+	loc, found := findNode(draft, parent)
+	if !found {
+		return nil
+	}
+	return cat.byType[bareBlockType(loc.node.Type)]
+}
+
+// childLimit is how many entries a list may hold: the document's sections
+// (parent nil) or a block's children, the block's own maxBlocks and the
+// store's maxBlocksPerNode, whichever is lower; 0 for no limit.
+func childLimit(cat *parsedCatalogue, parent *catalogueBlock) int {
+	if parent == nil {
+		return cat.limits.MaxSectionsPerDocument
+	}
+	limit := cat.limits.MaxBlocksPerNode
+	if own, ok := parent.Limits["maxBlocks"]; ok && own > 0 &&
+		(limit <= 0 || own < limit) {
+		limit = own
+	}
+	return limit
+}
+
 // AddBlockIn is one child block add_section starts a new block with.
 type AddBlockIn struct {
 	Type     string                       `json:"type" jsonschema:"bare block type the parent allows as a child (get_block)"`
@@ -869,6 +899,22 @@ func (h *handlers) addSection(
 		}
 		targetOrder = &parentLoc.node.BlockOrder
 		targetMap = parentLoc.node.Blocks
+	}
+
+	// The store's limits (GET /builder/catalogue) are checked here, as
+	// Django checks them on the save: the editor's assistant saves into a
+	// copy, which Django never sees.
+	if limit := childLimit(cat, parentType(in.Parent, cat, draft)); limit > 0 &&
+		len(*targetOrder) >= limit {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path:    "/parent",
+				Code:    "too_many_blocks",
+				Message: fmt.Sprintf("this list already holds its limit of %d", limit),
+			}},
+			Hint: "remove or reuse an existing section or block instead",
+		}
 	}
 
 	idx := len(*targetOrder)

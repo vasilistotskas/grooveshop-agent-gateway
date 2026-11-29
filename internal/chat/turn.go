@@ -114,6 +114,9 @@ func (c chatSurface) Run(
 	c.sse.event("tool", map[string]string{"name": name, "status": "running"})
 	text, products, failed, err := c.br.call(ctx, name, input)
 	if err != nil {
+		// The call was cut (the shopper left, the pod is stopping): its
+		// step still ends, before the turn's own error.
+		c.sse.event("tool", map[string]string{"name": name, "status": "error"})
 		return "", err
 	}
 	status := "done"

@@ -297,3 +297,23 @@ func TestAnEditorTurnStartsOnlyFromADocumentItCanEdit(t *testing.T) {
 	_, err := NewEditorTurn("template:home", draft, nil, "a", auth, "admin")
 	assert.NoError(t, err)
 }
+
+// An idea replaces the block's texts in every language, so a text it
+// gives in one language only is refused, not offered with the other
+// languages' texts gone.
+func TestAnIdeasTextComesInEveryStoreLanguage(t *testing.T) {
+	f := newBuilderFake(t)
+	turn := editorTurnOn(t, "hero_1")
+	br, _ := editorBridge(t, f.serve(t), EditorIdeas, turn)
+
+	res := callEditor(t, br, "offer_ideas", map[string]any{"ideas": []any{
+		map[string]any{"title": "Greek only", "summary": "Half done.",
+			"settings": map[string]any{"align": "left"},
+			"texts": map[string]any{"/heading": map[string]any{
+				"el": "Γεια"}}},
+	}})
+	require.True(t, res.Failed)
+	assert.Contains(t, res.Text, `"path":"/ideas/0/texts/heading/en"`)
+	assert.Contains(t, res.Text, `"code":"missing_language"`)
+	assert.Empty(t, turn.Ideas())
+}

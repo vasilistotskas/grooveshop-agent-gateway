@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,12 @@ import (
 // maxToolCallsPerIteration bounds how many tool calls one model response
 // may execute; each one is a Django round trip on the store's behalf.
 const maxToolCallsPerIteration = 8
+
+// toolCallFinishes are the finish reasons a response whose tool calls run
+// may end with: tool_calls, and stop, which Gemini's OpenAI-compatible
+// endpoint sends for a streamed tool call. A response that ended any
+// other way (length, content_filter, none at all) was cut short.
+var toolCallFinishes = []string{"tool_calls", "stop"}
 
 // Surface is the side of a turn that is a surface's own.
 type Surface interface {
@@ -118,6 +125,15 @@ func Run(
 		}
 		if len(msg.ToolCalls) == 0 || last {
 			break
+		}
+		// A response cut short (its token cap, a content filter, a stream
+		// that ended with no finish) can hold a whole-looking call the
+		// model never finished deciding on: none of its calls run.
+		if reason := acc.Choices[0].FinishReason; !slices.Contains(
+			toolCallFinishes, reason) {
+			return Result{Usage: usage}, fmt.Errorf(
+				"model response ended %q before its tool calls could run",
+				reason)
 		}
 
 		assistant := msg.ToParam()

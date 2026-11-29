@@ -95,6 +95,10 @@ func (e *editorSurface) Run(
 	before := e.turn.Revision()
 	res, err := e.br.Call(ctx, name, input)
 	if err != nil {
+		// The call was cut (the person left, the pod is stopping): its
+		// step still ends, before the turn's own error.
+		ev.Status = toolError
+		e.sse.event("tool", ev)
 		return "", err
 	}
 	ev.Status = toolDone

@@ -16,11 +16,6 @@ func (s *Service) failTurn(
 	failure errorEvent, err error,
 ) {
 	f := modelloop.Describe(err)
-	if f.RequestBody != "" {
-		s.log.DebugContext(ctx, "chat turn failed request body",
-			slog.String("conversation", conv.ID),
-			slog.String("upstream_request", f.RequestBody))
-	}
 	s.log.ErrorContext(ctx, "chat turn failed", append(
 		[]any{slog.String("conversation", conv.ID)}, f.Attrs...)...)
 	if f.Throttled {

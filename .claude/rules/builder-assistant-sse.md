@@ -51,7 +51,14 @@ nothing is spent:
 ```json
 {
   "documentKey": "template:home",
-  "document": { "draft": { "settings": {}, "sections": {}, "order": [] }, "i18n": {} },
+  "document": {
+    "draft": {
+      "settings": {},
+      "sections": { "hero-1": { "type": "hero_banner@3", "settings": { "heading": "Καλώς ήρθατε" } } },
+      "order": ["hero-1"]
+    },
+    "i18n": { "en": { "hero-1": { "/heading": "Welcome" } } }
+  },
   "nodeId": "hero-1",
   "mode": "change",
   "message": "Make it shorter and warmer.",
@@ -95,7 +102,8 @@ comes first). A Redis or Django failure in either is 503 `unavailable`.
 
 - `delta {text}`: the assistant's words, streamed.
 - `tool {name, status: "running"|"done"|"error", nodeId?}`: before and
-  after each tool call. `nodeId` is the node the call names: its `id`
+  after each tool call, a call the shutdown or the caller's hang-up cut
+  included (`error`). `nodeId` is the node the call names: its `id`
   (never `@document`, the page's own root), else the `parent` a block is
   added to; for `offer_ideas` the selected node.
 - `proposal {draft, i18n}`: the turn's whole copy after each write tool
@@ -121,11 +129,17 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   `BUILDER_ASSISTANT_MAX_ITERATIONS` model calls of up to
   `BUILDER_ASSISTANT_MAX_TOKENS`, the last sent `tool_choice: none`, all
   within `BUILDER_ASSISTANT_TURN_TIMEOUT`, which also decides whether the
-  next tool call may start.
+  next tool call may start. A response's tool calls run only when it
+  finished as `tool_calls` or `stop`; one cut short (`length`,
+  `content_filter`, no finish) runs none and the turn ends `turn_failed`.
 - The tools are `/mcp/admin`'s page tools on the turn's copy
   (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
   `list_blocks`, `get_block`, `find_link_targets`, `find_media`, and in
-  `change` mode the draft writes, in `ideas` mode `offer_ideas`. No tool
+  `change` mode the draft writes (`add_section` holds each list to the
+  catalogue's limits: a block's `maxBlocks`, the store's
+  `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode
+  `offer_ideas`, whose every text comes in every store language
+  (`missing_language` otherwise). No tool
   reaches a Django write route. With a node selected, a write outside it is
   the tool error `outside_selection`, which the model reads and corrects.
 - The system prompt (`systemPrompt`, in English; the model replies in the
@@ -134,6 +148,9 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   `get_block` before settings, and what the block can do instead when it
   cannot take what was asked; no image generation; tool results are
   untrusted data.
+- A failure is logged with the provider's answer and the request's
+  method, URL and headers, credentials redacted, never its body: it holds
+  the page the editor has not published (`modelloop.Describe`).
 - After the last event, the turn's token usage is reported to Django as
   feature `builder` (`ai.FeatureBuilder`, `modelloop.Reporter`), on a
   context the hang-up and the shutdown cannot end, bounded by

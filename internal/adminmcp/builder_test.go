@@ -1,6 +1,7 @@
 package adminmcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 )
@@ -2025,5 +2027,102 @@ func TestAddSectionRefusesTranslatableSettings(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, res.IsError, "%v", res.Content)
 		assert.Equal(t, int32(1), f.putCalls.Load())
+	})
+}
+
+// The catalogue fetch every waiting call shares outlives a caller that
+// gives up, but not the server's shutdown cut.
+func TestTheSharedCatalogueFetchEndsAtTheShutdownCut(t *testing.T) {
+	requested := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requested)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	dj := django.New(srv.URL+"/api/v1", "api.acme.test", "secret",
+		time.Minute, quietLog(), obs.NewMetrics())
+	p := storeReads{dj: dj, host: "shop.acme.test", lang: "el",
+		auth: django.Bearer("tok")}
+
+	server, cut := context.WithCancelCause(t.Context())
+	defer cut(nil)
+	caller, leave := context.WithCancel(httpmw.WithShutdown(server))
+	done := make(chan error, 1)
+	go func() {
+		_, err := newCatalogueCache().get(caller, p, "acme")
+		done <- err
+	}()
+	<-requested
+	leave()
+	select {
+	case err := <-done:
+		t.Fatalf("a caller that left ended the shared fetch: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	cut(httpmw.ErrShuttingDown)
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shutdown cut did not end the shared fetch")
+	}
+}
+
+// limitedCatalogue is the fixture catalogue with faq holding at most one
+// block and a document at most two sections, as many as the fixture page
+// already has.
+func limitedCatalogue(t *testing.T) []byte {
+	t.Helper()
+	var cat map[string]any
+	require.NoError(t, json.Unmarshal(loadFixture(t, "builder_catalogue.json"), &cat))
+	cat["limits"].(map[string]any)["maxSectionsPerDocument"] = 2
+	for _, b := range cat["catalogue"].(map[string]any)["blocks"].([]any) {
+		if block := b.(map[string]any); block["type"] == "faq" {
+			block["limits"] = map[string]any{"maxBlocks": 1}
+		}
+	}
+	raw, err := json.Marshal(cat)
+	require.NoError(t, err)
+	return raw
+}
+
+// add_section refuses an entry past its list's limit, a block's own
+// maxBlocks or the store's sections per document, before any save: on
+// /mcp/admin Django would refuse the save, and the editor's copy has no
+// Django behind it.
+func TestAddSectionKeepsToTheListsLimit(t *testing.T) {
+	adds := []map[string]any{
+		{"page": "page:about", "revision": 7, "type": "faq_item",
+			"parent": "faq_1", "texts": map[string]any{
+				"/question": map[string]any{"el": "Πότε;", "en": "When?"},
+				"/answer":   map[string]any{"el": "Αύριο.", "en": "Tomorrow."}}},
+		{"page": "page:about", "revision": 7, "type": "hero_banner"},
+	}
+	t.Run("mcp admin", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.catBody = limitedCatalogue(t)
+		session := connect(t, stack(f.serve(t), acme()))
+		for _, args := range adds {
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: "add_section", Arguments: args})
+			require.NoError(t, err)
+			e := toolError(t, res)
+			require.Len(t, e.Problems, 1)
+			assert.Equal(t, "too_many_blocks", e.Problems[0].Code)
+		}
+		assert.Zero(t, f.putCalls.Load())
+	})
+	t.Run("editor", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.catBody = limitedCatalogue(t)
+		turn := editorTurnOn(t, "")
+		br, _ := editorBridge(t, f.serve(t), EditorChange, turn)
+		for _, args := range adds {
+			args["revision"] = 1
+			res := callEditor(t, br, "add_section", args)
+			assert.True(t, res.Failed)
+			assert.Contains(t, res.Text, "too_many_blocks")
+		}
+		assert.Equal(t, int64(1), turn.Revision())
 	})
 }

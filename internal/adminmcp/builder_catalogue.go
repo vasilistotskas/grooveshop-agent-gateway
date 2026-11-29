@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 )
 
@@ -328,7 +329,11 @@ func (c *catalogueCache) fetch(
 	v, err, _ := c.flight.Do(key, func() (any, error) {
 		// Shared by every caller waiting on this fetch: one caller giving up
 		// must not fail the others.
-		raw, err := p.BuilderCatalogue(context.WithoutCancel(ctx))
+		// The server's shutdown still cuts it (httpmw.UntilShutdown), as it
+		// cuts every tool.
+		fetchCtx, stop := httpmw.UntilShutdown(context.WithoutCancel(ctx))
+		defer stop()
+		raw, err := p.BuilderCatalogue(fetchCtx)
 		if err != nil {
 			return nil, err
 		}

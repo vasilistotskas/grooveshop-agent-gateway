@@ -29,12 +29,10 @@ type Failure struct {
 	RetryAfter int
 	// Attrs are what the turn's error line carries: the error, and what
 	// the provider answered. The request a provider error carries is
-	// there without its body (the whole conversation, with whatever
-	// personal data the person typed) and without its credentials.
+	// there as its method, URL and headers, credentials redacted, never
+	// its body: that is the whole conversation, with whatever a shopper
+	// typed or a page the editor has not published, at any log level.
 	Attrs []any
-	// RequestBody is that request whole, credentials redacted, for a
-	// debug line of its own; "" for an error that carries none.
-	RequestBody string
 }
 
 // Describe reads a failed turn's error.
@@ -49,8 +47,6 @@ func Describe(err error) Failure {
 	if apierr, ok := errors.AsType[*openai.Error](err); ok {
 		f.Attrs = append(f.Attrs, slog.String("upstream_request",
 			redactAuth(string(apierr.DumpRequest(false)))))
-		f.RequestBody = text.Ellipsize(
-			redactAuth(string(apierr.DumpRequest(true))), 8192)
 	}
 	perr, ok := providerErrorOf(err)
 	if !ok {
@@ -130,12 +126,19 @@ func providerErrorOf(err error) (providerError, bool) {
 }
 
 // retryAfter is how long the model provider asked to wait, in whole
-// seconds rounded up: its Retry-After header, else the hint in its body
-// (Gemini's "retry in 12.3s"); 0 when it said neither.
+// seconds rounded up: its Retry-After header, in seconds or as an HTTP
+// date (RFC 9110), else the hint in its body (Gemini's "retry in
+// 12.3s"); 0 when it said neither.
 func (m providerError) retryAfter() int {
-	if s, err := strconv.Atoi(m.header.Get("Retry-After")); err == nil &&
-		s > 0 {
-		return s
+	if header := m.header.Get("Retry-After"); header != "" {
+		if s, err := strconv.Atoi(header); err == nil && s > 0 {
+			return s
+		}
+		if at, err := http.ParseTime(header); err == nil {
+			if wait := time.Until(at); wait > 0 {
+				return httpmw.RetryAfterSeconds(wait)
+			}
+		}
 	}
 	if hint := quotaFields["retry_hint"].FindStringSubmatch(m.body); hint != nil {
 		if d, err := time.ParseDuration(hint[1]); err == nil && d > 0 {
