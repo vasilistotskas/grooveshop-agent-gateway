@@ -3,8 +3,8 @@ package adminmcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,26 +38,59 @@ func (h *handlers) outlineNode(
 	ctx context.Context, t *tenant.Tenant, lang, token string,
 	cat *parsedCatalogue, id string, n *draftNode, i18n draftI18n,
 ) (OutlineNode, error) {
-	for attempt := range 2 {
-		built, err := buildOutlineNode(id, n, i18n, cat, cat.languages.Base)
-		if err == nil {
-			return built, nil
-		}
-		if _, ok := errors.AsType[unknownBlockError](err); !ok {
-			return OutlineNode{}, err
-		}
-		if attempt == 1 {
-			return OutlineNode{}, catalogueBrokenErr(
-				"the store's block catalogue does not define a block on this page; retry shortly")
-		}
-		h.cats.drop(t.SchemaName)
-		cat, err = h.catalogue(ctx, t, lang, token)
-		if err != nil {
-			return OutlineNode{}, h.upstreamErr(ctx, err, "catalogue not found")
-		}
+	built, unknown := buildOutlineNode(id, n, i18n, cat, cat.languages.Base)
+	if len(unknown) == 0 {
+		return built, nil
 	}
-	return OutlineNode{}, catalogueBrokenErr(
-		"the store's block catalogue does not define a block on this page; retry shortly")
+	// Refetched once: a cached catalogue may predate a storefront deploy.
+	h.cats.drop(t.SchemaName)
+	cat, err := h.catalogue(ctx, t, lang, token)
+	if err != nil {
+		return OutlineNode{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	built, unknown = buildOutlineNode(id, n, i18n, cat, cat.languages.Base)
+	if len(unknown) == 0 {
+		return built, nil
+	}
+	return OutlineNode{}, notOfferedErr(unknown)
+}
+
+// blockDef answers the catalogue entry of bare after refetching the
+// catalogue once (a cached copy may predate a storefront deploy); a type
+// still missing is one the store does not offer.
+func (h *handlers) blockDef(
+	ctx context.Context, t *tenant.Tenant, lang, token, bare string,
+) (*parsedCatalogue, *catalogueBlock, error) {
+	h.cats.drop(t.SchemaName)
+	cat, err := h.catalogue(ctx, t, lang, token)
+	if err != nil {
+		return nil, nil, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	if b := cat.byType[bare]; b != nil {
+		return cat, b, nil
+	}
+	return nil, nil, notOfferedErr([]string{bare})
+}
+
+// notOfferedErr refuses a write on a block the store does not offer (its
+// feature is off, or the storefront no longer defines it): Django would
+// refuse the save too, and only removing the block changes that.
+func notOfferedErr(types []string) *mcptool.ToolError {
+	probs := make([]mcptool.Problem, 0, len(types))
+	for _, bt := range types {
+		probs = append(probs, mcptool.Problem{
+			Path:    "/id",
+			Code:    "block_not_offered",
+			Message: fmt.Sprintf("this store does not offer block type %q", bt),
+		})
+	}
+	return &mcptool.ToolError{
+		Code:     mcptool.CodeInvalid,
+		Problems: probs,
+		Hint: "the block's store feature is off or the storefront no longer " +
+			"defines it; remove it with remove_section, or ask the person " +
+			"to switch the feature on; nothing was saved",
+	}
 }
 
 func (h *handlers) saveDraft(
@@ -155,6 +188,9 @@ type OutlineNode struct {
 	Settings map[string]any                           `json:"settings"`
 	Texts    map[string]map[string]*mcptool.Untrusted `json:"texts"`
 	Blocks   []any                                    `json:"blocks"`
+	// Unavailable marks a block this store does not offer (its feature is
+	// off, or the storefront no longer defines it), shown without its copy.
+	Unavailable bool `json:"unavailable,omitempty" jsonschema:"this store does not offer the block type (feature off or no longer defined); only remove_section can change it"`
 }
 
 type PageOutlineOut struct {
@@ -195,44 +231,36 @@ func (h *handlers) getPage(
 		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "could not read translations")
 	}
 
-	var docSettings map[string]any
-	var docTexts map[string]map[string]*mcptool.Untrusted
-	var sections []OutlineNode
-	for attempt := range 2 {
-		var docTranslatable []string
-		if dk := cat.documentKinds[doc.Kind]; dk != nil {
-			docTranslatable = dk.Translatable
-		}
-		docSettings, docTexts = splitSettingsAndTexts(
-			documentNodeID, draft.Settings, i18n, docTranslatable, cat.languages.Base)
+	var docTranslatable []string
+	if dk := cat.documentKinds[doc.Kind]; dk != nil {
+		docTranslatable = dk.Translatable
+	}
+	docSettings, docTexts := splitSettingsAndTexts(
+		documentNodeID, draft.Settings, i18n, docTranslatable, cat.languages.Base)
 
-		sections = make([]OutlineNode, 0, len(draft.Order))
-		var buildErr error
+	outline := func(cat *parsedCatalogue) ([]OutlineNode, bool) {
+		out := make([]OutlineNode, 0, len(draft.Order))
+		complete := true
 		for _, id := range draft.Order {
 			if sec, ok := draft.Sections[id]; ok {
-				built, err := buildOutlineNode(id, sec, i18n, cat, cat.languages.Base)
-				if err != nil {
-					buildErr = err
-					break
-				}
-				sections = append(sections, built)
+				built, unknown := buildOutlineNode(id, sec, i18n, cat, cat.languages.Base)
+				complete = complete && len(unknown) == 0
+				out = append(out, built)
 			}
 		}
-		if buildErr == nil {
-			break
-		}
-		if _, ok := errors.AsType[unknownBlockError](buildErr); !ok {
-			return nil, PageOutlineOut{}, buildErr
-		}
-		if attempt == 1 {
-			return nil, PageOutlineOut{}, catalogueBrokenErr(
-				"the store's block catalogue does not define a block on this page; retry shortly")
-		}
+		return out, complete
+	}
+	sections, complete := outline(cat)
+	if !complete {
+		// Refetched once: a cached catalogue may predate a storefront
+		// deploy. A block still missing is one the store does not offer,
+		// and comes back opaque, so the rest of the page stays readable.
 		h.cats.drop(t.SchemaName)
 		cat, err = h.catalogue(ctx, t, lang, staff.Bearer)
 		if err != nil {
 			return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 		}
+		sections, _ = outline(cat)
 	}
 	return nil, PageOutlineOut{
 		Key:             doc.Key,
@@ -1002,10 +1030,10 @@ func (h *handlers) updateSection(
 	b := cat.byType[bare]
 	if in.Settings != nil {
 		if b == nil {
-			h.cats.drop(t.SchemaName)
-			return nil, NodeWriteOut{}, catalogueBrokenErr(fmt.Sprintf(
-				"block type %q is not in this store's catalogue; nothing was saved; retry shortly",
-				bare))
+			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, bare)
+			if err != nil {
+				return nil, NodeWriteOut{}, err
+			}
 		}
 		if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
 			return nil, NodeWriteOut{}, &mcptool.ToolError{
@@ -1316,30 +1344,26 @@ func startBlocks(
 	return node.BlockOrder, nil
 }
 
-// validateOverlayTexts validates every non-base language edited in texts by
-// applying that language's overlay entries onto a temporary copy of
-// baseSettings and checking it against rawSchema.
+// validateOverlayTexts checks every non-base language edited in texts: that
+// language's overlay applied onto a copy of baseSettings must pass
+// rawSchema. Like Django's overlay check, it reports only what fails under a
+// pointer edited in that language, named where the caller wrote it
+// (/texts/<pointer>/<language>), so a base problem is not repeated per
+// language.
 func validateOverlayTexts(
 	cat *parsedCatalogue, schemaKey string, rawSchema json.RawMessage,
 	baseSettings map[string]any, nodeID string, i18n draftI18n,
 	texts map[string]map[string]string, baseLang string,
 ) ([]mcptool.Problem, error) {
-	langSet := map[string]struct{}{}
-	for _, byLang := range texts {
+	edited := map[string][]string{}
+	for ptr, byLang := range texts {
 		for langCode := range byLang {
 			if langCode != baseLang {
-				langSet[langCode] = struct{}{}
+				edited[langCode] = append(edited[langCode], ptr)
 			}
 		}
 	}
-	if len(langSet) == 0 {
-		return nil, nil
-	}
-	langs := make([]string, 0, len(langSet))
-	for langCode := range langSet {
-		langs = append(langs, langCode)
-	}
-	slices.Sort(langs)
+	langs := slices.Sorted(maps.Keys(edited))
 
 	var all []mcptool.Problem
 	for _, langCode := range langs {
@@ -1351,7 +1375,15 @@ func validateOverlayTexts(
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, probs...)
+		for _, p := range probs {
+			for _, ptr := range edited[langCode] {
+				if p.Path == ptr || strings.HasPrefix(p.Path, ptr+"/") {
+					p.Path = "/texts/" + escapePointerToken(ptr) + "/" + langCode
+					all = append(all, p)
+					break
+				}
+			}
+		}
 	}
 	return all, nil
 }
@@ -1411,10 +1443,10 @@ func (h *handlers) setTexts(
 		bare := bareBlockType(loc.node.Type)
 		b := cat.byType[bare]
 		if b == nil {
-			h.cats.drop(t.SchemaName)
-			return nil, SetTextsOut{}, catalogueBrokenErr(fmt.Sprintf(
-				"block type %q is not in this store's catalogue; nothing was saved; retry shortly",
-				bare))
+			cat, b, err = h.blockDef(ctx, t, lang, staff.Bearer, bare)
+			if err != nil {
+				return nil, SetTextsOut{}, err
+			}
 		}
 		translatable = b.Translatable
 		schemaKey = "block:" + b.Type

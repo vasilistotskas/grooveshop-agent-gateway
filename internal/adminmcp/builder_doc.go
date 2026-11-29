@@ -374,36 +374,37 @@ func splitSettingsAndTexts(
 	return cleaned, texts
 }
 
-type unknownBlockError struct {
-	blockType string
-}
-
-func (e unknownBlockError) Error() string {
-	return fmt.Sprintf("block type %q is not in the catalogue", e.blockType)
-}
-
+// buildOutlineNode renders n and its children for a tool's answer. A block
+// the catalogue does not define comes back opaque (its id, type and
+// disabled flag, marked unavailable, none of its copy), and its type is
+// named in the second result so a caller can refresh the catalogue or
+// refuse a write.
 func buildOutlineNode(
 	id string, n *draftNode, i18n draftI18n,
 	cat *parsedCatalogue, defaultLang string,
-) (OutlineNode, error) {
+) (OutlineNode, []string) {
 	bare := bareBlockType(n.Type)
-	if cat == nil {
-		return OutlineNode{}, unknownBlockError{blockType: bare}
-	}
 	b, ok := cat.byType[bare]
 	if !ok {
-		return OutlineNode{}, unknownBlockError{blockType: bare}
+		return OutlineNode{
+			ID:          id,
+			Type:        bare,
+			Disabled:    n.Disabled,
+			Unavailable: true,
+			Settings:    map[string]any{},
+			Texts:       map[string]map[string]*mcptool.Untrusted{},
+			Blocks:      []any{},
+		}, []string{bare}
 	}
 	settings, texts := splitSettingsAndTexts(
 		id, n.Settings, i18n, b.Translatable, defaultLang)
 
+	var unknown []string
 	children := make([]any, 0, len(n.BlockOrder))
 	for _, cid := range n.BlockOrder {
 		if child, ok := n.Blocks[cid]; ok {
-			built, err := buildOutlineNode(cid, child, i18n, cat, defaultLang)
-			if err != nil {
-				return OutlineNode{}, err
-			}
+			built, missing := buildOutlineNode(cid, child, i18n, cat, defaultLang)
+			unknown = append(unknown, missing...)
 			children = append(children, built)
 		}
 	}
@@ -414,7 +415,7 @@ func buildOutlineNode(
 		Settings: settings,
 		Texts:    texts,
 		Blocks:   children,
-	}, nil
+	}, unknown
 }
 
 // instantiateBlock creates a draftNode for blockType starting from its

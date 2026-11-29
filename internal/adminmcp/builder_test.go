@@ -989,7 +989,9 @@ func TestBuilderChecksNeverFailOpen(t *testing.T) {
 		})
 		require.NoError(t, err)
 		e := toolError(t, res)
-		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+		assert.Equal(t, mcptool.CodeInvalid, e.Code)
+		require.Len(t, e.Problems, 1)
+		assert.Equal(t, "block_not_offered", e.Problems[0].Code)
 		assert.Zero(t, f.putCalls.Load())
 	})
 
@@ -1278,8 +1280,58 @@ func TestOverlayTextsAreValidatedAgainstBlockSchema(t *testing.T) {
 		te := toolError(t, res)
 		assert.Equal(t, mcptool.CodeInvalid, te.Code)
 		require.Len(t, te.Problems, 1)
-		assert.Equal(t, "/heading", te.Problems[0].Path)
+		assert.Equal(t, "/texts/~1heading/en", te.Problems[0].Path)
 		assert.Equal(t, "invalid_settings", te.Problems[0].Code)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("each_language_reported_once_where_the_caller_wrote_it", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "set_texts",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "faq_1",
+				"texts": map[string]any{
+					"/heading": map[string]any{
+						"el": strings.Repeat("x", 250),
+						"en": strings.Repeat("y", 250),
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		paths := make([]string, 0, len(te.Problems))
+		for _, p := range te.Problems {
+			paths = append(paths, p.Path)
+		}
+		assert.ElementsMatch(t, []string{"/heading", "/texts/~1heading/en"}, paths,
+			"the base problem once, the overlay's under its language")
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("a_base_problem_is_not_blamed_on_another_languages_text", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "set_texts",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "faq_1",
+				"texts": map[string]any{
+					"/heading":    map[string]any{"el": strings.Repeat("x", 250)},
+					"/subheading": map[string]any{"en": "Fine"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		require.Len(t, te.Problems, 1)
+		assert.Equal(t, "/heading", te.Problems[0].Path)
 		assert.Zero(t, f.putCalls.Load())
 	})
 
@@ -1334,7 +1386,32 @@ func TestOverlayTextsAreValidatedAgainstBlockSchema(t *testing.T) {
 		te := toolError(t, res)
 		assert.Equal(t, mcptool.CodeInvalid, te.Code)
 		require.Len(t, te.Problems, 1)
-		assert.Equal(t, "/heading", te.Problems[0].Path)
+		assert.Equal(t, "/texts/~1heading/en", te.Problems[0].Path)
+		assert.Zero(t, f.putCalls.Load())
+	})
+
+	t.Run("add_section_names_a_child_overlay_by_its_place_in_blocks", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "add_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "type": "faq",
+				"blocks": []any{map[string]any{
+					"type": "faq_item",
+					"texts": map[string]any{
+						"/question": map[string]any{"el": "Πότε;", "en": strings.Repeat("q", 250)},
+						"/answer":   map[string]any{"el": "Αύριο."},
+					},
+				}},
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		te := toolError(t, res)
+		require.Len(t, te.Problems, 1)
+		assert.Equal(t, "/blocks/0/texts/~1question/en", te.Problems[0].Path)
 		assert.Zero(t, f.putCalls.Load())
 	})
 
@@ -1420,7 +1497,7 @@ func TestGetPageRefreshesStaleCatalogueAndRefusesStillUnknownBlock(t *testing.T)
 			hero.Texts["/heading"]["el"])
 	})
 
-	t.Run("refuses_unavailable_when_still_unknown_without_leaking_raw_text", func(t *testing.T) {
+	t.Run("a_block_the_store_does_not_offer_comes_back_opaque", func(t *testing.T) {
 		f := newBuilderFake(t)
 		f.docBody = []byte(`{
 			"key":"page:about","kind":"page","draftRevision":7,
@@ -1431,9 +1508,10 @@ func TestGetPageRefreshesStaleCatalogueAndRefusesStillUnknownBlock(t *testing.T)
 					"unk_1":{
 						"type":"mystery_block@1",
 						"settings":{"secret":"DO_NOT_LEAK_RAW_COPY"}
-					}
+					},
+					"faq_1":{"type":"faq@2","settings":{"heading":"Ερωτήσεις"}}
 				},
-				"order":["unk_1"]
+				"order":["unk_1","faq_1"]
 			},
 			"i18n":{},
 			"draftCatalogueHash":"abc123"
@@ -1449,10 +1527,21 @@ func TestGetPageRefreshesStaleCatalogueAndRefusesStillUnknownBlock(t *testing.T)
 			Name: "get_page", Arguments: map[string]any{"page": "page:about"},
 		})
 		require.NoError(t, err)
-		require.True(t, res.IsError)
-		te := toolError(t, res)
-		assert.Equal(t, mcptool.CodeUnavailable, te.Code)
-		assert.Equal(t, int32(2), catCalls.Load(), "must refresh once then refuse")
+		require.False(t, res.IsError, "%v", res.Content)
+		assert.Equal(t, int32(2), catCalls.Load(), "refreshed once, then answered")
+
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out PageOutlineOut
+		require.NoError(t, json.Unmarshal(raw, &out))
+		require.Len(t, out.Sections, 2, "the rest of the page stays readable")
+		assert.Equal(t, OutlineNode{
+			ID: "unk_1", Type: "mystery_block", Unavailable: true,
+			Settings: map[string]any{},
+			Texts:    map[string]map[string]*mcptool.Untrusted{},
+			Blocks:   []any{},
+		}, out.Sections[0])
+		assert.Equal(t, "faq", out.Sections[1].Type)
+		assert.False(t, out.Sections[1].Unavailable)
 		contentJSON, _ := json.Marshal(res.Content)
 		assert.NotContains(t, string(contentJSON), "DO_NOT_LEAK_RAW_COPY")
 	})
@@ -1483,8 +1572,46 @@ func TestGetPageRefreshesStaleCatalogueAndRefusesStillUnknownBlock(t *testing.T)
 		})
 		require.NoError(t, err)
 		require.True(t, res.IsError)
-		assert.Equal(t, mcptool.CodeUnavailable, toolError(t, res).Code)
+		te := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, te.Code)
+		require.Len(t, te.Problems, 1)
+		assert.Equal(t, "block_not_offered", te.Problems[0].Code)
 		assert.Zero(t, f.putCalls.Load(), "refused before the save, not after it")
+	})
+
+	t.Run("a_write_goes_ahead_when_the_refreshed_catalogue_has_the_block", func(t *testing.T) {
+		f := newBuilderFake(t)
+		fullCat := f.catBody
+		var catObj map[string]any
+		require.NoError(t, json.Unmarshal(fullCat, &catObj))
+		var filtered []any
+		for _, b := range catObj["catalogue"].(map[string]any)["blocks"].([]any) {
+			if b.(map[string]any)["type"] != "hero_banner" {
+				filtered = append(filtered, b)
+			}
+		}
+		catObj["catalogue"].(map[string]any)["blocks"] = filtered
+		staleCat, err := json.Marshal(catObj)
+		require.NoError(t, err)
+		var catCalls atomic.Int32
+		f.catHandler = func(_ *http.Request) []byte {
+			if catCalls.Add(1) == 1 {
+				return staleCat
+			}
+			return fullCat
+		}
+
+		session := connect(t, stack(f.serve(t), acme()))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "move_section",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "hero_1", "to": 1,
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+		assert.Equal(t, int32(2), catCalls.Load())
+		assert.Equal(t, int32(1), f.putCalls.Load())
 	})
 }
 

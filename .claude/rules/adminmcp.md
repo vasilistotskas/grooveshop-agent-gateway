@@ -62,7 +62,15 @@ Loads when working on the staff server. It must not import
     Django `GET /builder/catalogue` (cached in memory per schema for 5 min,
     dropped on `unknown_block_type` / `unknown_block_version` /
     `block_version_outdated`). Settings are validated against the block's or
-    theme's JSON Schema before any PUT (`TestSettingsAreCheckedAgainstTheBlockSchemaFirst`).
+    theme's JSON Schema before any PUT (`TestSettingsAreCheckedAgainstTheBlockSchemaFirst`),
+    every generated child included, and an overlay language's text is checked
+    under that language (`/texts/<pointer>/<language>`). `add_section` takes
+    `blocks` to start a block with its own children, because a preset's text
+    comes from the editor's labels, which the catalogue does not carry.
+  - **A block the store does not offer** (its feature off, so Django's
+    catalogue leaves it out): after one refetch, `get_page` shows it opaque
+    (`unavailable`, none of its copy) and every write on it is refused
+    `block_not_offered` before the save; `remove_section` still removes it.
   - **No presence**: the gateway never sends builder presence heartbeats.
   - Any other write tool outside page-builder drafts still needs the owner's
     approval first (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
