@@ -115,14 +115,16 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusTooManyRequests, msgRateLimited)
 		return
 	}
-	allowed, err := s.budget.Allow(r.Context(), t.SchemaName)
+	verdict, err := s.budget.Allow(r.Context(), t.SchemaName)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "chat AI budget check failed",
 			slog.String("error", err.Error()))
 		fail(http.StatusServiceUnavailable, msgUnavailable)
 		return
 	}
-	if !allowed {
+	// A shopper has no use for the store's renewal date: the refusal
+	// carries none.
+	if verdict.Exhausted {
 		s.log.InfoContext(r.Context(),
 			"chat turn refused by the store's AI budget")
 		fail(http.StatusForbidden, msgAIPaused)

@@ -12,11 +12,15 @@
           "monthlyTokenBudget": {
             "nullable": true,
             "type": "integer"
+          },
+          "resetsAt": {
+            "type": "string"
           }
         },
         "required": [
           "exhausted",
-          "monthTokens"
+          "monthTokens",
+          "resetsAt"
         ],
         "type": "object"
       },

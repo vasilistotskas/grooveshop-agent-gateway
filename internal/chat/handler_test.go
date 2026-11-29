@@ -143,7 +143,8 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 				rdb := newHandlerFakeRedis(t)
 				budget := ai.NewBudget(rdb, &stubBudgetClient{
 					usageFn: func(context.Context, string) (django.AIBudget, error) {
-						return django.AIBudget{Exhausted: true}, nil
+						return django.AIBudget{Exhausted: true,
+							ResetsAt: "2026-12-01T00:00:00+02:00"}, nil
 					},
 				}, time.Minute)
 				cfg := config.Config{

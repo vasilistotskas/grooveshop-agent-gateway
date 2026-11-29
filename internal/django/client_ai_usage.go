@@ -2,8 +2,10 @@ package django
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // AIBudget is a store's current calendar-month AI token usage and budget
@@ -13,6 +15,19 @@ type AIBudget struct {
 	MonthTokens        int64  `json:"monthTokens"`
 	MonthlyTokenBudget *int64 `json:"monthlyTokenBudget"`
 	Exhausted          bool   `json:"exhausted"`
+	// ResetsAt is when this month's budget renews: midnight of the next
+	// month's first day in the platform's time zone (RFC 3339).
+	ResetsAt string `json:"resetsAt"`
+}
+
+// Resets is ResetsAt as a time, in UTC.
+func (b AIBudget) Resets() (time.Time, error) {
+	at, err := time.Parse(time.RFC3339Nano, b.ResetsAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("django: AI budget resets at %q: %w",
+			b.ResetsAt, err)
+	}
+	return at.UTC(), nil
 }
 
 // AIUsageReport records one turn's token usage against a store in Django
