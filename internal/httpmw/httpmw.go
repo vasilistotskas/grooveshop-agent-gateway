@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // WriteJSONError writes the gateway's uniform `{"error": msg}` body. Every
@@ -55,11 +56,24 @@ func WriteError(
 // scheme is case-insensitive per RFC 9110; ok reports whether a Bearer
 // header was present at all (the token itself may still be empty).
 func BearerToken(r *http.Request) (token string, ok bool) {
-	scheme, rest, found := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") {
+	return AuthToken(r, "Bearer")
+}
+
+// AuthToken extracts the credential of an Authorization header in scheme,
+// matched case-insensitively (RFC 9110); ok reports whether such a header
+// was present at all (the token itself may still be empty).
+func AuthToken(r *http.Request, scheme string) (token string, ok bool) {
+	got, rest, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !found || !strings.EqualFold(got, scheme) {
 		return "", false
 	}
 	return strings.TrimSpace(rest), true
+}
+
+// RetryAfterSeconds is d as a Retry-After value: whole seconds rounded
+// up, at least one.
+func RetryAfterSeconds(d time.Duration) int {
+	return max(1, int((d+time.Second-1)/time.Second))
 }
 
 // statusWriter records the response status for logging and metrics: the

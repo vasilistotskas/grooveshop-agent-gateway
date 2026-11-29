@@ -3,40 +3,36 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"strconv"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/shared"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcpsrv"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 )
 
-// bridge is a per-turn in-process MCP client over the shared tool server.
-// The model's tool definitions are derived from the server's own schemas,
-// so the chatbot and external MCP agents can never drift apart.
+// bridge is a turn's in-process MCP client over the shared tool server
+// (modelloop.Bridge), with what the chat makes of the tools' results:
+// the cart they named and the products they returned.
 //
 // A bridge is one turn's and is used from that turn's goroutine only:
-// its tool calls run one after another (runToolCalls), and its state is
-// read when the turn ends, finished or failed. The server's tool handlers
-// reach only activity, which is atomic: a handler whose call the turn
-// gave up on (the shopper left, the pod is stopping) can still be
-// running then, and what it records after that is read by nobody.
+// its tool calls run one after another, and its state is read when the
+// turn ends, finished or failed. The server's tool handlers reach only
+// activity, which is atomic: a handler whose call the turn gave up on
+// (the shopper left, the pod is stopping) can still be running then, and
+// what it records after that is read by nobody.
 type bridge struct {
-	session *mcp.ClientSession
-	// offered is the set of tools advertised to the model; call refuses
-	// anything else. Withholding a tool from the list is not enough on
-	// its own: a confused model, or one following text injected through
-	// a review or search result, can still name one.
-	offered map[string]bool
+	mcp *modelloop.Bridge
 
 	cartID   string
 	activity *mcpsrv.CartActivity
 	// productsSent dedupes product cards across the turn's tool calls.
 	productsSent map[int64]bool
 }
+
+// bridgeClient is the name the bridge's MCP client connects under.
+const bridgeClient = "grooveshop-chat"
 
 // newBridge connects an MCP client to the shared server over in-memory
 // transports. ctx must carry the tenant — it becomes the server session's
@@ -47,124 +43,54 @@ func newBridge(ctx context.Context, server *mcp.Server) (*bridge, error) {
 }
 
 // connectBridge connects server over serverT and the bridge's client over
-// clientT. Until the bridge is returned, the server session is closed on
-// the way out: a client that never connected would not end it.
+// clientT, with the turn's cart activity on the session's context.
 func connectBridge(
 	ctx context.Context, server *mcp.Server, serverT, clientT mcp.Transport,
-) (_ *bridge, err error) {
+) (*bridge, error) {
 	activity := &mcpsrv.CartActivity{}
 	ctx = mcpsrv.WithCartActivity(ctx, activity)
-	ss, err := server.Connect(ctx, serverT, nil)
+	br, err := modelloop.ConnectOver(ctx, server, bridgeClient,
+		serverT, clientT)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = ss.Close()
-		}
-	}()
-	client := mcp.NewClient(&mcp.Implementation{
-		Name:    "grooveshop-chat",
-		Version: "internal",
-	}, nil)
-	session, err := client.Connect(ctx, clientT, nil)
-	if err != nil {
-		return nil, err
-	}
-	return &bridge{session: session, activity: activity}, nil
+	return &bridge{mcp: br, activity: activity}, nil
 }
 
 func (b *bridge) close() {
-	_ = b.session.Close()
+	b.mcp.Close()
 }
 
 // tools converts every MCP tool the store is served into an
 // OpenAI-protocol function tool. The shared server carries the chat's
 // tools for every feature (the account and UCP tools are /mcp's alone,
 // mcpsrv.NewChatServer), so a tool whose feature the store switched off
-// is left out here (mcpsrv.Offered). The MCP input schema is JSON Schema
-// (draft 2020-12, as the SDK infers it) and is passed as the
-// chat-completions `parameters` object unchanged.
+// is left out here (mcpsrv.Offered), and only an offered tool is
+// callable.
 func (b *bridge) tools(
 	ctx context.Context, features django.StoreFeatures,
 ) ([]openai.ChatCompletionToolUnionParam, error) {
-	list, err := b.session.ListTools(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	tools := make([]openai.ChatCompletionToolUnionParam, 0, len(list.Tools))
-	b.offered = make(map[string]bool, len(list.Tools))
-	for _, t := range list.Tools {
-		if !mcpsrv.Offered(t.Name, features) {
-			continue
-		}
-		b.offered[t.Name] = true
-		raw, err := json.Marshal(t.InputSchema)
-		if err != nil {
-			return nil, err
-		}
-		var params shared.FunctionParameters
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, err
-		}
-		tools = append(tools, openai.ChatCompletionFunctionTool(
-			shared.FunctionDefinitionParam{
-				Name:        t.Name,
-				Description: openai.String(t.Description),
-				Parameters:  params,
-			}))
-	}
-	return tools, nil
+	return b.mcp.Tools(ctx, func(name string) bool {
+		return mcpsrv.Offered(name, features)
+	})
 }
 
-// call executes one tool through the MCP session and renders the result
-// as the plain text a tool-role message carries, plus the products event
-// for the widget when the result names products; failed reports whether
-// the call failed, for the widget's step state. Business failures come
-// back as "ERROR: …" text (a tool's mcptool.ToolError: the store's code,
-// its words and what to do) so the model can react, and so does a
-// protocol error (an unknown tool, arguments that fail the input
-// schema): those are the model's mistakes, and aborting would throw away
-// the prose the shopper has already seen. Only a dead request context is
-// fatal.
+// call executes one tool (modelloop.Bridge.Call) and answers the text the
+// model is told, plus the products event for the widget when the result
+// names products; failed reports whether the call failed, for the
+// widget's step state. Only a dead request context is an error.
 func (b *bridge) call(
 	ctx context.Context, name string, input map[string]any,
 ) (text string, products *productsEvent, failed bool, err error) {
-	if !b.offered[name] {
-		return "ERROR: unknown tool " + strconv.Quote(name) +
-			"; call only the tools you were given", nil, true, nil
-	}
-	res, err := b.session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      name,
-		Arguments: input,
-	})
+	res, err := b.mcp.Call(ctx, name, input)
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", nil, true, err
-		}
-		return "ERROR: " + err.Error(), nil, true, nil
+		return "", nil, true, err
 	}
-
-	var parts []string
-	for _, c := range res.Content {
-		if tc, ok := c.(*mcp.TextContent); ok {
-			parts = append(parts, tc.Text)
-		}
+	if !res.Failed && res.Structured != nil {
+		b.recordCartState(name, res.Structured)
+		products = b.recordProducts(name, input, res.Structured)
 	}
-	if res.StructuredContent != nil {
-		if raw, err := json.Marshal(res.StructuredContent); err == nil {
-			parts = append(parts, string(raw))
-			if !res.IsError {
-				b.recordCartState(name, raw)
-				products = b.recordProducts(name, input, raw)
-			}
-		}
-	}
-	text = strings.Join(parts, "\n")
-	if res.IsError {
-		text = "ERROR: " + text
-	}
-	return text, products, res.IsError, nil
+	return res.Text, products, res.Failed, nil
 }
 
 // recordCartState tracks the active cart id, so the widget can adopt it:

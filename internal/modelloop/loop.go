@@ -1,0 +1,275 @@
+// Package modelloop is the model loop the gateway's AI surfaces share
+// (the storefront's chat, the page editor's assistant): streamed
+// completions through internal/ai with the store's own profile, the
+// model's tool calls run through a surface's in-process MCP server
+// (Bridge), and how a provider's failure reads (Failure). What a surface
+// says around a tool call, and what it makes of the result, is its own.
+package modelloop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/shared"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+)
+
+// maxToolCallsPerIteration bounds how many tool calls one model response
+// may execute; each one is a Django round trip on the store's behalf.
+const maxToolCallsPerIteration = 8
+
+// toolCallFinishes are the finish reasons a response whose tool calls run
+// may end with: tool_calls, and stop, which Gemini's OpenAI-compatible
+// endpoint sends for a streamed tool call. A response that ended any
+// other way (length, content_filter, none at all) was cut short.
+var toolCallFinishes = []string{"tool_calls", "stop"}
+
+// Surface is the side of a turn that is a surface's own.
+type Surface interface {
+	// Say streams the assistant's words to the person.
+	Say(text string)
+	// Run runs one tool call and answers the text the model is told. An
+	// error ends the turn: only a call whose request context ended
+	// returns one, a tool's own failure is text.
+	Run(ctx context.Context, name string, input map[string]any) (
+		string, error)
+}
+
+// Params are one turn's.
+type Params struct {
+	Profile *django.AIProfile
+	// Messages open the turn: its system prompt, earlier turns and the
+	// person's message.
+	Messages []openai.ChatCompletionMessageParamUnion
+	Tools    []openai.ChatCompletionToolUnionParam
+	// MaxIterations bounds the model calls; the last one is sent
+	// tool_choice none.
+	MaxIterations int
+	MaxTokens     int
+	// Timeout, counted from the turn's start, bounds its model calls and
+	// when a tool call may start.
+	Timeout time.Duration
+	// Refusal is said in place of a provider's refusal, and Incomplete
+	// when no words reached the person.
+	Refusal, Incomplete string
+}
+
+// Result is what a turn said and spent. A turn that failed has no text,
+// and still reports the usage of its model calls up to there.
+type Result struct {
+	Text  string
+	Usage ai.Usage
+}
+
+// Run runs one turn: the model looping over the surface's tools,
+// streaming its words through s. Each iteration is one streamed chat
+// completion that either finishes with text or requests tool calls.
+//
+// The turn's deadline bounds its model calls and when a tool call may
+// start. A tool call already running keeps ctx and finishes under its
+// own Django timeout: cut midway, a change the store accepted would go
+// unrecorded.
+func Run(
+	ctx context.Context, client *ai.Client, p Params, s Surface,
+) (Result, error) {
+	turnCtx, cancel := context.WithTimeout(ctx, p.Timeout)
+	defer cancel()
+
+	messages := p.Messages
+	var usage ai.Usage
+	var reply strings.Builder
+	for iteration := range p.MaxIterations {
+		last := iteration == p.MaxIterations-1
+		params := openai.ChatCompletionNewParams{
+			Messages:            messages,
+			Tools:               p.Tools,
+			MaxCompletionTokens: openai.Int(int64(p.MaxTokens)),
+		}
+		// The last iteration must answer in prose: tool calls requested
+		// there would run (a change included) with their results never
+		// shown to the model or the person. A provider that returns some
+		// anyway is not obeyed (below).
+		if last {
+			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{
+				OfAuto: openai.String(string(
+					openai.ChatCompletionToolChoiceOptionAutoNone)),
+			}
+		}
+		params.ReasoningEffort = shared.ReasoningEffort(p.Profile.ReasoningEffort)
+
+		acc, signatures, err := streamCompletion(
+			turnCtx, client, p.Profile, params, &reply, s)
+		usage = usage.Add(ai.UsageFrom(acc))
+		if err != nil {
+			return Result{Usage: usage}, err
+		}
+		if len(acc.Choices) == 0 {
+			break
+		}
+		msg := acc.Choices[0].Message
+
+		if msg.Refusal != "" {
+			s.Say(p.Refusal)
+			reply.Reset()
+			reply.WriteString(p.Refusal)
+			break
+		}
+		if len(msg.ToolCalls) == 0 {
+			break
+		}
+		// A response cut short (its token cap, a content filter, a stream
+		// that ended with no finish) can hold a whole-looking call the
+		// model never finished deciding on: none of its calls run, and the
+		// words it streamed are as cut, on the last iteration too.
+		if reason := acc.Choices[0].FinishReason; !slices.Contains(
+			toolCallFinishes, reason) {
+			return Result{Usage: usage}, fmt.Errorf(
+				"model response ended %q before its tool calls could run",
+				reason)
+		}
+		if last {
+			break
+		}
+
+		assistant := msg.ToParam()
+		echoThoughtSignatures(assistant.OfAssistant, signatures)
+		messages = append(messages, assistant)
+		messages, err = runToolCalls(ctx, turnCtx, msg.ToolCalls, messages, s)
+		if err != nil {
+			return Result{Usage: usage}, err
+		}
+	}
+
+	// The model can exhaust the iteration budget still asking for tools, or
+	// return an empty final message: either way no prose reached the
+	// person. Say so instead of leaving an empty bubble.
+	if reply.Len() == 0 {
+		s.Say(p.Incomplete)
+		reply.WriteString(p.Incomplete)
+	}
+	return Result{Text: reply.String(), Usage: usage}, nil
+}
+
+// streamCompletion streams one chat completion: each text delta is
+// added to reply and said. It returns the accumulated completion and the
+// Gemini thought signatures of its tool calls.
+func streamCompletion(
+	ctx context.Context,
+	client *ai.Client,
+	profile *django.AIProfile,
+	params openai.ChatCompletionNewParams,
+	reply *strings.Builder,
+	s Surface,
+) (*openai.ChatCompletionAccumulator, map[int]string, error) {
+	stream, err := client.NewStreaming(ctx, profile, params)
+	if err != nil {
+		return nil, nil, err
+	}
+	acc := openai.ChatCompletionAccumulator{}
+	// Gemini 3 models attach a per-tool-call
+	// ``extra_content.google.thought_signature`` that MUST be echoed
+	// back on the assistant message — omitting it is a hard 400.
+	// It's a non-standard field, so it only survives via the raw
+	// extra-fields channel; keyed by tool-call index.
+	signatures := map[int]string{}
+	for stream.Next() {
+		chunk := stream.Current()
+		// A rejected chunk (a foreign id, an out-of-range index) is
+		// dropped by the accumulator, tool calls included — the turn
+		// would act on a partial request.
+		if !acc.AddChunk(chunk) {
+			_ = stream.Close()
+			// The usage counted so far is still reported; the error keeps
+			// the partial request's tool calls from running.
+			return &acc, nil, errors.New(
+				"model stream sent a chunk that cannot be accumulated")
+		}
+		if len(chunk.Choices) > 0 {
+			if delta := chunk.Choices[0].Delta.Content; delta != "" {
+				reply.WriteString(delta)
+				s.Say(delta)
+			}
+			for _, tc := range chunk.Choices[0].Delta.ToolCalls {
+				if raw := tc.JSON.ExtraFields["extra_content"].Raw(); raw != "" {
+					signatures[int(tc.Index)] = raw
+				}
+			}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return &acc, nil, err
+	}
+	return &acc, signatures, nil
+}
+
+// echoThoughtSignatures puts back on the assistant message the thought
+// signature each of its tool calls was streamed with (streamCompletion).
+func echoThoughtSignatures(
+	a *openai.ChatCompletionAssistantMessageParam, signatures map[int]string,
+) {
+	if a == nil {
+		return
+	}
+	for i := range a.ToolCalls {
+		raw, ok := signatures[i]
+		if !ok {
+			continue
+		}
+		if f := a.ToolCalls[i].OfFunction; f != nil {
+			f.SetExtraFields(map[string]any{
+				"extra_content": json.RawMessage(raw),
+			})
+		}
+	}
+}
+
+// runToolCalls runs one response's tool calls in order and appends the
+// tool message answering each to messages. A call runs on ctx; turnCtx,
+// the turn's deadline, only decides whether the next one may start.
+func runToolCalls(
+	ctx, turnCtx context.Context,
+	calls []openai.ChatCompletionMessageToolCallUnion,
+	messages []openai.ChatCompletionMessageParamUnion,
+	s Surface,
+) ([]openai.ChatCompletionMessageParamUnion, error) {
+	for i, tc := range calls {
+		// The turn fails here, and a surface keeps none of its messages,
+		// so the tool calls left unanswered reach no later request.
+		if err := turnCtx.Err(); err != nil {
+			return nil, fmt.Errorf("turn ended before tool %s: %w",
+				tc.Function.Name, err)
+		}
+		// Every tool call id needs its tool message, so the excess is
+		// answered with an error rather than dropped.
+		if i >= maxToolCallsPerIteration {
+			messages = append(messages, openai.ToolMessage(
+				"ERROR: too many tool calls at once; make at most "+
+					strconv.Itoa(maxToolCallsPerIteration)+
+					" per step", tc.ID))
+			continue
+		}
+		input := map[string]any{}
+		if args := tc.Function.Arguments; args != "" {
+			if err := json.Unmarshal([]byte(args), &input); err != nil {
+				messages = append(messages, openai.ToolMessage(
+					"ERROR: invalid tool arguments", tc.ID))
+				continue
+			}
+		}
+		text, err := s.Run(ctx, tc.Function.Name, input)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: %w", tc.Function.Name, err)
+		}
+		messages = append(messages, openai.ToolMessage(text, tc.ID))
+	}
+	return messages, nil
+}

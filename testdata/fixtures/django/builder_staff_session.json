@@ -1,0 +1,8 @@
+{
+  "expiresAt": "2026-11-29T18:00:00+02:00",
+  "staff": {
+    "id": 12,
+    "name": "Alice Owner",
+    "role": "owner"
+  }
+}

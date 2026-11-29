@@ -4,6 +4,7 @@ paths:
   - "internal/mcpsrv/**"
   - "internal/adminmcp/**"
   - "internal/chat/bridge.go"
+  - "internal/modelloop/bridge.go"
 ---
 
 # MCP tools (`internal/mcptool`, and every tool on /mcp, the chat and /mcp/admin)

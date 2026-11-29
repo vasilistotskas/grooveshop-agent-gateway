@@ -99,6 +99,9 @@ const (
 	// CodePaymentLinkFailed: the order exists and awaits a payment page
 	// that could not be opened.
 	CodePaymentLinkFailed = "payment_link_failed"
+	// CodeOutsideSelection: the page editor's assistant wrote outside the
+	// section or block the person selected.
+	CodeOutsideSelection = "outside_selection"
 )
 
 // UnavailableRetryAfter is the wait, in seconds, an unavailable answer
@@ -137,7 +140,7 @@ var gatewayCodes = []string{
 	CodeInvalid, CodeUnavailable, CodeMissing, CodeCheckoutClosed,
 	CodeUnsupported,
 	CodeOutOfStock, CodeOrderPlaced, CodeOrderOutcomeUnknown,
-	CodePaymentLinkFailed,
+	CodePaymentLinkFailed, CodeOutsideSelection,
 }
 
 // KeyServer is the log key naming which surface served a call, with one
@@ -149,6 +152,9 @@ const (
 	ServerMCP   = "mcp"
 	ServerChat  = "chat"
 	ServerAdmin = "mcp_admin"
+	// ServerBuilderAssistant is the page editor's assistant, which runs
+	// /mcp/admin's page tools on a copy of the edited page.
+	ServerBuilderAssistant = "builder_assistant"
 )
 
 // A call's outcome, beside the ToolError codes.

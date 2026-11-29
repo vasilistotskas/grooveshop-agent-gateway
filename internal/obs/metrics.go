@@ -51,8 +51,8 @@ func NewMetrics() *Metrics {
 		}, []string{"result"}),
 		ToolCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_tool_calls_total",
-			Help: "MCP tool calls by server (mcp, chat, mcp_admin), tool " +
-				"and outcome.",
+			Help: "MCP tool calls by server (mcp, chat, mcp_admin, " +
+				"builder_assistant), tool and outcome.",
 		}, []string{"server", "tool", "outcome"}),
 		OrderWebhooks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_order_webhooks_total",

@@ -63,6 +63,7 @@ func TestChatMonthlyAIBudgetReportsUsageAndRefusesOnceExhausted(t *testing.T) {
 				"monthTokens":        0,
 				"monthlyTokenBudget": 1000,
 				"exhausted":          ex,
+				"resetsAt":           "2026-12-01T00:00:00+02:00",
 			})
 		case http.MethodPost:
 			var rep django.AIUsageReport
@@ -75,6 +76,7 @@ func TestChatMonthlyAIBudgetReportsUsageAndRefusesOnceExhausted(t *testing.T) {
 				"monthTokens":        rep.InputTokens + rep.OutputTokens,
 				"monthlyTokenBudget": 1000,
 				"exhausted":          true,
+				"resetsAt":           "2026-12-01T00:00:00+02:00",
 			})
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)

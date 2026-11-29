@@ -114,7 +114,7 @@ func TestBuilderTypedErrors(t *testing.T) {
 		c := New(srv.URL+"/api/v1", "api.example.test", "secret",
 			2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
 		_, err := c.SaveBuilderDraft(t.Context(), "shop.example.test", "el",
-			"tok", "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
+			Bearer("tok"), "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
 
 		require.ErrorIs(t, err, ErrConflict)
 		conflict, ok := errors.AsType[*BuilderRevisionConflict](err)
@@ -137,7 +137,7 @@ func TestBuilderTypedErrors(t *testing.T) {
 		c := New(srv.URL+"/api/v1", "api.example.test", "secret",
 			2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
 		_, err := c.SaveBuilderDraft(t.Context(), "shop.example.test", "el",
-			"tok", "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
+			Bearer("tok"), "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
 
 		require.ErrorIs(t, err, ErrValidation)
 		inv, ok := errors.AsType[*BuilderDocumentInvalid](err)
@@ -159,11 +159,40 @@ func TestBuilderTypedErrors(t *testing.T) {
 		c := New(srv.URL+"/api/v1", "api.example.test", "secret",
 			2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
 		_, err := c.SaveBuilderDraft(t.Context(), "shop.example.test", "el",
-			"tok", "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
+			Bearer("tok"), "page:about", 7, BuilderDraftWrite{Draft: json.RawMessage(`{}`)})
 
 		require.ErrorIs(t, err, ErrForbidden)
 		apiErr, ok := errors.AsType[*APIError](err)
 		require.True(t, ok)
 		assert.Equal(t, CodeAgentCannotPublish, apiErr.Code)
 	})
+}
+
+func TestDecodeBuilderStaffSession(t *testing.T) {
+	s := decodeFixture[BuilderStaffSession](t, "builder_staff_session.json")
+	assert.Equal(t, int64(12), s.Staff.ID)
+	assert.Equal(t, "owner", s.Staff.Role)
+}
+
+// A builder call carries the credential in the scheme it was given: an
+// editor's session as StaffBearer, an AI app's token as Bearer.
+func TestBuilderCallsSendTheCredentialsScheme(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(fixture(t, "builder_staff_session.json"))
+	}))
+	t.Cleanup(srv.Close)
+	c := New(srv.URL+"/api/v1", "api.example.test", "secret",
+		2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
+
+	_, err := c.BuilderStaffSession(t.Context(), "shop.example.test", "el",
+		StaffBearer("sess-1"))
+	require.NoError(t, err)
+	_, err = c.BuilderStaffSession(t.Context(), "shop.example.test", "el",
+		Bearer("app-1"))
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"StaffBearer sess-1", "Bearer app-1"}, got)
 }

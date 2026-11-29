@@ -1,0 +1,153 @@
+package modelloop
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+// recording is a Surface that records the tools it was asked to run.
+type recording struct{ ran []string }
+
+func (r *recording) Say(string) {}
+
+func (r *recording) Run(
+	_ context.Context, name string, _ map[string]any,
+) (string, error) {
+	r.ran = append(r.ran, name)
+	return "ok", nil
+}
+
+// toolCallEnding streams one tool call ending with finish ("" for a
+// stream that ends with no finish reason), with usage.
+func toolCallEnding(finish string) string {
+	reason := "null"
+	if finish != "" {
+		reason = `"` + finish + `"`
+	}
+	return `data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[{"index":0,"delta":{"role":"assistant",` +
+		`"tool_calls":[{"index":0,"id":"call_1","type":"function",` +
+		`"function":{"name":"remove_section","arguments":"{}"}}]},` +
+		`"finish_reason":null}]}` + "\n\n" +
+		`data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[{"index":0,"delta":{},"finish_reason":` +
+		reason + `}]}` + "\n\n" +
+		`data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[],"usage":{"prompt_tokens":5,` +
+		`"completion_tokens":2,"total_tokens":7}}` + "\n\n" +
+		"data: [DONE]\n\n"
+}
+
+const textReply = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{"role":` +
+	`"assistant","content":"Done."},"finish_reason":"stop"}]}` + "\n\n" +
+	"data: [DONE]\n\n"
+
+// A response's tool calls run only when it finished as one: tool_calls,
+// or stop as Gemini sends it. One cut by its token cap, a content filter
+// or a stream with no finish runs none, fails the turn and still reports
+// its usage.
+func TestToolCallsOfACutResponseDoNotRun(t *testing.T) {
+	for _, c := range []struct {
+		finish string
+		runs   bool
+	}{
+		{"tool_calls", true}, {"stop", true},
+		{"length", false}, {"content_filter", false}, {"", false},
+	} {
+		t.Run(c.finish, func(t *testing.T) {
+			var calls atomic.Int32
+			client := ai.New(true, option.WithHTTPClient(&http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					body := textReply
+					if calls.Add(1) == 1 {
+						body = toolCallEnding(c.finish)
+					}
+					return &http.Response{StatusCode: http.StatusOK,
+						Header: http.Header{"Content-Type": {"text/event-stream"}},
+						Body:   io.NopCloser(strings.NewReader(body))}, nil
+				})}))
+			s := &recording{}
+			res, err := Run(t.Context(), client, Params{
+				Profile: &django.AIProfile{Provider: "openai",
+					BaseURL: "https://api.openai.com/v1/", Model: "m",
+					APIKey: "sk-test"},
+				Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				MaxIterations: 3, MaxTokens: 100, Timeout: 5 * time.Second,
+			}, s)
+			assert.Equal(t, int64(5), res.Usage.PromptTokens)
+			if c.runs {
+				require.NoError(t, err)
+				assert.Equal(t, []string{"remove_section"}, s.ran)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, s.ran)
+			assert.Equal(t, int32(1), calls.Load())
+		})
+	}
+}
+
+// wordsAndToolCallEnding streams words and a tool call ending with
+// finish.
+func wordsAndToolCallEnding(finish string) string {
+	return `data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[{"index":0,"delta":{"role":"assistant",` +
+		`"content":"Partial"},"finish_reason":null}]}` + "\n\n" +
+		toolCallEnding(finish)
+}
+
+// On the last iteration a tool call is never run, and a response cut
+// short there fails the turn rather than answer its cut words.
+func TestACutLastResponseFailsTheTurn(t *testing.T) {
+	for _, c := range []struct {
+		finish string
+		ok     bool
+	}{{"stop", true}, {"tool_calls", true}, {"length", false}} {
+		t.Run(c.finish, func(t *testing.T) {
+			client := ai.New(true, option.WithHTTPClient(&http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK,
+						Header: http.Header{"Content-Type": {"text/event-stream"}},
+						Body: io.NopCloser(strings.NewReader(
+							wordsAndToolCallEnding(c.finish)))}, nil
+				})}))
+			s := &recording{}
+			res, err := Run(t.Context(), client, Params{
+				Profile: &django.AIProfile{Provider: "openai",
+					BaseURL: "https://api.openai.com/v1/", Model: "m",
+					APIKey: "sk-test"},
+				Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				MaxIterations: 1, MaxTokens: 100, Timeout: 5 * time.Second,
+			}, s)
+			assert.Empty(t, s.ran, "no tool runs on the last iteration")
+			assert.Equal(t, int64(5), res.Usage.PromptTokens)
+			if c.ok {
+				require.NoError(t, err)
+				assert.Equal(t, "Partial", res.Text)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, res.Text)
+		})
+	}
+}

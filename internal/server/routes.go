@@ -1,5 +1,6 @@
 // Package server assembles the HTTP mux and middleware chain. Every route
-// group (MCP, UCP, ACP, feeds, chat, internal events) registers here;
+// group (MCP, UCP, ACP, feeds, chat, the editor's assistant, internal
+// events) registers here;
 // tenant-scoped groups wrap their handlers with the tenant middleware
 // INSIDE routing so route patterns stay visible to metrics.
 package server
@@ -17,6 +18,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/acp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/adminmcp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/builderassistant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/chat"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
@@ -41,9 +43,10 @@ type Deps struct {
 	Resolver *tenant.Resolver
 	Version  string
 
-	// ChatOpts are extra chat-model client options; the e2e suite
-	// injects a fake API base URL here.
-	ChatOpts []option.RequestOption
+	// AIOpts are extra model client options for the AI surfaces (the
+	// chat, the page editor's assistant); the e2e suite injects a fake
+	// API base URL here.
+	AIOpts []option.RequestOption
 
 	// Keys serves the per-schema signing keys that sign UCP order
 	// webhooks and publish in each tenant's profile.
@@ -220,12 +223,12 @@ func New(d Deps) http.Handler {
 	chatSvc := chat.New(d.Cfg,
 		mcpsrv.NewChatServer(mcpDeps),
 		chat.NewStore(d.Redis, d.Cfg.ConversationTTL, d.Cfg.ChatMaxTurns),
-		chat.NewQuota(d.Redis,
+		ai.NewQuota(d.Redis, ai.FeatureChat, chat.QuotaCaller,
 			d.Cfg.ChatStoreTurnsPerHour, d.Cfg.ChatVisitorTurnsPerDay),
 		aiBudget,
 		d.Log,
 		d.Metrics,
-		d.ChatOpts...,
+		d.AIOpts...,
 	)
 	// The chat surface pays per token — it gets its own, stricter
 	// per-(host, client) limiter on top of the global one. Whether chat is
@@ -237,6 +240,23 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /chat",
 		tenantSecretsMW(tenant.RequireAgentCommerce(
 			chatLimiter.Middleware()(chatSvc.Handler()))))
+
+	// The page editor's assistant: the storefront's server calls it for a
+	// person signed in to the store's editor, in the cluster (no public
+	// route leads here). Its gate is the store's AI profile and the
+	// editor's session, not agent commerce or staff AI access: this is
+	// the store's own editor, not an outside AI app.
+	assistant := builderassistant.New(d.Cfg, d.Django,
+		adminmcp.NewEditor(adminmcp.Deps{
+			Django: d.Django, Log: d.Log, Metrics: d.Metrics,
+			Version: d.Version,
+		}),
+		ai.NewQuota(d.Redis, ai.FeatureBuilder, builderassistant.QuotaCaller,
+			d.Cfg.BuilderAssistantStoreTurnsPerHour,
+			d.Cfg.BuilderAssistantStaffTurnsPerDay),
+		aiBudget, d.Log, d.Metrics, d.AIOpts...)
+	mux.Handle("POST "+builderassistant.Path,
+		tenantSecretsMW(assistant.Handler()))
 
 	limiter := httpmw.NewRateLimiter(
 		d.Cfg.RateLimitPerMin, d.Cfg.RateLimitBurst, d.Metrics,
@@ -259,7 +279,7 @@ func withGlobalChain(
 	// Outside Metrics: it hands the mux a new request, whose r.Pattern
 	// Metrics would not see.
 	h = django.RelayCaller(h)
-	h = exceptInternal(limiter.Middleware(), h)
+	h = exceptInCluster(limiter.Middleware(), h)
 	h = httpmw.Logging(log)(h)
 	h = httpmw.RequestID()(h)
 	return surfaceErrors(h)
@@ -325,17 +345,28 @@ func (a *muxAnswer) WriteHeader(status int) { a.status = status }
 
 func (a *muxAnswer) Write(b []byte) (int, error) { return len(b), nil }
 
-// exceptInternal applies mw to every route but /internal/*. Those are
-// Django's own workers pushing over the cluster Service (no ingress
-// routes them) and authenticated by the shared secret; a per-client bucket
-// would throttle a burst of events from one Celery pod, and Django's
-// outbox would wait out its backoff after each 429.
-func exceptInternal(
+// exceptInCluster applies mw to every route but those only callers in
+// the cluster have a reason to call: /internal/*, Django's own workers
+// pushing over the cluster Service, authenticated by the shared secret,
+// and the page editor's assistant, which the storefront's server calls.
+// The one public ingress whose prefix reaches them is the payments host
+// (every path there comes to the gateway, for the handler documents under
+// their version paths), and it is no store: the tenant middleware refuses
+// the assistant there with the unknown store's 404 before any handler
+// runs, and /internal/* still needs the shared secret. Both callers' pods
+// stand for every caller behind them, so a per-client bucket would lump
+// them together: it would throttle a burst of events from one Celery pod,
+// and Django's outbox would wait out its backoff after each 429, and
+// every editor of every store on one storefront pod would share one
+// bucket. The assistant is bounded by its own turn quota per store and
+// per staff member instead.
+func exceptInCluster(
 	mw func(http.Handler) http.Handler, next http.Handler,
 ) http.Handler {
 	limited := mw(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/internal/") {
+		if strings.HasPrefix(r.URL.Path, "/internal/") ||
+			r.URL.Path == builderassistant.Path {
 			next.ServeHTTP(w, r)
 			return
 		}

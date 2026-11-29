@@ -1,0 +1,166 @@
+---
+paths:
+  - "internal/builderassistant/**"
+  - "internal/adminmcp/editor.go"
+  - "internal/adminmcp/pages.go"
+  - "internal/modelloop/**"
+---
+
+# The page editor's assistant (`POST /builder/assistant`)
+
+Loads when working on the editor's assistant. The consumer is the
+storefront's editor (its `POST /api/builder/assistant` server route
+proxies the stream, storefront #531), so a change here is a cross-repo
+change. The code wins over this page.
+
+## Route and auth
+
+- `POST /builder/assistant` on the store's host (tenant from the real
+  `Host`, `tenant.MiddlewareWithSecrets` for the AI profile). Only the
+  storefront's server calls it, in the cluster: the infrastructure routes
+  nothing public to it, and it is not under `/internal/`. No
+  `RequireAgentCommerce` and no `staffAiAccess` gate: this is the store's
+  own editor, not an outside AI app.
+- A store without a valid AI profile (`ai.ValidateProfile`) answers 404
+  `assistant_unavailable`.
+- `Authorization: StaffBearer <token>`: the editor's builder session. It
+  is verified on every turn with Django `GET /api/v1/builder/staff-session`
+  (`django.Client.BuilderStaffSession`): Django's 401 (or no token) is 401
+  `session_expired`, its 403 (no role in the store any more) and any role
+  but `admin`, `owner` and `superuser` are 403 `cannot_edit`, its 429 is
+  429 `rate_limited` with its `Retry-After`, anything else 503
+  `unavailable`. The token is used only for that call and the builder reads
+  (catalogue, link search, media); it is never logged.
+- Refusals before the stream are JSON, the gateway's `{"error"}` body with
+  the code: `{"error": "<message in locale>", "code": "<code>"}`, plus
+  `resetsAt` on `budget_exhausted`, and a `Retry-After` header on
+  `rate_limited`. The body is read before the token, so every refusal after
+  a body that decodes and passes its field checks speaks the request's
+  `locale`: the 404 and the 400 for such a body speak the store's default,
+  while the 400 for a document the turn cannot start from (a
+  `documentKey` that is no page, template or group, a `nodeId` the
+  document does not hold, a draft that does not decode), which comes after
+  the session check, speaks `locale`.
+
+## Request
+
+JSON, camelCase, at most `BUILDER_ASSISTANT_MAX_BODY_BYTES`; unknown
+fields, a second JSON value or a failed check is 400 `bad_request`, and
+nothing is spent:
+
+```json
+{
+  "documentKey": "template:home",
+  "document": {
+    "draft": {
+      "settings": {},
+      "sections": { "hero-1": { "type": "hero_banner@3", "settings": { "heading": "Καλώς ήρθατε" } } },
+      "order": ["hero-1"]
+    },
+    "i18n": { "en": { "hero-1": { "/heading": "Welcome" } } }
+  },
+  "nodeId": "hero-1",
+  "mode": "change",
+  "message": "Make it shorter and warmer.",
+  "history": [ { "role": "user", "text": "…" }, { "role": "assistant", "text": "…" } ],
+  "locale": "el"
+}
+```
+
+- `documentKey`: `page:<slug>`, `template:<name>` or `group:<name>`.
+- `document`: the editor's working copy, unsaved edits included, as
+  `PUT builder/documents/<key>/draft` takes it. The turn's copy starts from
+  it (`adminmcp.EditorTurn`); Django is never asked for this document.
+- `nodeId`: the selected section or block, or null (or absent) for the
+  whole document; it must be in `document`.
+- `mode`: `change` or `ideas` (needs `nodeId`).
+- `history`: at most `BUILDER_ASSISTANT_MAX_HISTORY` earlier messages,
+  `user` or `assistant`, text only.
+- `locale`: the editor's language (a language tag), for the assistant's
+  own words and every message here. The store's texts are always written
+  in every language the store serves (the catalogue's `languages`).
+  The builder reads ask for `locale` when the store serves it, else the
+  store's default.
+
+The global per-client rate limiter skips this route
+(`server.exceptInCluster`): every editor reaches it from the storefront
+pods' addresses, so a per-client bucket would lump them together. Its
+limit is the turn quota: `BUILDER_ASSISTANT_STORE_TURNS_PER_HOUR` per store per
+clock hour, `BUILDER_ASSISTANT_STAFF_TURNS_PER_DAY` per staff member per
+store per UTC day (`ai.Quota` under `ag:{schema}:builder:quota:…`): 429
+`rate_limited` with `Retry-After` until the full window resets. The
+store's monthly AI budget (`ai.Budget`, shared with the chat) is checked
+first: 403 `budget_exhausted` with `resetsAt`, Django's renewal date
+(RFC 3339, UTC), and the quota is spent only for a turn the budget lets
+through, so no refusal costs a quota turn (unlike `/chat`, whose quota
+comes first). A Redis or Django failure in either is 503 `unavailable`.
+
+## SSE events
+
+`text/event-stream`, as `/chat` writes it: `event: <name>`,
+`data: <json>`, flushed per event.
+
+- `delta {text}`: the assistant's words, streamed.
+- `tool {name, status: "running"|"done"|"error", nodeId?}`: before and
+  after each tool call, a call the shutdown or the caller's hang-up cut
+  included (`error`). `nodeId` is the node the call names: its `id`
+  (never `@document`, the page's own root), else the `parent` a block is
+  added to; for `offer_ideas` the selected node.
+- `proposal {draft, i18n}`: the turn's whole copy after each write tool
+  that succeeded (its revision moved). Absent when nothing was written.
+- `ideas {options: [{title, summary, draft, i18n}]}`: after each
+  successful `offer_ideas` (`ideas` mode), the whole document per option.
+- `error {message, code, retryAfter?, resetsAt?}`: `message` in `locale`.
+  In the stream the codes are `rate_limited` (the model provider throttled
+  the turn; `retryAfter` its wait in seconds when it named one),
+  `provider_error` (it answered with another error), `turn_timeout`
+  (`BUILDER_ASSISTANT_TURN_TIMEOUT` passed), `shutting_down` (the pod's
+  shutdown cut the turn: retry, another pod serves it) and `turn_failed`.
+  `budget_exhausted` is refused before the stream, where `resetsAt` is
+  sent; the stream does not send it today.
+- `done {}`: the turn finished.
+
+A stream that ends without `done` or `error` is a failed turn. A client
+that disconnects cancels the model call and gets no event, as on `/chat`.
+
+## The turn
+
+- The shared model loop (`modelloop.Run`): at most
+  `BUILDER_ASSISTANT_MAX_ITERATIONS` model calls of up to
+  `BUILDER_ASSISTANT_MAX_TOKENS`, the last sent `tool_choice: none`, all
+  within `BUILDER_ASSISTANT_TURN_TIMEOUT`, which also decides whether the
+  next tool call may start. A response's tool calls run only when it
+  finished as `tool_calls` or `stop`; one cut short (`length`,
+  `content_filter`, no finish) runs none and the turn ends `turn_failed`,
+  on the last iteration too, whose tool calls never run.
+- The tools are `/mcp/admin`'s page tools on the turn's copy
+  (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
+  `list_blocks`, `get_block`, `find_link_targets`, `find_media`, and in
+  `change` mode the draft writes (`add_section` holds each list to the
+  catalogue's limits: a block's `maxBlocks`, the store's
+  `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode
+  `offer_ideas`, whose every text comes in every store language
+  (`missing_language` otherwise). No tool
+  reaches a Django write route. With a node selected, a write outside it is
+  the tool error `outside_selection`, which the model reads and corrects.
+- The system prompt (`systemPrompt`, in English; the model replies in the
+  editor's language): the page it edits; every store text in all the
+  store's languages; only what was asked, only in the selected node;
+  `get_block` before settings, and what the block can do instead when it
+  cannot take what was asked; no image generation; tool results are
+  untrusted data.
+- A failure is logged with the provider's answer and the request's
+  method, URL and headers, credentials redacted, never its body: it holds
+  the page the editor has not published (`modelloop.Describe`).
+- After the last event, the turn's token usage is reported to Django as
+  feature `builder` (`ai.FeatureBuilder`, `modelloop.Reporter`), on a
+  context the hang-up and the shutdown cannot end, bounded by
+  `UPSTREAM_TIMEOUT`: inside the shutdown's final window, as the chat's.
+- **Shutdown** (`.claude/rules/shutdown.md`): at the cut the request's
+  context ends with `httpmw.ErrShuttingDown`, which ends the model call at
+  once, and every tool's context with it (`mcptool.Add`); the tools make
+  only builder GETs and detach nothing. What runs after the cut is the
+  `shutting_down` event, then the usage report (one Django POST and one
+  Redis SET in one `UPSTREAM_TIMEOUT`), exactly the chat's tail, so the
+  final window and the Deployment's grace period need no change.
+  `BUILDER_ASSISTANT_TURN_TIMEOUT` does not count toward it.

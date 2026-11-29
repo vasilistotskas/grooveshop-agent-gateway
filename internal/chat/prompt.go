@@ -3,10 +3,8 @@ package chat
 import (
 	"fmt"
 
-	"golang.org/x/text/language"
-	"golang.org/x/text/language/display"
-
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // systemPrompt scopes the assistant to shopping for this tenant. lang is
@@ -67,19 +65,5 @@ Buying flow:
 
 %s`,
 		store, t.Domain, reviews, t.DefaultCurrency,
-		languageName(lang), lang, coupons, cartLine)
-}
-
-// languageName is lang's English name ("el" → "Greek"), which a model
-// follows more reliably than a bare code; the code itself when the
-// name is unknown.
-func languageName(lang string) string {
-	tag, err := language.Parse(lang)
-	if err != nil {
-		return lang
-	}
-	if name := display.English.Languages().Name(tag); name != "" {
-		return name
-	}
-	return lang
+		text.LanguageName(lang), lang, coupons, cartLine)
 }
