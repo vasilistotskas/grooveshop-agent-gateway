@@ -50,7 +50,7 @@ func (a *assistantDjango) handler(t *testing.T) http.Handler {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"expiresAt": "2026-11-29T18:00:00Z",
 				"staff": map[string]any{"id": 12, "name": "Alice",
-					"role": "owner", "mayChangeAiProfile": true},
+					"role": "owner"},
 			})
 		case "GET /api/v1/builder/catalogue":
 			_, _ = w.Write(catalogue)

@@ -3,7 +3,6 @@
   "staff": {
     "id": 12,
     "name": "Alice Owner",
-    "role": "owner",
-    "mayChangeAiProfile": true
+    "role": "owner"
   }
 }

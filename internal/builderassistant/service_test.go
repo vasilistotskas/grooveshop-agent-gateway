@@ -92,7 +92,7 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"expiresAt": "2026-11-29T18:00:00Z",
 					"staff": map[string]any{"id": 12, "name": "Alice",
-						"role": role, "mayChangeAiProfile": true},
+						"role": role},
 				})
 			}
 		case "GET /api/v1/builder/catalogue":
