@@ -220,7 +220,7 @@ func New(d Deps) http.Handler {
 	chatSvc := chat.New(d.Cfg,
 		mcpsrv.NewChatServer(mcpDeps),
 		chat.NewStore(d.Redis, d.Cfg.ConversationTTL, d.Cfg.ChatMaxTurns),
-		chat.NewQuota(d.Redis,
+		ai.NewQuota(d.Redis, ai.FeatureChat, chat.QuotaCaller,
 			d.Cfg.ChatStoreTurnsPerHour, d.Cfg.ChatVisitorTurnsPerDay),
 		aiBudget,
 		d.Log,

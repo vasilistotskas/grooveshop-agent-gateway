@@ -158,7 +158,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 				svc := New(cfg,
 					mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 					NewStore(rdb, time.Hour, 10),
-					NewQuota(rdb, 100, 100),
+					ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 					budget, log, obs.NewMetrics(),
 					option.WithHTTPClient(&http.Client{
 						Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -205,7 +205,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 		svc := New(cfg,
 			mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 			NewStore(rdb, time.Hour, 10),
-			NewQuota(rdb, 100, 100),
+			ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 			budget, log, obs.NewMetrics(),
 			option.WithHTTPClient(&http.Client{
 				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -262,7 +262,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 		svc := New(cfg,
 			mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 			NewStore(rdb, time.Hour, 10),
-			NewQuota(rdb, 100, 100),
+			ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 			budget, log, metrics,
 			option.WithHTTPClient(&http.Client{
 				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {

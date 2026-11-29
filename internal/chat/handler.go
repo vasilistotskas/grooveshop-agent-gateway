@@ -19,11 +19,15 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
+// QuotaCaller is what the chat's turn quota counts a visitor under
+// (ai.Quota): httpmw.ClientBucket, the client's IPv4 address or IPv6 /64.
+const QuotaCaller = "visitor"
+
 type Service struct {
 	cfg    config.Config
 	server *mcp.Server
 	store  *Store
-	quota  *Quota
+	quota  *ai.Quota
 	budget *ai.Budget
 	// ai shares one HTTP connection pool across tenants while configuring
 	// each call with the store's own provider base URL, model and API key
@@ -38,7 +42,7 @@ type Service struct {
 // passed to the AI client (tests inject option.WithBaseURL or a custom
 // HTTP client).
 func New(
-	cfg config.Config, server *mcp.Server, store *Store, quota *Quota,
+	cfg config.Config, server *mcp.Server, store *Store, quota *ai.Quota,
 	budget *ai.Budget, log *slog.Logger, metrics *obs.Metrics,
 	opts ...option.RequestOption,
 ) *Service {
@@ -111,7 +115,8 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if retryAfter > 0 {
 		s.log.InfoContext(r.Context(), "chat turn refused by quota")
-		w.Header().Set("Retry-After", strconv.Itoa(seconds(retryAfter)))
+		w.Header().Set("Retry-After",
+			strconv.Itoa(httpmw.RetryAfterSeconds(retryAfter)))
 		fail(http.StatusTooManyRequests, msgRateLimited)
 		return
 	}

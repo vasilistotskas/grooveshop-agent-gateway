@@ -81,8 +81,8 @@ detail is in the rule that loads with its files.
 ```text
 cmd/gateway    cmd/ucp-sign                  wiring and serve; sign as a platform
 internal/server                              mux assembly, /internal/* routes
-chat → mcpsrv, ai    adminmcp    acp    feeds    the surfaces
-ucp                                          profile, negotiation, webhooks, keys
+chat → mcpsrv, modelloop    adminmcp    acp    feeds    the surfaces
+ucp    modelloop → ai                        UCP; the AI surfaces' model loop
 checkout    identity → mcptool               sessions; bearers; tool answers
 tenant                                       resolver and middleware
 django                                       the typed Django client
@@ -97,7 +97,8 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/server` | Mux assembly; new route groups register here | `httpmw-obs.md`, `acp.md` |
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
 | `internal/adminmcp` | `/mcp/admin`, the store's own team (reads + page-builder draft writes, never publishes) | `adminmcp.md` |
-| `internal/ai` | Shared OpenAI-compatible model client and per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | |
+| `internal/ai` | Shared OpenAI-compatible model client, per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`) and the Redis turn quota of each AI surface (`Quota`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | `chat-sse-contract.md` |
+| `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), a provider failure's reading (`LogFailure`) | `chat-sse-contract.md` |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |

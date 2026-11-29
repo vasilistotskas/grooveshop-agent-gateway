@@ -1,10 +1,9 @@
-package chat
+package modelloop
 
 import (
 	"fmt"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/ssestream"
@@ -62,10 +61,4 @@ func TestProviderErrorOf(t *testing.T) {
 
 	_, ok = providerErrorOf(fmt.Errorf("chat: %w", http.ErrHandlerTimeout))
 	assert.False(t, ok)
-}
-
-func TestSecondsRoundsUp(t *testing.T) {
-	assert.Equal(t, 1, seconds(10*time.Millisecond))
-	assert.Equal(t, 60, seconds(time.Minute))
-	assert.Equal(t, 61, seconds(time.Minute+time.Millisecond))
 }
