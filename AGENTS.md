@@ -100,7 +100,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
 | `internal/adminmcp` | `/mcp/admin`, the store's own team (reads + page-builder draft writes, never publishes); the same page tools on a turn's copy for the editor's assistant (`Editor`) | `adminmcp.md` |
 | `internal/ai` | Shared OpenAI-compatible model client, per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`) and the Redis turn quota of each AI surface (`Quota`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | `chat-sse-contract.md` |
-| `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), a provider failure's reading (`LogFailure`) | `chat-sse-contract.md` |
+| `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), a provider failure's reading (`Describe`) and the usage report (`Reporter`) | `chat-sse-contract.md` |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
 | `internal/builderassistant` | `/builder/assistant`, the page editor's AI assistant (SSE) | `builder-assistant-sse.md`, `adminmcp.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |
