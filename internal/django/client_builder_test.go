@@ -93,6 +93,13 @@ func TestDecodeBuilderMedia(t *testing.T) {
 	assert.Equal(t, "Hero image", a.Alt["en"])
 }
 
+func TestDecodeBuilderPreviewLink(t *testing.T) {
+	created := decodeFixture[BuilderPreviewLinkCreated](t, "builder_preview_link.json")
+	assert.Equal(t, int64(9), created.ID)
+	assert.Equal(t, "prev-tok", created.Token)
+	assert.Equal(t, "2026-11-28T11:15:00Z", created.ExpiresAt)
+}
+
 func TestBuilderTypedErrors(t *testing.T) {
 	t.Run("revision_conflict", func(t *testing.T) {
 		body := fixture(t, "builder_revision_conflict.json")
