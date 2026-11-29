@@ -1,0 +1,25 @@
+{
+  "count": 2,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "key": "page:about",
+      "kind": "page",
+      "draftRevision": 7,
+      "updatedAt": "2026-11-28T10:15:00Z",
+      "updatedBy": {"id": 1, "name": "Alice Owner"},
+      "publishedVersion": 3,
+      "hasUnpublishedChanges": true
+    },
+    {
+      "key": "theme",
+      "kind": "theme",
+      "draftRevision": 2,
+      "updatedAt": "2026-11-27T09:00:00Z",
+      "updatedBy": null,
+      "publishedVersion": 1,
+      "hasUnpublishedChanges": false
+    }
+  ]
+}

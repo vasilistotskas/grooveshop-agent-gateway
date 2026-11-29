@@ -35,7 +35,7 @@ func ResourceMetadataHandler(connectHost string) http.Handler {
 			Resource:               Resource(t),
 			AuthorizationServers:   []string{issuer},
 			BearerMethodsSupported: []string{"header"},
-			ScopesSupported:        ReadScopes,
+			ScopesSupported:        Scopes,
 			ResourceName:           identityFor(t).Title,
 		}
 		w.Header().Set("Content-Type", "application/json")

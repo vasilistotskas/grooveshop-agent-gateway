@@ -1,0 +1,14 @@
+{
+  "id": 9,
+  "token": "prev-tok",
+  "documents": [
+    "page:about"
+  ],
+  "note": "",
+  "createdBy": {
+    "id": 1,
+    "name": "Alice Owner"
+  },
+  "createdAt": "2026-11-28T10:15:00Z",
+  "expiresAt": "2026-11-28T11:15:00Z"
+}

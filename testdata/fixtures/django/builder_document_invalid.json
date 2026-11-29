@@ -1,0 +1,12 @@
+{
+  "detail": "Document is invalid.",
+  "code": "invalid_document",
+  "errors": [
+    {
+      "document": "page:about",
+      "path": "/sections/hero_1/settings/heading",
+      "code": "invalid_settings",
+      "message": "Must be a string."
+    }
+  ]
+}

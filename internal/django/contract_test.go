@@ -46,18 +46,19 @@ type contractCall struct {
 	path   string // request.path: relative to djangoAPIPrefix, templated
 	// status is the success status Django documents; 0 when it documents
 	// none (the gateway then discards the body anyway).
-	status int
-	query  []contractParam
-	body   reflect.Type // nil: no request body
-	out    reflect.Type // nil: response body discarded
+	status  int
+	query   []contractParam
+	headers []contractParam
+	body    reflect.Type // nil: no request body
+	out     reflect.Type // nil: response body discarded
 	// names maps a Go type (generic arguments dropped) to the component
 	// name Django's schema.yml gives that shape, so the contract and
 	// schema.yml read alike. Types not named here are inlined.
 	names map[string]string
 }
 
-// contractParam is a query parameter; required means the call sends it
-// every time.
+// contractParam is a query or header parameter; required means the call
+// sends it every time.
 type contractParam struct {
 	name     string
 	required bool
@@ -202,6 +203,112 @@ var djangoContract = []contractCall{
 		query: []contractParam{{"limit", false}},
 		out:   reflect.TypeFor[[]StaffMessage](),
 		names: map[string]string{"StaffMessage": "StaffMessage"},
+	},
+	{
+		fn: "BuilderDocuments", method: http.MethodGet,
+		path: "/builder/documents", status: http.StatusOK,
+		query: []contractParam{
+			{"kind", false}, {"page", false}, {"pageSize", false},
+		},
+		out: reflect.TypeFor[Page[BuilderDocumentSummary]](),
+		names: map[string]string{
+			"Page":                   "PaginatedDocumentListList",
+			"BuilderDocumentSummary": "DocumentList",
+		},
+	},
+	{
+		fn: "BuilderDocument", method: http.MethodGet,
+		path: "/builder/documents/{key}", status: http.StatusOK,
+		out: reflect.TypeFor[BuilderDocumentDetail](),
+		names: map[string]string{
+			"BuilderDocumentDetail": "DocumentDetail",
+		},
+	},
+	{
+		fn: "SaveBuilderDraft", method: http.MethodPut,
+		path: "/builder/documents/{key}/draft", status: http.StatusOK,
+		headers: []contractParam{{"If-Match", true}},
+		body:    reflect.TypeFor[BuilderDraftWrite](),
+		out:     reflect.TypeFor[BuilderDocumentDetail](),
+		names: map[string]string{
+			"BuilderDraftWrite":     "DraftWriteRequest",
+			"BuilderDocumentDetail": "DocumentDetail",
+		},
+	},
+	{
+		fn: "BuilderVersions", method: http.MethodGet,
+		path: "/builder/documents/{key}/versions", status: http.StatusOK,
+		query: []contractParam{{"pageSize", false}},
+		out:   reflect.TypeFor[Page[BuilderVersion]](),
+		names: map[string]string{
+			"Page":           "PaginatedVersionListList",
+			"BuilderVersion": "VersionList",
+		},
+	},
+	{
+		fn: "RestoreBuilderVersion", method: http.MethodPost,
+		path:    "/builder/documents/{key}/versions/{number}/restore",
+		status:  http.StatusOK,
+		headers: []contractParam{{"If-Match", true}},
+		out:     reflect.TypeFor[BuilderDocumentDetail](),
+		names: map[string]string{
+			"BuilderDocumentDetail": "DocumentDetail",
+		},
+	},
+	{
+		fn: "BuilderCatalogue", method: http.MethodGet,
+		path: "/builder/catalogue", status: http.StatusOK,
+		out: reflect.TypeFor[BuilderCatalogue](),
+		names: map[string]string{
+			"BuilderCatalogue":          "BuilderCatalogue",
+			"BuilderCatalogueLimits":    "CatalogueLimits",
+			"BuilderCatalogueLanguages": "CatalogueLanguages",
+		},
+	},
+	{
+		fn: "BuilderPublishCheck", method: http.MethodPost,
+		path: "/builder/publish/check", status: http.StatusOK,
+		body: reflect.TypeFor[BuilderPublishCheckRequest](),
+		out:  reflect.TypeFor[BuilderPublishCheckResult](),
+		names: map[string]string{
+			"BuilderPublishCheckRequest": "PublishWriteRequest",
+			"BuilderPublishCheckResult":  "PublishCheck",
+			"BuilderProblem":             "PublishProblem",
+		},
+	},
+	{
+		fn: "BuilderLinkSearch", method: http.MethodGet,
+		path: "/builder/link-search", status: http.StatusOK,
+		query: []contractParam{
+			{"q", false}, {"kinds", false}, {"locale", false},
+		},
+		out: reflect.TypeFor[BuilderLinkSearchResult](),
+		names: map[string]string{
+			"BuilderLinkSearchResult": "LinkSearchResponse",
+			"BuilderLinkSearchItem":   "LinkSearchResult",
+		},
+	},
+	{
+		fn: "BuilderMedia", method: http.MethodGet,
+		path: "/builder/media", status: http.StatusOK,
+		query: []contractParam{
+			{"search", false}, {"page", false}, {"pageSize", false},
+		},
+		out: reflect.TypeFor[Page[BuilderMediaAsset]](),
+		names: map[string]string{
+			"Page":              "PaginatedAssetList",
+			"BuilderMediaAsset": "Asset",
+		},
+	},
+	{
+		fn: "CreateBuilderPreviewLink", method: http.MethodPost,
+		path: "/builder/preview-links", status: http.StatusCreated,
+		body: reflect.TypeFor[BuilderPreviewLinkCreate](),
+		out:  reflect.TypeFor[BuilderPreviewLinkCreated](),
+		names: map[string]string{
+			"BuilderPreviewLinkCreate":  "PreviewLinkWriteRequest",
+			"BuilderPreviewLinkCreated": "PreviewLinkCreated",
+		},
 	},
 	{
 		fn: "SearchProducts", method: http.MethodGet,
@@ -538,6 +645,9 @@ func buildContract(t *testing.T) []byte {
 		for _, q := range c.query {
 			params = append(params, parameter(q.name, "query", q.required))
 		}
+		for _, h := range c.headers {
+			params = append(params, parameter(h.name, "header", h.required))
+		}
 		if len(params) > 0 {
 			op["parameters"] = params
 		}
@@ -819,14 +929,18 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 			continue
 		}
 		want := observedCall{
-			method: c.method,
-			path:   c.path,
-			body:   goTypeString(c.body),
-			out:    goTypeString(c.out),
-			query:  map[string]bool{},
+			method:  c.method,
+			path:    c.path,
+			body:    goTypeString(c.body),
+			out:     goTypeString(c.out),
+			query:   map[string]bool{},
+			headers: map[string]bool{},
 		}
 		for _, q := range c.query {
 			want.query[q.name] = q.required
+		}
+		for _, h := range c.headers {
+			want.headers[h.name] = h.required
 		}
 		assert.Equalf(t, want, obs, "Client.%s: registry entry differs "+
 			"from the call in the code", c.fn)

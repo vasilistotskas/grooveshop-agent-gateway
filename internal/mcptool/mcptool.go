@@ -23,6 +23,19 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 )
 
+// Problem is one validation or publish-check issue reported by a tool
+// error (invalid or invalid_document). Message is the gateway's own
+// wording; Detail is a reason written elsewhere (the store's, or a schema
+// validator's that quotes the value it refused, which can be page copy),
+// marked untrusted. A problem carries one or the other.
+type Problem struct {
+	Page    string     `json:"page,omitempty"`
+	Path    string     `json:"path"`
+	Code    string     `json:"code"`
+	Message string     `json:"message,omitempty"`
+	Detail  *Untrusted `json:"detail,omitempty"`
+}
+
 // ToolError is a failed tool call's answer, rendered as JSON text so an
 // agent reads why the call failed and what to do, not just that it did:
 //
@@ -31,15 +44,17 @@ import (
 //     `reason`), else the gateway's own.
 //   - Detail: the store's explanation, in the store's language.
 //   - RetryAfter: seconds to wait before retrying, when known.
+//   - Problems: per-path validation issues, when the refusal carries them.
 //   - Hint: what the agent should do next.
 //
 // Only what Django wrote for a client reaches it: never a raw body, a
 // status line or a 5xx's text.
 type ToolError struct {
-	Code       string `json:"code"`
-	Detail     string `json:"detail,omitempty"`
-	RetryAfter int    `json:"retryAfterSeconds,omitempty"`
-	Hint       string `json:"hint"`
+	Code       string    `json:"code"`
+	Detail     string    `json:"detail,omitempty"`
+	RetryAfter int       `json:"retryAfterSeconds,omitempty"`
+	Problems   []Problem `json:"problems,omitempty"`
+	Hint       string    `json:"hint"`
 }
 
 func (e *ToolError) Error() string {

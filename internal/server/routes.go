@@ -141,6 +141,7 @@ func New(d Deps) http.Handler {
 			adminmcp.NewVerifier(d.Django, d.Log), d.Log)(
 			adminmcp.Handler(adminmcp.Deps{
 				Django:  d.Django,
+				Site:    site,
 				Log:     d.Log,
 				Metrics: d.Metrics,
 				ListTTL: d.Cfg.TenantCacheTTL,

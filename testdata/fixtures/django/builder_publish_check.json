@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "changed": ["page:about"],
+  "problems": [
+    {
+      "document": "page:about",
+      "path": "/sections/hero_1/settings/ctaLink",
+      "code": "reference_not_found",
+      "message": "Product 999 does not exist."
+    }
+  ]
+}

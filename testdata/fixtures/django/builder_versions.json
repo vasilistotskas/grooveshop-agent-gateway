@@ -1,0 +1,27 @@
+{
+  "count": 2,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 12,
+      "number": 4,
+      "kind": "checkpoint",
+      "restoredFrom": null,
+      "note": "",
+      "createdAt": "2026-11-28T10:15:00Z",
+      "createdBy": {"id": 1, "name": "Alice Owner"},
+      "agent": "Claude"
+    },
+    {
+      "id": 11,
+      "number": 3,
+      "kind": "publish",
+      "restoredFrom": null,
+      "note": "Initial launch",
+      "createdAt": "2026-11-27T09:00:00Z",
+      "createdBy": {"id": 1, "name": "Alice Owner"},
+      "agent": null
+    }
+  ]
+}

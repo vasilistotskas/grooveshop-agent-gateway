@@ -8,6 +8,7 @@ package storefront
 import (
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Origin is the https origin of a tenant domain.
@@ -113,6 +114,20 @@ func (l Links) Privacy() string {
 // which renders the store's published `return-policy` content page.
 func (l Links) ReturnPolicy() string {
 	return l.page("/return-policy")
+}
+
+// BuilderPreview is the share-preview page
+// (app/pages/_builder-preview/[token].vue) showing pageKey's frozen drafts
+// (a page or template slug; theme and group documents open on "home").
+func (l Links) BuilderPreview(token, pageKey string) string {
+	slug := "home"
+	if s, ok := strings.CutPrefix(pageKey, "page:"); ok && s != "" {
+		slug = s
+	} else if s, ok := strings.CutPrefix(pageKey, "template:"); ok && s != "" {
+		slug = s
+	}
+	q := url.Values{"page": {slug}}
+	return l.page("/_builder/preview/"+url.PathEscape(token)) + "?" + q.Encode()
 }
 
 // MCP is this gateway's MCP endpoint, path-routed on the tenant domain.

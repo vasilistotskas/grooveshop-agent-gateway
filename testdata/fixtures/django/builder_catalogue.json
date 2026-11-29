@@ -1,0 +1,1668 @@
+{
+  "catalogue": {
+    "hash": "289067fc6a5df0f2",
+    "blocks": [
+      {
+        "type": "faq",
+        "version": 2,
+        "accepts": [
+          2
+        ],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "surface": {
+              "type": "string",
+              "enum": [
+                "muted"
+              ]
+            },
+            "heading": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "subheading": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "multiple": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "translatable": [
+          "/heading",
+          "/subheading"
+        ],
+        "refs": {},
+        "linkRefs": [],
+        "limits": {
+          "maxBlocks": 30
+        },
+        "children": {
+          "allowed": [
+            "faq_item"
+          ],
+          "maxDepth": 1
+        },
+        "kinds": [
+          "section"
+        ],
+        "presets": [
+          {
+            "id": "default",
+            "blocks": [
+              {
+                "type": "faq_item"
+              },
+              {
+                "type": "faq_item"
+              },
+              {
+                "type": "faq_item"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "faq_item",
+        "version": 1,
+        "accepts": [
+          1
+        ],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "answer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "question",
+            "answer"
+          ],
+          "additionalProperties": false
+        },
+        "translatable": [
+          "/question",
+          "/answer"
+        ],
+        "refs": {},
+        "linkRefs": [],
+        "limits": {},
+        "children": {
+          "allowed": []
+        },
+        "kinds": [
+          "block"
+        ],
+        "presets": [
+          {
+            "id": "default"
+          }
+        ]
+      },
+      {
+        "type": "hero_banner",
+        "version": 3,
+        "accepts": [
+          3
+        ],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "heading": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "subheading": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "eyebrow": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "imageUrl": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "mobileImageUrl": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "imageAlt": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "image": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "x-builder-data": {
+                "field": "ref",
+                "kind": "media",
+                "onMissing": "empty"
+              }
+            },
+            "mobileImage": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "x-builder-data": {
+                "field": "ref",
+                "kind": "media",
+                "onMissing": "empty"
+              }
+            },
+            "imageDecorative": {
+              "type": "boolean"
+            },
+            "ctaText": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "ctaLink": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "href": {
+                      "type": "string",
+                      "maxLength": 1000,
+                      "pattern": "^https:\\/\\/"
+                    }
+                  },
+                  "required": [
+                    "href"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "route": {
+                      "type": "string",
+                      "enum": [
+                        "/",
+                        "/products",
+                        "/blog",
+                        "/contact",
+                        "/offers",
+                        "/gift-cards",
+                        "/loyalty-program",
+                        "/feedback",
+                        "/account/login",
+                        "/account/signup"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "route"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "ref": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "product"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "category"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "blogCategory"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "blogPost"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "page"
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "contentPage"
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[-a-zA-Z0-9_]+$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "x-builder-link": true
+            },
+            "secondaryCtaText": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "secondaryCtaLink": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "href": {
+                      "type": "string",
+                      "maxLength": 1000,
+                      "pattern": "^https:\\/\\/"
+                    }
+                  },
+                  "required": [
+                    "href"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "route": {
+                      "type": "string",
+                      "enum": [
+                        "/",
+                        "/products",
+                        "/blog",
+                        "/contact",
+                        "/offers",
+                        "/gift-cards",
+                        "/loyalty-program",
+                        "/feedback",
+                        "/account/login",
+                        "/account/signup"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "route"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "ref": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "product"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "category"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "blogCategory"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "blogPost"
+                            },
+                            "id": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 2147483647
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "page"
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "contentPage"
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[-a-zA-Z0-9_]+$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "x-builder-link": true
+            },
+            "overlayOpacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "decor": {
+              "type": "string",
+              "enum": [
+                "orbs",
+                "gradient"
+              ]
+            },
+            "align": {
+              "type": "string",
+              "enum": [
+                "left"
+              ]
+            },
+            "theme": {
+              "type": "string",
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "translatable": [
+          "/heading",
+          "/subheading",
+          "/eyebrow",
+          "/imageAlt",
+          "/ctaText",
+          "/secondaryCtaText"
+        ],
+        "refs": {},
+        "linkRefs": [
+          "/ctaLink",
+          "/secondaryCtaLink"
+        ],
+        "data": {
+          "/image": {
+            "field": "ref",
+            "kind": "media",
+            "onMissing": "empty"
+          },
+          "/mobileImage": {
+            "field": "ref",
+            "kind": "media",
+            "onMissing": "empty"
+          }
+        },
+        "limits": {
+          "maxBlocks": 4
+        },
+        "children": {
+          "allowed": [
+            "stat"
+          ],
+          "maxDepth": 1
+        },
+        "kinds": [
+          "section"
+        ],
+        "presets": [
+          {
+            "id": "default"
+          }
+        ]
+      }
+    ],
+    "documentKinds": {
+      "page": {
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "seoTitle": {
+              "type": "string",
+              "maxLength": 70
+            },
+            "seoDescription": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "seoKeywords": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "heading": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          "additionalProperties": false
+        },
+        "translatable": [
+          "/seoTitle",
+          "/seoDescription",
+          "/seoKeywords",
+          "/heading"
+        ],
+        "linkRefs": []
+      },
+      "template": {
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "seoTitle": {
+              "type": "string",
+              "maxLength": 70
+            },
+            "seoDescription": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "seoKeywords": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "heading": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          "additionalProperties": false
+        },
+        "translatable": [
+          "/seoTitle",
+          "/seoDescription",
+          "/seoKeywords",
+          "/heading"
+        ],
+        "linkRefs": []
+      },
+      "theme": {
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "colors": {
+              "type": "object",
+              "properties": {
+                "light": {
+                  "type": "object",
+                  "properties": {
+                    "primary": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "50": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "100": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "200": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "300": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "400": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "500": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "600": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "700": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "800": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "900": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "950": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          },
+                          "required": [
+                            "50",
+                            "100",
+                            "200",
+                            "300",
+                            "400",
+                            "500",
+                            "600",
+                            "700",
+                            "800",
+                            "900",
+                            "950"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "scale"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "secondary": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "50": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "100": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "200": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "300": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "400": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "500": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "600": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "700": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "800": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "900": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "950": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          },
+                          "required": [
+                            "50",
+                            "100",
+                            "200",
+                            "300",
+                            "400",
+                            "500",
+                            "600",
+                            "700",
+                            "800",
+                            "900",
+                            "950"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "scale"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "neutral": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "50": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "100": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "200": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "300": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "400": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "500": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "600": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "700": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "800": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "900": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "950": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          },
+                          "required": [
+                            "50",
+                            "100",
+                            "200",
+                            "300",
+                            "400",
+                            "500",
+                            "600",
+                            "700",
+                            "800",
+                            "900",
+                            "950"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "scale"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "action": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "actionLinked": {
+                      "type": "boolean"
+                    },
+                    "accent": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "success": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "warning": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "error": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "info": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "liked": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  },
+                  "required": [
+                    "primary",
+                    "secondary",
+                    "neutral",
+                    "action",
+                    "actionLinked",
+                    "accent",
+                    "success",
+                    "warning",
+                    "error",
+                    "info",
+                    "liked"
+                  ],
+                  "additionalProperties": false
+                },
+                "dark": {
+                  "type": "object",
+                  "properties": {
+                    "primary": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "50": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "100": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "200": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "300": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "400": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "500": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "600": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "700": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "800": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "900": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "950": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          },
+                          "required": [
+                            "50",
+                            "100",
+                            "200",
+                            "300",
+                            "400",
+                            "500",
+                            "600",
+                            "700",
+                            "800",
+                            "900",
+                            "950"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "scale"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "secondary": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "50": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "100": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "200": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "300": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "400": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "500": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "600": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "700": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "800": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "900": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "950": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          },
+                          "required": [
+                            "50",
+                            "100",
+                            "200",
+                            "300",
+                            "400",
+                            "500",
+                            "600",
+                            "700",
+                            "800",
+                            "900",
+                            "950"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "scale"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "neutral": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "scale": {
+                          "type": "object",
+                          "properties": {
+                            "50": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "100": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "200": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "300": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "400": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "500": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "600": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "700": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "800": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "900": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "950": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            }
+                          },
+                          "required": [
+                            "50",
+                            "100",
+                            "200",
+                            "300",
+                            "400",
+                            "500",
+                            "600",
+                            "700",
+                            "800",
+                            "900",
+                            "950"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "scale"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "action": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "actionLinked": {
+                      "type": "boolean"
+                    },
+                    "accent": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "success": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "warning": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "error": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "info": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "liked": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  },
+                  "required": [
+                    "primary",
+                    "secondary",
+                    "neutral",
+                    "action",
+                    "actionLinked",
+                    "accent",
+                    "success",
+                    "warning",
+                    "error",
+                    "info",
+                    "liked"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "light",
+                "dark"
+              ],
+              "additionalProperties": false
+            },
+            "radius": {
+              "type": "string",
+              "enum": [
+                "0",
+                "0.125rem",
+                "0.25rem",
+                "0.375rem",
+                "0.5rem",
+                "0.625rem",
+                "0.75rem"
+              ]
+            },
+            "fonts": {
+              "type": "object",
+              "properties": {
+                "sans": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "system-mono",
+                    "inter",
+                    "roboto",
+                    "open-sans",
+                    "lato",
+                    "poppins",
+                    "montserrat",
+                    "noto-sans",
+                    "raleway",
+                    "nunito-sans",
+                    "manrope",
+                    "playfair-display",
+                    "source-serif-4",
+                    "ibm-plex-sans",
+                    "jetbrains-mono",
+                    "geologica",
+                    "vollkorn",
+                    "commissioner"
+                  ]
+                },
+                "display": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "system-mono",
+                    "inter",
+                    "roboto",
+                    "open-sans",
+                    "lato",
+                    "poppins",
+                    "montserrat",
+                    "noto-sans",
+                    "raleway",
+                    "nunito-sans",
+                    "manrope",
+                    "playfair-display",
+                    "source-serif-4",
+                    "ibm-plex-sans",
+                    "jetbrains-mono",
+                    "geologica",
+                    "vollkorn",
+                    "commissioner"
+                  ]
+                },
+                "mono": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "system-mono",
+                    "inter",
+                    "roboto",
+                    "open-sans",
+                    "lato",
+                    "poppins",
+                    "montserrat",
+                    "noto-sans",
+                    "raleway",
+                    "nunito-sans",
+                    "manrope",
+                    "playfair-display",
+                    "source-serif-4",
+                    "ibm-plex-sans",
+                    "jetbrains-mono",
+                    "geologica",
+                    "vollkorn",
+                    "commissioner"
+                  ]
+                }
+              },
+              "required": [
+                "sans",
+                "display",
+                "mono"
+              ],
+              "additionalProperties": false
+            },
+            "container": {
+              "type": "string",
+              "enum": [
+                "narrow",
+                "default",
+                "comfortable",
+                "wide"
+              ]
+            }
+          },
+          "required": [
+            "colors",
+            "radius",
+            "fonts",
+            "container"
+          ],
+          "additionalProperties": false
+        },
+        "translatable": [],
+        "linkRefs": [],
+        "contrast": [
+          {
+            "id": "action-light",
+            "foreground": "/colors/light/action",
+            "background": "#ffffff",
+            "min": 3,
+            "severity": "warning",
+            "label": {
+              "el": "Κουμπιά, φωτεινό",
+              "en": "Buttons, light"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα των κουμπιών όσο χρειάζεται για να ξεχωρίζουν από τη σελίδα.",
+              "en": "Changes the button colour just enough to stand out from the page."
+            }
+          },
+          {
+            "id": "action-dark",
+            "foreground": "/colors/dark/action",
+            "background": "#17171a",
+            "min": 3,
+            "severity": "warning",
+            "label": {
+              "el": "Κουμπιά, σκούρο",
+              "en": "Buttons, dark"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα των κουμπιών όσο χρειάζεται για να ξεχωρίζουν από τη σελίδα.",
+              "en": "Changes the button colour just enough to stand out from the page."
+            }
+          },
+          {
+            "id": "accent-light",
+            "foreground": "/colors/light/accent",
+            "background": "#ffffff",
+            "min": 3,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση, φωτεινό",
+              "en": "Accent, light"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να ξεχωρίζει από τη σελίδα.",
+              "en": "Changes the accent colour just enough to stand out from the page."
+            }
+          },
+          {
+            "id": "accent-dark",
+            "foreground": "/colors/dark/accent",
+            "background": "#17171a",
+            "min": 3,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση, σκούρο",
+              "en": "Accent, dark"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να ξεχωρίζει από τη σελίδα.",
+              "en": "Changes the accent colour just enough to stand out from the page."
+            }
+          },
+          {
+            "id": "accent-muted-light",
+            "foreground": "/colors/light/accent",
+            "background": "#f7f7f5",
+            "min": 3,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση σε απαλό φόντο, φωτεινό",
+              "en": "Accent on the muted ground, light"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να ξεχωρίζει από το απαλό φόντο.",
+              "en": "Changes the accent colour just enough to stand out from the muted ground."
+            }
+          },
+          {
+            "id": "accent-muted-dark",
+            "foreground": "/colors/dark/accent",
+            "background": "#0e0e10",
+            "min": 3,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση σε απαλό φόντο, σκούρο",
+              "en": "Accent on the muted ground, dark"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να ξεχωρίζει από το απαλό φόντο.",
+              "en": "Changes the accent colour just enough to stand out from the muted ground."
+            }
+          },
+          {
+            "id": "accent-text-light",
+            "foreground": "/colors/light/accent",
+            "background": "#ffffff",
+            "min": 4.5,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση σε μικρό κείμενο, φωτεινό",
+              "en": "Accent as small text, light"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να διαβάζεται και σε μικρό κείμενο στη σελίδα.",
+              "en": "Changes the accent colour just enough for small text in it to read on the page."
+            }
+          },
+          {
+            "id": "accent-text-dark",
+            "foreground": {
+              "mix": "/colors/dark/accent",
+              "toward": "#ffffff",
+              "percent": 20
+            },
+            "background": "#17171a",
+            "min": 4.5,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση σε μικρό κείμενο, σκούρο",
+              "en": "Accent as small text, dark"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να διαβάζεται και σε μικρό κείμενο στη σελίδα.",
+              "en": "Changes the accent colour just enough for small text in it to read on the page."
+            }
+          },
+          {
+            "id": "accent-text-muted-light",
+            "foreground": "/colors/light/accent",
+            "background": "#f7f7f5",
+            "min": 4.5,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση σε μικρό κείμενο, σε απαλό φόντο, φωτεινό",
+              "en": "Accent as small text on the muted ground, light"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να διαβάζεται και σε μικρό κείμενο στο απαλό φόντο.",
+              "en": "Changes the accent colour just enough for small text in it to read on the muted ground."
+            }
+          },
+          {
+            "id": "accent-text-muted-dark",
+            "foreground": {
+              "mix": "/colors/dark/accent",
+              "toward": "#ffffff",
+              "percent": 20
+            },
+            "background": "#0e0e10",
+            "min": 4.5,
+            "severity": "warning",
+            "label": {
+              "el": "Έμφαση σε μικρό κείμενο, σε απαλό φόντο, σκούρο",
+              "en": "Accent as small text on the muted ground, dark"
+            },
+            "fix": {
+              "el": "Αλλάζει το χρώμα έμφασης όσο χρειάζεται για να διαβάζεται και σε μικρό κείμενο στο απαλό φόντο.",
+              "en": "Changes the accent colour just enough for small text in it to read on the muted ground."
+            }
+          }
+        ],
+        "defaults": {
+          "colors": {
+            "light": {
+              "primary": {
+                "source": "#737373",
+                "scale": {
+                  "50": "#fafafa",
+                  "100": "#f5f5f5",
+                  "200": "#e5e5e5",
+                  "300": "#d4d4d4",
+                  "400": "#a1a1a1",
+                  "500": "#737373",
+                  "600": "#525252",
+                  "700": "#404040",
+                  "800": "#262626",
+                  "900": "#171717",
+                  "950": "#0a0a0a"
+                }
+              },
+              "secondary": {
+                "source": "#2b7fff",
+                "scale": {
+                  "50": "#eff6ff",
+                  "100": "#dbeafe",
+                  "200": "#bedbff",
+                  "300": "#8ec5ff",
+                  "400": "#51a2ff",
+                  "500": "#2b7fff",
+                  "600": "#155dfc",
+                  "700": "#1447e6",
+                  "800": "#193cb8",
+                  "900": "#1c398e",
+                  "950": "#162456"
+                }
+              },
+              "neutral": {
+                "source": "#71717b",
+                "scale": {
+                  "50": "#fafafa",
+                  "100": "#f4f4f5",
+                  "200": "#e4e4e7",
+                  "300": "#d4d4d8",
+                  "400": "#9f9fa9",
+                  "500": "#71717b",
+                  "600": "#52525c",
+                  "700": "#3f3f46",
+                  "800": "#27272a",
+                  "900": "#18181b",
+                  "950": "#09090b"
+                }
+              },
+              "action": "#17171a",
+              "actionLinked": false,
+              "accent": "#0038e8",
+              "success": "#13703a",
+              "warning": "#8a5a00",
+              "error": "#b4232a",
+              "info": "#0030c4",
+              "liked": "#ff00bd"
+            },
+            "dark": {
+              "primary": {
+                "source": "#737373",
+                "scale": {
+                  "50": "#fafafa",
+                  "100": "#f5f5f5",
+                  "200": "#e5e5e5",
+                  "300": "#d4d4d4",
+                  "400": "#a1a1a1",
+                  "500": "#737373",
+                  "600": "#525252",
+                  "700": "#404040",
+                  "800": "#262626",
+                  "900": "#171717",
+                  "950": "#0a0a0a"
+                }
+              },
+              "secondary": {
+                "source": "#2b7fff",
+                "scale": {
+                  "50": "#eff6ff",
+                  "100": "#dbeafe",
+                  "200": "#bedbff",
+                  "300": "#8ec5ff",
+                  "400": "#51a2ff",
+                  "500": "#2b7fff",
+                  "600": "#155dfc",
+                  "700": "#1447e6",
+                  "800": "#193cb8",
+                  "900": "#1c398e",
+                  "950": "#162456"
+                }
+              },
+              "neutral": {
+                "source": "#71717b",
+                "scale": {
+                  "50": "#fafafa",
+                  "100": "#f4f4f5",
+                  "200": "#e4e4e7",
+                  "300": "#d4d4d8",
+                  "400": "#9f9fa9",
+                  "500": "#71717b",
+                  "600": "#52525c",
+                  "700": "#3f3f46",
+                  "800": "#27272a",
+                  "900": "#18181b",
+                  "950": "#09090b"
+                }
+              },
+              "action": "#f7f7f5",
+              "actionLinked": false,
+              "accent": "#4d73ff",
+              "success": "#4ade80",
+              "warning": "#fbbf24",
+              "error": "#f87171",
+              "info": "#8aa4ff",
+              "liked": "#ff00bd"
+            }
+          },
+          "radius": "0.75rem",
+          "fonts": {
+            "sans": "manrope",
+            "display": "geologica",
+            "mono": "jetbrains-mono"
+          },
+          "container": "comfortable"
+        },
+        "actionShades": {
+          "light": "900",
+          "dark": "100"
+        }
+      }
+    },
+    "templates": [
+      "about",
+      "blog",
+      "blog-post",
+      "contact",
+      "feedback",
+      "home",
+      "products",
+      "vision"
+    ]
+  },
+  "limits": {
+    "maxSectionsPerDocument": 40,
+    "maxBlocksPerNode": 30,
+    "maxDepth": 4,
+    "maxDocumentBytes": 524288
+  },
+  "languages": {
+    "base": "el",
+    "overlays": [
+      "en"
+    ]
+  }
+}

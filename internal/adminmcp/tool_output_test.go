@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,10 +28,43 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 	t.Helper()
 	report := `{"start":"2026-10-01","end":"2026-10-31","bucket":null,` +
 		`"currency":"EUR","total":{"period":null}}`
+	emptyDoc := `{"key":"page:about","kind":"page","draftRevision":1,` +
+		`"updatedAt":"2026-11-28T00:00:00Z","updatedBy":null,` +
+		`"publishedVersion":null,"hasUnpublishedChanges":true,` +
+		`"draft":{"sections":{"hero_1":{"type":"hero_banner@3","settings":{}}},"order":["hero_1"]},` +
+		`"i18n":{},"draftCatalogueHash":"h1"}`
+	emptyTheme := `{"key":"theme","kind":"theme","draftRevision":1,` +
+		`"updatedAt":"2026-11-28T00:00:00Z","updatedBy":null,` +
+		`"publishedVersion":null,"hasUnpublishedChanges":true,` +
+		`"draft":{"settings":{"colors":{"light":{},"dark":{}}},"sections":{},"order":[]},` +
+		`"i18n":{},"draftCatalogueHash":"h1"}`
+	emptyCat := `{"catalogue":{"hash":"h1","blocks":[` +
+		`{"type":"hero_banner","version":3,"schema":{"type":"object"},"translatable":["/heading"],"refs":{},"linkRefs":[],"kinds":["section"],"children":{"allowed":[]},"presets":[{"id":"default"}]}],` +
+		`"documentKinds":{"page":{"schema":{"type":"object"},"translatable":["/seoTitle"]},"theme":{"schema":{"type":"object"},"translatable":[]}},` +
+		`"templates":["home"]},` +
+		`"limits":{"maxSectionsPerDocument":40,"maxBlocksPerNode":30,"maxDepth":4,"maxDocumentBytes":524288},` +
+		`"languages":{"base":"el","overlays":["en"]}}`
 	answers := map[string]string{
-		"orders": `[]`, "orders/7": `{"id":7,"uuid":"u","total":0}`,
-		"sales": report, "profit": report, "products": `[]`,
-		"customers": `[]`, "reviews": `[]`, "messages": `[]`,
+		"/api/v1/agent/staff/orders":                              `[]`,
+		"/api/v1/agent/staff/orders/7":                            `{"id":7,"uuid":"u","total":0}`,
+		"/api/v1/agent/staff/sales":                               report,
+		"/api/v1/agent/staff/profit":                              report,
+		"/api/v1/agent/staff/products":                            `[]`,
+		"/api/v1/agent/staff/customers":                           `[]`,
+		"/api/v1/agent/staff/reviews":                             `[]`,
+		"/api/v1/agent/staff/messages":                            `[]`,
+		"/api/v1/builder/documents":                               `{"count":0,"results":[]}`,
+		"/api/v1/builder/documents/page:about":                    emptyDoc,
+		"/api/v1/builder/documents/page:about/draft":              emptyDoc,
+		"/api/v1/builder/documents/page:about/versions":           `{"count":0,"results":[]}`,
+		"/api/v1/builder/documents/page:about/versions/1/restore": emptyDoc,
+		"/api/v1/builder/documents/theme":                         emptyTheme,
+		"/api/v1/builder/documents/theme/draft":                   emptyTheme,
+		"/api/v1/builder/catalogue":                               emptyCat,
+		"/api/v1/builder/link-search":                             `{"results":[]}`,
+		"/api/v1/builder/media":                                   `{"count":0,"results":[]}`,
+		"/api/v1/builder/publish/check":                           `{"ok":true,"changed":[],"problems":[]}`,
+		"/api/v1/builder/preview-links":                           `{"id":1,"token":"tok","expiresAt":"2026-11-28T01:00:00Z"}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -43,14 +75,13 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			path := strings.TrimPrefix(r.URL.Path, "/api/v1/agent/staff/")
-			if path == "me" {
+			if r.URL.Path == "/api/v1/agent/staff/me" {
 				profile := map[string]any{"email": "owner@acme.test",
 					"role": "owner", "roleDisplay": "Owner",
 					"storeName": "Acme", "storeDomain": "shop.acme.test"}
 				if auth == "Bearer "+goodToken {
 					scopes := []map[string]any{}
-					for _, s := range ReadScopes {
+					for _, s := range Scopes {
 						scopes = append(scopes, map[string]any{"scope": s,
 							"description": s, "granted": true, "allowed": true})
 					}
@@ -59,9 +90,9 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 				_ = json.NewEncoder(w).Encode(profile)
 				return
 			}
-			body, ok := answers[path]
+			body, ok := answers[r.URL.Path]
 			if !ok {
-				t.Errorf("unexpected call %s", path)
+				t.Errorf("unexpected call %s", r.URL.Path)
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
@@ -127,6 +158,19 @@ func TestToolOutputsListNothingAsEmptyArrays(t *testing.T) {
 		"whoami": {}, "list_orders": {}, "get_order": {"orderId": 7},
 		"sales_report": {}, "profit_report": {}, "list_products": {},
 		"find_customers": {}, "list_reviews": {}, "list_messages": {},
+		"list_pages": {}, "get_page": {"page": "page:about"},
+		"list_blocks": {"page": "page:about"}, "get_block": {"type": "hero_banner"},
+		"find_link_targets": {"query": "mug"}, "find_media": {},
+		"check_page":      {"pages": []string{"page:about"}},
+		"list_versions":   {"page": "page:about"},
+		"preview_link":    {"pages": []map[string]any{{"page": "page:about", "revision": 1}}},
+		"add_section":     {"page": "page:about", "revision": 1, "type": "hero_banner"},
+		"update_section":  {"page": "page:about", "revision": 1, "id": "hero_1", "disabled": true},
+		"move_section":    {"page": "page:about", "revision": 1, "id": "hero_1", "to": 0},
+		"remove_section":  {"page": "page:about", "revision": 1, "id": "hero_1"},
+		"set_texts":       {"page": "page:about", "revision": 1, "id": "hero_1", "texts": map[string]any{"/heading": map[string]any{"el": "Hi"}}},
+		"set_theme":       {"revision": 1, "radius": "0.5rem"},
+		"restore_version": {"page": "page:about", "revision": 1, "number": 1},
 	}
 	dj := emptyStoreDjango(t)
 	granted := connectAs(t, dj, goodToken)

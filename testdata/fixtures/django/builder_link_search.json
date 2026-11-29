@@ -1,0 +1,19 @@
+{
+  "results": [
+    {
+      "kind": "product",
+      "id": 42,
+      "label": "Blue Mug",
+      "slug": "blue-mug",
+      "active": true
+    },
+    {
+      "kind": "page",
+      "id": "about",
+      "label": "About us",
+      "slug": "about",
+      "active": true,
+      "source": "page"
+    }
+  ]
+}

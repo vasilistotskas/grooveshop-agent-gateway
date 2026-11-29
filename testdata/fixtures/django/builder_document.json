@@ -1,0 +1,39 @@
+{
+  "key": "page:about",
+  "kind": "page",
+  "draftRevision": 7,
+  "updatedAt": "2026-11-28T10:15:00Z",
+  "updatedBy": {"id": 1, "name": "Alice Owner"},
+  "publishedVersion": 3,
+  "hasUnpublishedChanges": true,
+  "draft": {
+    "settings": {"seoTitle": "Σχετικά με εμάς"},
+    "sections": {
+      "hero_1": {
+        "type": "hero_banner@3",
+        "disabled": false,
+        "settings": {"heading": "Καλώς ήρθατε", "align": "left"}
+      },
+      "faq_1": {
+        "type": "faq@2",
+        "settings": {"heading": "Συχνές ερωτήσεις"},
+        "blocks": {
+          "q_1": {
+            "type": "faq_item@1",
+            "settings": {"question": "Πώς στέλνετε;", "answer": "Με courier."}
+          }
+        },
+        "blockOrder": ["q_1"]
+      }
+    },
+    "order": ["hero_1", "faq_1"]
+  },
+  "i18n": {
+    "en": {
+      "@document": {"/seoTitle": "About us"},
+      "hero_1": {"/heading": "Welcome"},
+      "q_1": {"/question": "How do you ship?", "/answer": "By courier."}
+    }
+  },
+  "draftCatalogueHash": "abc123"
+}

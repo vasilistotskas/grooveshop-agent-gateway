@@ -32,7 +32,11 @@ contract files. The code wins over this page.
   `POST /order` carries none: Django keeps one order per agent
   checkout, by the checkout's id in the body (`agentCheckout`, believed
   beside the internal secret only), and answers a repeat with that
-  order (201). Whether to send it again is the checkout flow's
+  order (201). Builder draft writes (`PUT /builder/documents/{key}/draft`,
+  `POST /builder/documents/{key}/versions/{number}/restore`) and share
+  links (`POST /builder/preview-links`) are sent once through `c.send`
+  with no `Idempotency-Key`: `If-Match` (or the `revisions` map) is the
+  concurrency guard. Whether to send it again is the checkout flow's
   (`checkout.Flow`, `ORDER_CREATE_ATTEMPTS`), never the transport's. A redirect is never followed: it is `ErrUpstreamDown`, not
   retried, as in `internal/ucp/fetch.go`. Errors unwrap to the
   sentinels of `internal/django/errors.go` (`ErrNotFound`,
