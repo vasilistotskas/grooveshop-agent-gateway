@@ -3,6 +3,8 @@
 package realstack
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -31,7 +33,7 @@ var staffResource = "https://" + storeHost + "/mcp/admin"
 var staffScopes = []string{
 	"admin:orders:read", "admin:sales:read", "admin:profit:read",
 	"admin:catalog:read", "admin:customers:read", "admin:reviews:read",
-	"admin:messages:read",
+	"admin:messages:read", "admin:builder:read", "admin:builder:write",
 }
 
 // managePy runs a Django shell script in the running backend.
@@ -64,10 +66,26 @@ with schema_context(get_public_schema_name()):
 `, email, staffPassword, role, role))
 }
 
-// staffClient registers a client with the staff issuer, through dynamic
-// client registration, as a real AI app does.
-func staffClient(t *testing.T, c *http.Client) (authServer, string) {
+// staffAppName is the name the AI app registers under, which Django credits
+// the app's versions to.
+const staffAppName = "Real-stack staff app"
+
+// staffApp is the AI app every staff test connects, registered once: the
+// staff issuer allows a client IP three registrations a minute, and an app
+// registers once to connect any number of people.
+var staffApp struct {
+	server authServer
+	id     string
+}
+
+// staffClient registers the app with the staff issuer, through dynamic
+// client registration, as a real AI app does, the first time it is asked.
+func staffClient(t *testing.T) (authServer, string) {
 	t.Helper()
+	if staffApp.id != "" {
+		return staffApp.server, staffApp.id
+	}
+	c := browser(t)
 	resp, err := c.Get("https://" + connectHost +
 		"/.well-known/oauth-authorization-server")
 	require.NoError(t, err)
@@ -76,7 +94,7 @@ func staffClient(t *testing.T, c *http.Client) (authServer, string) {
 	require.NoError(t, json.Unmarshal([]byte(read(t, resp)), &server))
 
 	registration, err := json.Marshal(map[string]any{
-		"client_name":                "Real-stack staff app",
+		"client_name":                staffAppName,
 		"redirect_uris":              []string{callbackURL},
 		"grant_types":                []string{"authorization_code", "refresh_token"},
 		"response_types":             []string{"code"},
@@ -93,6 +111,7 @@ func staffClient(t *testing.T, c *http.Client) (authServer, string) {
 		ID string `json:"client_id"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &registered))
+	staffApp.server, staffApp.id = server, registered.ID
 	return server, registered.ID
 }
 
@@ -164,15 +183,43 @@ func connectAdmin(t *testing.T, token string) *mcp.ClientSession {
 	return session
 }
 
-// adminCall posts one tools/call to /mcp/admin as a client with token
-// would, and returns the HTTP answer.
+// adminCall posts list_orders to /mcp/admin as a client with token would,
+// and returns the HTTP answer.
 func adminCall(t *testing.T, token string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost,
-		running.gatewayURL+"/mcp/admin",
-		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call",`+
-			`"params":{"name":"list_orders","arguments":{}}}`))
+	return adminToolCall(t, token, "list_orders", map[string]any{})
+}
+
+// adminToolCall posts one tools/call to /mcp/admin as a client with token
+// would, and returns the HTTP answer.
+func adminToolCall(
+	t *testing.T, token, name string, args map[string]any,
+) *http.Response {
+	t.Helper()
+	req, err := adminToolRequest(t.Context(), token, name, args)
 	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// adminToolRequest is the tools/call request adminToolCall sends.
+func adminToolRequest(
+	ctx context.Context, token, name string, args map[string]any,
+) (*http.Request, error) {
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": name, "arguments": args},
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		running.gatewayURL+"/mcp/admin", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
 	req.Host = storeHost
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -180,10 +227,7 @@ func adminCall(t *testing.T, token string) *http.Response {
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	return req, nil
 }
 
 // A staff member connects an AI app end to end: discovery from the store,
@@ -207,7 +251,7 @@ func TestStaffConnectsAnAIAppAndReadsTheStore(t *testing.T) {
 	require.Equal(t, []string{"https://" + connectHost}, prm.Servers)
 
 	c := browser(t)
-	server, clientID := staffClient(t, c)
+	server, clientID := staffClient(t)
 	v := verifier(t)
 	resp, page := staffSignIn(t, c,
 		staffAuthorizeURL(server, clientID, v), "staff-member@realstack.test")
@@ -276,7 +320,7 @@ func grant(
 func TestAnOwnerReadsAmountsFromTheRealStore(t *testing.T) {
 	staffMember(t, "staff-owner@realstack.test", "owner")
 	c := browser(t)
-	server, clientID := staffClient(t, c)
+	server, clientID := staffClient(t)
 	v := verifier(t)
 	resp, page := staffSignIn(t, c,
 		staffAuthorizeURL(server, clientID, v), "staff-owner@realstack.test")
@@ -373,7 +417,7 @@ func TestAdminRefusesAnonymousAndCustomerTokens(t *testing.T) {
 func TestStaffOfNoStoreIsRefusedAtConsent(t *testing.T) {
 	staffMember(t, "outsider@realstack.test", "")
 	c := browser(t)
-	server, clientID := staffClient(t, c)
+	server, clientID := staffClient(t)
 
 	resp, page := staffSignIn(t, c,
 		staffAuthorizeURL(server, clientID, verifier(t)),

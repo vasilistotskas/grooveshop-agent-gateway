@@ -74,7 +74,7 @@ func newPlatform(name string) (platform, []byte, func(), error) {
 	}
 	return platform{
 		key:        key,
-		profileURL: "http://profile:8090/" + name,
+		profileURL: "http://profile:" + stubPort + "/" + name,
 		keyFile:    f.Name(),
 	}, profile, remove, nil
 }
