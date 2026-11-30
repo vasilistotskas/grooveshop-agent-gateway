@@ -106,8 +106,10 @@ type surface interface {
 	// answers 404 on every route (upstreamErr).
 	accessGated() bool
 	// draftView is the _meta a page tool that changes or shares a draft
-	// declares: the MCP Apps view its result is shown in, or nil where
-	// the client is not an MCP Apps host.
+	// declares: the MCP Apps view its result is shown in. /mcp/admin
+	// always declares it (a stateless server cannot see whether the
+	// client runs MCP Apps; one that does not ignores it); nil on a
+	// surface that serves no view, the editor's.
 	draftView() mcp.Meta
 }
 

@@ -20,7 +20,7 @@
   p { margin: 0 0 0.5rem; }
   .muted { color: var(--color-text-secondary, GrayText); }
   code { font-family: var(--font-mono, ui-monospace, monospace); }
-  iframe {
+  iframe:not([hidden]) {
     display: block;
     inline-size: 100%;
     block-size: 28rem;
@@ -83,7 +83,7 @@
       undoing: "Undoing…",
       undone: "Undone: the page is back to how it was before this change.",
       undoStale: "This change can no longer be undone here: the page changed since. Use the version history in the store's editor.",
-      undoFailed: "Undo failed; nothing was changed.",
+      undoFailed: "Undo failed; nothing was changed. Try again.",
     },
     el: {
       title: "Πρόχειρο της σελίδας {page}",
@@ -100,7 +100,7 @@
       undoing: "Αναίρεση…",
       undone: "Αναιρέθηκε: η σελίδα είναι όπως ήταν πριν από αυτή την αλλαγή.",
       undoStale: "Αυτή η αλλαγή δεν αναιρείται πια εδώ: η σελίδα άλλαξε από τότε. Χρησιμοποιήστε το ιστορικό εκδόσεων στον επεξεργαστή του καταστήματος.",
-      undoFailed: "Η αναίρεση απέτυχε· δεν άλλαξε τίποτα.",
+      undoFailed: "Η αναίρεση απέτυχε· δεν άλλαξε τίποτα. Δοκιμάστε ξανά.",
     },
   };
 
@@ -110,6 +110,9 @@
   let input = {};
   let draft = null; // { page, revision, tool }
   let previewURL = "";
+  // Only the newest preview request may show its answer: Undo asks for
+  // another while the first can still be on its way.
+  let previewSeq = 0;
   let nextId = 1;
   const pending = new Map();
 
@@ -190,14 +193,22 @@
     $("open").hidden = !host.hostCapabilities.openLinks;
   }
 
+  // Answers whether this request is still the newest, so a caller knows
+  // whether it may say anything after it.
   async function loadPreview() {
+    const seq = ++previewSeq;
     say("loading");
+    let res;
     try {
-      const res = await callTool("preview_link",
+      res = await callTool("preview_link",
         { pages: [{ page: draft.page, revision: draft.revision }] });
-      if (res.isError || !res.structuredContent) { say("previewFailed"); return; }
-      showPreview(res.structuredContent.url);
-    } catch { say("previewFailed"); }
+    } catch {
+      res = null;
+    }
+    if (seq !== previewSeq) return false;
+    if (!res || res.isError || !res.structuredContent) say("previewFailed");
+    else showPreview(res.structuredContent.url);
+    return true;
   }
 
   function tell(message) {
@@ -234,6 +245,14 @@
     $("undo").hidden = true;
   }
 
+  // A read or a restore that failed changed nothing: the person may try
+  // again.
+  function retry() {
+    $("keep").disabled = false;
+    $("undo").disabled = false;
+    say("undoFailed");
+  }
+
   $("open").addEventListener("click", () => {
     if (previewURL) request("ui/open-link", { url: previewURL }).catch(() => {});
   });
@@ -255,8 +274,8 @@
     say("undoing");
     try {
       const listed = await callTool("list_versions", { page: draft.page });
-      const versions = (!listed.isError && listed.structuredContent &&
-        listed.structuredContent.versions) || [];
+      if (listed.isError || !listed.structuredContent) { retry(); return; }
+      const versions = listed.structuredContent.versions || [];
       const [newest, replaced] = versions;
       if (!newest || !replaced || !newest.agent || newest.kind !== "checkpoint") {
         settle();
@@ -267,8 +286,9 @@
         page: draft.page, revision: draft.revision, number: replaced.number,
       });
       if (res.isError) {
+        if (toolErrorCode(res) !== "revision_conflict") { retry(); return; }
         settle();
-        say(toolErrorCode(res) === "revision_conflict" ? "undoStale" : "undoFailed");
+        say("undoStale");
         return;
       }
       settle();
@@ -277,11 +297,9 @@
       tell(`The person undid the change to ${draft.page}: version ` +
         `${replaced.number} was restored and the draft is now at revision ` +
         `${draft.revision}. Read the page again before changing it.`);
-      loadPreview().then(() => say("undone"));
+      loadPreview().then((newest) => { if (newest) say("undone"); });
     } catch {
-      $("keep").disabled = false;
-      $("undo").disabled = false;
-      say("undoFailed");
+      retry();
     }
   });
 
