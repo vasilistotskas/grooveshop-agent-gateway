@@ -39,13 +39,13 @@ const (
 
 var builderScopes = []string{"admin:builder:read", "admin:builder:write"}
 
-// builderSession signs a new member with role in and connects an AI app
-// granted scopes. It returns the session and the app's token.
+// builderSession signs a new ADMIN in and connects an AI app granted
+// scopes. It returns the session and the app's token.
 func builderSession(
-	t *testing.T, email, role string, scopes []string,
+	t *testing.T, email string, scopes []string,
 ) (*mcp.ClientSession, string) {
 	t.Helper()
-	staffMember(t, email, role)
+	staffMember(t, email, "admin")
 	c := browser(t)
 	server, clientID := staffClient(t)
 	v := verifier(t)
@@ -149,7 +149,7 @@ func byLanguage(el, en string) map[string]string {
 // the app's token a release.
 func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 	personPublishesPage(t, "builder-owner@realstack.test", faqPage)
-	s, token := builderSession(t, "builder-admin@realstack.test", "admin",
+	s, token := builderSession(t, "builder-admin@realstack.test",
 		builderScopes)
 
 	tools, err := s.ListTools(t.Context(), nil)
@@ -304,7 +304,7 @@ func TestTheDraftViewUndoesExactlyTheAppsWrite(t *testing.T) {
 	const undoPage = "page:realstack-undo"
 	const view = "ui://admin/draft-preview"
 	personPublishesPage(t, "undo-owner@realstack.test", undoPage)
-	s, _ := builderSession(t, "undo-admin@realstack.test", "admin",
+	s, _ := builderSession(t, "undo-admin@realstack.test",
 		builderScopes)
 
 	tools, err := s.ListTools(t.Context(), nil)
@@ -394,7 +394,7 @@ func TestABuilderWriteNotOpenToTheAppIsRefused(t *testing.T) {
 	staffApp := connectAdmin(t, grant(t, c, server, clientID, v, resp,
 		consent, []string{"admin:builder:read"}))
 	adminApp, _ := builderSession(t, "builder-reader@realstack.test",
-		"admin", []string{"admin:builder:read"})
+		[]string{"admin:builder:read"})
 
 	for app, code := range map[*mcp.ClientSession]string{
 		staffApp: "not_allowed", adminApp: "not_granted",
@@ -449,7 +449,7 @@ func answerOf(resp *http.Response) (toolAnswer, error) {
 // next call: Django answers 404, and the gateway answers access_off, or
 // 404 once it has read the switch itself.
 func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
-	s, token := builderSession(t, "builder-cut@realstack.test", "admin",
+	s, token := builderSession(t, "builder-cut@realstack.test",
 		builderScopes)
 	getPage(t, s, homePage)
 
