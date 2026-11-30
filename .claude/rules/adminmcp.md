@@ -110,9 +110,8 @@ Loads when working on the staff server. It must not import
     when the host lists that origin in `hostCapabilities.sandbox.csp.frameDomains`,
     else offers it through `ui/open-link`: claude.ai frames no nested iframe
     today (anthropics/claude-ai-mcp#40), and the storefront's share-preview
-    page must allow being framed (`frame-ancestors https:`, storefront#539,
-    which reaches production before this view's release) for any host to
-    show it.
+    page lets any https page frame it (`frame-ancestors https:`, no
+    `X-Frame-Options`, storefront#539).
     **Keep** calls nothing: the draft stays a draft, and the view tells the
     model through `ui/update-model-context`. **Undo** is offered after a content
     write whose revision moved (Django leaves the draft it replaced as the

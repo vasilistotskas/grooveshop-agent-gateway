@@ -576,7 +576,7 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 
 **Label:** Staging. **Purpose:** prove that a page edit made from an AI app that runs MCP Apps (ChatGPT, VS Code; claude.ai shows no nested frame today) shows the draft in the conversation, and that Keep and Undo work.
 
-**Needs:** what S3 needs, an MCP Apps host connected to `https://demo-staging.grooveshop.space/mcp/admin`, and a storefront whose share-preview page may be framed by the host (`frame-ancestors https:`, storefront#539). Without that last one the view shows **Open preview** instead of the frame, and the rest of the probe still holds.
+**Needs:** what S3 needs, and an MCP Apps host connected to `https://demo-staging.grooveshop.space/mcp/admin`. The storefront's share-preview page lets any https page frame it (storefront#539). A host that approves no nested frame shows **Open preview** instead of the frame, and the rest of the probe still holds.
 
 1. On `page:ai-probe` (S3 step 1), ask for an `faq` section. The answer shows the view: the page's draft through its share link (or **Open preview**), with **Keep** and **Undo**.
 2. **Keep**: nothing is called; ask the app what happened, and it says the change was kept as a draft.
