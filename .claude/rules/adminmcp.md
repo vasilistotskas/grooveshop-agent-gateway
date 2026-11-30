@@ -106,7 +106,10 @@ Loads when working on the staff server. It must not import
     `initialize` capabilities, so the tools always carry it, which the spec
     allows ("Resource Discovery", text-only fallback). The view calls only
     `preview_link`, `list_versions` and `restore_version`
-    (`TestTheDraftViewCallsOnlyOurDraftTools`). It frames the share link only
+    (`TestTheDraftViewCallsOnlyOurDraftTools`), and calls `preview_link` only
+    when the person presses Show preview
+    (`TestTheDraftViewMakesAPreviewLinkOnlyWhenAsked`) so edits never use up
+    the store's open preview-link cap. It frames the share link only
     when the host lists that origin in `hostCapabilities.sandbox.csp.frameDomains`,
     else offers it through `ui/open-link`: claude.ai frames no nested iframe
     today (anthropics/claude-ai-mcp#40), and the storefront's share-preview

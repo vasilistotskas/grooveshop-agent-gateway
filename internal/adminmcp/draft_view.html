@@ -48,6 +48,7 @@
   <iframe id="frame" hidden sandbox="allow-scripts allow-same-origin"
     referrerpolicy="no-referrer"></iframe>
   <div class="actions">
+    <button type="button" id="show" hidden></button>
     <button type="button" id="open" hidden></button>
     <button type="button" id="keep" hidden></button>
     <button type="button" id="undo" hidden></button>
@@ -56,8 +57,9 @@
 <script>
 "use strict";
 // An MCP Apps view (spec 2026-01-26): JSON-RPC over postMessage with the
-// host, which proxies tools/call to this server. It only calls
-// preview_link, list_versions and restore_version; nothing here publishes.
+// host, which proxies tools/call to this server. It calls preview_link
+// only when the person presses Show preview, plus list_versions and
+// restore_version for Undo; nothing here publishes.
 (() => {
   const PROTOCOL = "2026-01-26";
   // The tools whose saves Undo may take back: a write that changed the
@@ -70,6 +72,7 @@
   const TEXT = {
     en: {
       title: "Draft of {page}",
+      ready: "Press Show preview to see this draft as the store would draw it.",
       loading: "Preparing the preview…",
       framed: "Shoppers do not see this until a person publishes it in the store's editor.",
       notFramed: "This app cannot show the store's page here; open the preview to see it.",
@@ -78,16 +81,16 @@
       failed: "The change was not made.",
       cancelled: "The change was cancelled.",
       previewFailed: "The preview could not be made; ask in the chat for a preview link.",
-      open: "Open preview", keep: "Keep", undo: "Undo",
+      show: "Show preview", open: "Open preview", keep: "Keep", undo: "Undo",
       kept: "Kept as a draft. A person publishes it in the store's editor.",
       undoing: "Undoing…",
       undone: "Undone: the page is back to how it was before this change.",
-      undoneNoPreview: "Undone: the page is back to how it was before this change. The preview could not be refreshed; ask in the chat for a preview link.",
       undoStale: "This change can no longer be undone here: the page changed since. Use the version history in the store's editor.",
       undoFailed: "Undo failed; nothing was changed. Try again.",
     },
     el: {
       title: "Πρόχειρο της σελίδας {page}",
+      ready: "Πατήστε «Προβολή προεπισκόπησης» για να δείτε το πρόχειρο όπως θα το έδειχνε το κατάστημα.",
       loading: "Ετοιμάζεται η προεπισκόπηση…",
       framed: "Οι πελάτες δεν το βλέπουν μέχρι να το δημοσιεύσει ένα άτομο στον επεξεργαστή του καταστήματος.",
       notFramed: "Η εφαρμογή δεν μπορεί να δείξει τη σελίδα εδώ· ανοίξτε την προεπισκόπηση για να τη δείτε.",
@@ -96,11 +99,10 @@
       failed: "Η αλλαγή δεν έγινε.",
       cancelled: "Η αλλαγή ακυρώθηκε.",
       previewFailed: "Η προεπισκόπηση δεν δημιουργήθηκε· ζητήστε στη συνομιλία έναν σύνδεσμο προεπισκόπησης.",
-      open: "Άνοιγμα προεπισκόπησης", keep: "Διατήρηση", undo: "Αναίρεση",
+      show: "Προβολή προεπισκόπησης", open: "Άνοιγμα προεπισκόπησης", keep: "Διατήρηση", undo: "Αναίρεση",
       kept: "Διατηρήθηκε ως πρόχειρο. Ένα άτομο το δημοσιεύει στον επεξεργαστή του καταστήματος.",
       undoing: "Αναίρεση…",
       undone: "Αναιρέθηκε: η σελίδα είναι όπως ήταν πριν από αυτή την αλλαγή.",
-      undoneNoPreview: "Αναιρέθηκε: η σελίδα είναι όπως ήταν πριν από αυτή την αλλαγή. Η προεπισκόπηση δεν ανανεώθηκε· ζητήστε στη συνομιλία έναν σύνδεσμο προεπισκόπησης.",
       undoStale: "Αυτή η αλλαγή δεν αναιρείται πια εδώ: η σελίδα άλλαξε από τότε. Χρησιμοποιήστε το ιστορικό εκδόσεων στον επεξεργαστή του καταστήματος.",
       undoFailed: "Η αναίρεση απέτυχε· δεν άλλαξε τίποτα. Δοκιμάστε ξανά.",
     },
@@ -112,8 +114,8 @@
   let input = {};
   let draft = null; // { page, revision, tool }
   let previewURL = "";
-  // Only the newest preview request may show its answer: Undo asks for
-  // another while the first can still be on its way.
+  // Only the newest preview request may show its answer: Undo or a new
+  // result can invalidate one that is still on its way.
   let previewSeq = 0;
   let nextId = 1;
   const pending = new Map();
@@ -159,7 +161,7 @@
       const lang = String(ctx.locale).toLowerCase().split("-")[0];
       text = TEXT[lang] || TEXT.en;
       root.lang = TEXT[lang] ? lang : "en";
-      for (const id of ["open", "keep", "undo"]) $(id).textContent = text[id];
+      for (const id of ["show", "open", "keep", "undo"]) $(id).textContent = text[id];
       setTitle();
     }
   }
@@ -192,12 +194,14 @@
       frame.removeAttribute("src");
       say("notFramed");
     }
+    $("show").hidden = true;
     $("open").hidden = !host.hostCapabilities.openLinks;
   }
 
   // A preview that could not be made shows nothing: the frame and the link
   // of an earlier revision would show a draft that is no longer there.
   function clearPreview() {
+    previewSeq++;
     previewURL = "";
     const frame = $("frame");
     frame.hidden = true;
@@ -249,7 +253,9 @@
     setTitle();
     if (!canCallTools()) { say("noTools"); return; }
     if (input.revision === out.revision) { say("unchanged"); return; }
-    loadPreview();
+    clearPreview();
+    $("show").hidden = false;
+    say("ready");
     if (UNDOABLE.has(tool)) {
       $("keep").hidden = false;
       $("undo").hidden = false;
@@ -268,6 +274,12 @@
     $("undo").disabled = false;
     say("undoFailed");
   }
+
+  $("show").addEventListener("click", async () => {
+    $("show").hidden = true;
+    const outcome = await loadPreview();
+    if (outcome === "failed") $("show").hidden = false;
+  });
 
   $("open").addEventListener("click", () => {
     if (previewURL) request("ui/open-link", { url: previewURL }).catch(() => {});
@@ -309,14 +321,12 @@
       }
       settle();
       draft = { ...draft, revision: res.structuredContent.revision };
+      clearPreview();
+      $("show").hidden = false;
       say("undone");
       tell(`The person undid the change to ${draft.page}: version ` +
         `${replaced.number} was restored and the draft is now at revision ` +
         `${draft.revision}. Read the page again before changing it.`);
-      loadPreview().then((outcome) => {
-        if (outcome === "shown") say("undone");
-        else if (outcome === "failed") say("undoneNoPreview");
-      });
     } catch {
       retry();
     }
@@ -371,7 +381,7 @@
   }).then((result) => {
     host = { hostCapabilities: result.hostCapabilities || {}, hostContext: {} };
     applyContext(result.hostContext || {});
-    for (const id of ["open", "keep", "undo"]) $(id).textContent = text[id];
+    for (const id of ["show", "open", "keep", "undo"]) $(id).textContent = text[id];
     notify("ui/notifications/initialized", {});
   }).catch(() => say("noTools"));
 })();

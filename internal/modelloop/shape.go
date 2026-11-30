@@ -4,10 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"unicode/utf8"
-
-	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // shapeKeys are the fields whose text a request's shape keeps: what
@@ -29,6 +28,10 @@ const maxShape = 4096
 // conversation's and the tools' arguments and results included, is
 // replaced by its length, so the shape shows what a provider refused and
 // never what a shopper typed or a page the editor has not published.
+// When the shape exceeds maxShape runes, the oldest messages are dropped
+// first (recorded in messages_omitted) so the settings, tool names and
+// newest messages survive as valid JSON; if even the settings alone
+// exceed maxShape, tools is replaced by tools_count.
 // Empty when the request's body cannot be read again.
 func requestShape(req *http.Request) string {
 	if req == nil || req.GetBody == nil {
@@ -54,11 +57,76 @@ func requestShape(req *http.Request) string {
 	if tools != nil {
 		request["tools"] = toolNames(tools)
 	}
+	return fitShape(request, tools)
+}
+
+// fitShape marshals request as valid JSON within maxShape runes, keeping
+// settings and tool names and dropping the oldest messages first.
+func fitShape(request map[string]any, tools []any) string {
+	full, err := json.Marshal(request)
+	if err != nil {
+		return ""
+	}
+	if utf8.RuneCount(full) <= maxShape {
+		return string(full)
+	}
+
+	msgs, hasMessages := request["messages"].([]any)
+	if hasMessages {
+		request["messages"] = []json.RawMessage{}
+		if len(msgs) > 0 {
+			request["messages_omitted"] = len(msgs)
+		}
+	}
+
+	base, err := json.Marshal(request)
+	if err != nil {
+		return ""
+	}
+	if utf8.RuneCount(base) > maxShape && tools != nil {
+		delete(request, "tools")
+		request["tools_count"] = len(tools)
+		base, err = json.Marshal(request)
+		if err != nil {
+			return ""
+		}
+	}
+	if !hasMessages || len(msgs) == 0 || utf8.RuneCount(base) > maxShape {
+		return string(base)
+	}
+
+	budget := maxShape - utf8.RuneCount(base)
+	var kept []json.RawMessage
+	for _, msg := range slices.Backward(msgs) {
+		encoded, err := json.Marshal(msg)
+		if err != nil {
+			return ""
+		}
+		need := utf8.RuneCount(encoded)
+		if len(kept) > 0 {
+			need++ // comma between elements
+		}
+		if need > budget {
+			break
+		}
+		budget -= need
+		kept = append(kept, encoded)
+	}
+	slices.Reverse(kept)
+	if kept == nil {
+		kept = []json.RawMessage{}
+	}
+	request["messages"] = kept
+	if omitted := len(msgs) - len(kept); omitted > 0 {
+		request["messages_omitted"] = omitted
+	} else {
+		delete(request, "messages_omitted")
+	}
 	shape, err := json.Marshal(request)
 	if err != nil {
 		return ""
 	}
-	return text.Ellipsize(string(shape), maxShape)
+	return string(shape)
 }
 
 // redact replaces every text under v whose key is not a shapeKeys one by
