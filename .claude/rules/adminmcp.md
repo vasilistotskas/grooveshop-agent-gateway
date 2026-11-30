@@ -91,6 +91,37 @@ Loads when working on the staff server. It must not import
     reason from Django or a schema check comes back as `detail`, marked
     untrusted (it can quote page copy).
   - **No presence**: the gateway never sends builder presence heartbeats.
+  - **The draft view** (MCP Apps, `io.modelcontextprotocol/ui`, spec
+    2026-01-26, `draft_view.go`, `draft_view.html`): the tools that change
+    or share a draft (`preview_link`, the six content writes and
+    `restore_version`) carry `_meta.ui.resourceUri` `ui://admin/draft-preview`,
+    visibility left at the default (model and app), through the surface's
+    `draftView` (nil on the editor's servers, which serve no view). The
+    resource is `text/html;profile=mcp-app`, and its `resources/read`
+    `_meta.ui.csp` declares one origin, the store's primary domain
+    (`storefront.Origin(t.PrimaryHost())`, where `preview_link` builds the
+    share link) as `frameDomains`, and nothing else: the view's script and
+    style are inline. A client without MCP Apps ignores the `_meta` and reads
+    the same results as before; the stateless server cannot see a client's
+    `initialize` capabilities, so the tools always carry it, which the spec
+    allows ("Resource Discovery", text-only fallback). The view calls only
+    `preview_link`, `list_versions` and `restore_version`
+    (`TestTheDraftViewCallsOnlyOurDraftTools`). It frames the share link only
+    when the host lists that origin in `hostCapabilities.sandbox.csp.frameDomains`,
+    else offers it through `ui/open-link`: claude.ai frames no nested iframe
+    today (anthropics/claude-ai-mcp#40), and the storefront's share-preview
+    page must allow being framed (`frame-ancestors https:`, storefront#539,
+    which reaches production before this view's release) for any host to
+    show it.
+    **Keep** calls nothing: the draft stays a draft, and the view tells the
+    model through `ui/update-model-context`. **Undo** is offered after a content
+    write whose revision moved (Django leaves the draft it replaced as the
+    version before the app's own): it reads `list_versions`, refuses unless the
+    newest is an app's checkpoint, and restores the one before it with the
+    write's revision as `If-Match`, so a save since is a `revision_conflict`,
+    never undone. Undo is not offered after `restore_version` (a restore of
+    what the draft held records no version) or when the host names no tool
+    (`hostContext.toolInfo`).
   - Any other write tool outside page-builder drafts still needs the owner's
     approval first (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
 - **The page editor's assistant** (`POST /builder/assistant`,

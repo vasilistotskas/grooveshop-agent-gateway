@@ -268,6 +268,9 @@ func (e editorSurface) pages(
 // is what it says.
 func (editorSurface) accessGated() bool { return false }
 
+// draftView: the editor shows its own canvas; its server serves no view.
+func (editorSurface) draftView() mcp.Meta { return nil }
+
 // editorPages are the assistant's: the catalogue, link targets and media
 // come from the store with the editor's session, and the edited document
 // is the turn's copy, whose save stays in it. Nothing here reaches a

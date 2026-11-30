@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft preview</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font-family: var(--font-sans, system-ui, sans-serif);
+    font-size: var(--font-text-md-size, 0.9375rem);
+    line-height: 1.45;
+    color: var(--color-text-primary, CanvasText);
+    background: var(--color-background-primary, Canvas);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  body { margin: 0; padding: 0.75rem; }
+  p { margin: 0 0 0.5rem; }
+  .muted { color: var(--color-text-secondary, GrayText); }
+  code { font-family: var(--font-mono, ui-monospace, monospace); }
+  iframe {
+    display: block;
+    inline-size: 100%;
+    block-size: 28rem;
+    border: 1px solid var(--color-border-primary, ButtonBorder);
+    border-radius: var(--border-radius-md, 0.5rem);
+    margin-block: 0.5rem;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  button {
+    font: inherit;
+    padding: 0.375rem 0.875rem;
+    border-radius: var(--border-radius-md, 0.5rem);
+    border: 1px solid var(--color-border-primary, ButtonBorder);
+    background: var(--color-background-secondary, ButtonFace);
+    color: inherit;
+    cursor: pointer;
+  }
+  button:disabled { cursor: default; opacity: 0.6; }
+</style>
+</head>
+<body>
+<main>
+  <p id="title"></p>
+  <p id="status" class="muted" role="status" aria-live="polite"></p>
+  <iframe id="frame" hidden sandbox="allow-scripts allow-same-origin"
+    referrerpolicy="no-referrer"></iframe>
+  <div class="actions">
+    <button type="button" id="open" hidden></button>
+    <button type="button" id="keep" hidden></button>
+    <button type="button" id="undo" hidden></button>
+  </div>
+</main>
+<script>
+"use strict";
+// An MCP Apps view (spec 2026-01-26): JSON-RPC over postMessage with the
+// host, which proxies tools/call to this server. It only calls
+// preview_link, list_versions and restore_version; nothing here publishes.
+(() => {
+  const PROTOCOL = "2026-01-26";
+  // The tools whose saves Undo may take back: a write that changed the
+  // draft leaves two versions, the draft it replaced and its own
+  // (Django's save_draft). restore_version is not one: a restore that
+  // put back what the draft already held records no version.
+  const UNDOABLE = new Set(["add_section", "update_section", "move_section",
+    "remove_section", "set_texts", "set_theme"]);
+
+  const TEXT = {
+    en: {
+      title: "Draft of {page}",
+      loading: "Preparing the preview…",
+      framed: "Shoppers do not see this until a person publishes it in the store's editor.",
+      notFramed: "This app cannot show the store's page here; open the preview to see it.",
+      noTools: "This app cannot load the preview here; ask in the chat for a preview link.",
+      unchanged: "Nothing changed on this page.",
+      failed: "The change was not made.",
+      cancelled: "The change was cancelled.",
+      previewFailed: "The preview could not be made; ask in the chat for a preview link.",
+      open: "Open preview", keep: "Keep", undo: "Undo",
+      kept: "Kept as a draft. A person publishes it in the store's editor.",
+      undoing: "Undoing…",
+      undone: "Undone: the page is back to how it was before this change.",
+      undoStale: "This change can no longer be undone here: the page changed since. Use the version history in the store's editor.",
+      undoFailed: "Undo failed; nothing was changed.",
+    },
+    el: {
+      title: "Πρόχειρο της σελίδας {page}",
+      loading: "Ετοιμάζεται η προεπισκόπηση…",
+      framed: "Οι πελάτες δεν το βλέπουν μέχρι να το δημοσιεύσει ένα άτομο στον επεξεργαστή του καταστήματος.",
+      notFramed: "Η εφαρμογή δεν μπορεί να δείξει τη σελίδα εδώ· ανοίξτε την προεπισκόπηση για να τη δείτε.",
+      noTools: "Η εφαρμογή δεν μπορεί να φορτώσει την προεπισκόπηση εδώ· ζητήστε στη συνομιλία έναν σύνδεσμο προεπισκόπησης.",
+      unchanged: "Δεν άλλαξε τίποτα σε αυτή τη σελίδα.",
+      failed: "Η αλλαγή δεν έγινε.",
+      cancelled: "Η αλλαγή ακυρώθηκε.",
+      previewFailed: "Η προεπισκόπηση δεν δημιουργήθηκε· ζητήστε στη συνομιλία έναν σύνδεσμο προεπισκόπησης.",
+      open: "Άνοιγμα προεπισκόπησης", keep: "Διατήρηση", undo: "Αναίρεση",
+      kept: "Διατηρήθηκε ως πρόχειρο. Ένα άτομο το δημοσιεύει στον επεξεργαστή του καταστήματος.",
+      undoing: "Αναίρεση…",
+      undone: "Αναιρέθηκε: η σελίδα είναι όπως ήταν πριν από αυτή την αλλαγή.",
+      undoStale: "Αυτή η αλλαγή δεν αναιρείται πια εδώ: η σελίδα άλλαξε από τότε. Χρησιμοποιήστε το ιστορικό εκδόσεων στον επεξεργαστή του καταστήματος.",
+      undoFailed: "Η αναίρεση απέτυχε· δεν άλλαξε τίποτα.",
+    },
+  };
+
+  const $ = (id) => document.getElementById(id);
+  let text = TEXT.en;
+  let host = { hostCapabilities: {}, hostContext: {} };
+  let input = {};
+  let draft = null; // { page, revision, tool }
+  let previewURL = "";
+  let nextId = 1;
+  const pending = new Map();
+
+  function post(message) {
+    window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  }
+  function request(method, params) {
+    const id = nextId++;
+    post({ id, method, params });
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  }
+  function notify(method, params) { post({ method, params }); }
+
+  async function callTool(name, args) {
+    return request("tools/call", { name, arguments: args });
+  }
+
+  // A tool's refusal is its ToolError as JSON text (mcptool.ToolError).
+  function toolErrorCode(result) {
+    const first = (result.content || []).find((c) => c.type === "text");
+    try { return JSON.parse(first.text).code || ""; } catch { return ""; }
+  }
+
+  function say(key) { $("status").textContent = text[key]; }
+  function setTitle() {
+    if (!draft) return;
+    $("title").textContent = text.title.replace("{page}", draft.page);
+  }
+
+  function applyContext(ctx) {
+    if (!ctx) return;
+    host.hostContext = { ...host.hostContext, ...ctx };
+    const root = document.documentElement;
+    if (ctx.theme) root.dataset.theme = ctx.theme;
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars) {
+      for (const [name, value] of Object.entries(vars)) {
+        if (value) root.style.setProperty(name, value);
+      }
+    }
+    if (ctx.locale) {
+      const lang = String(ctx.locale).toLowerCase().split("-")[0];
+      text = TEXT[lang] || TEXT.en;
+      root.lang = TEXT[lang] ? lang : "en";
+      for (const id of ["open", "keep", "undo"]) $(id).textContent = text[id];
+      setTitle();
+    }
+  }
+
+  function canCallTools() { return Boolean(host.hostCapabilities.serverTools); }
+
+  // The host frames only the origins it approved of those the view's CSP
+  // declares (hostCapabilities.sandbox.csp.frameDomains).
+  function hostFrames(url) {
+    let origin;
+    try { origin = new URL(url).origin; } catch { return false; }
+    if (origin === "null") return false;
+    const approved = (((host.hostCapabilities.sandbox || {}).csp || {})
+      .frameDomains) || [];
+    return approved.some((d) => {
+      try { return new URL(d).origin === origin; } catch { return false; }
+    });
+  }
+
+  function showPreview(url) {
+    previewURL = url;
+    const frame = $("frame");
+    if (hostFrames(url)) {
+      frame.src = url;
+      frame.title = text.title.replace("{page}", draft.page);
+      frame.hidden = false;
+      say("framed");
+    } else {
+      frame.hidden = true;
+      frame.removeAttribute("src");
+      say("notFramed");
+    }
+    $("open").hidden = !host.hostCapabilities.openLinks;
+  }
+
+  async function loadPreview() {
+    say("loading");
+    try {
+      const res = await callTool("preview_link",
+        { pages: [{ page: draft.page, revision: draft.revision }] });
+      if (res.isError || !res.structuredContent) { say("previewFailed"); return; }
+      showPreview(res.structuredContent.url);
+    } catch { say("previewFailed"); }
+  }
+
+  function tell(message) {
+    request("ui/update-model-context",
+      { content: [{ type: "text", text: message }] }).catch(() => {});
+  }
+
+  function onResult(result) {
+    const tool = ((host.hostContext.toolInfo || {}).tool || {}).name || "";
+    const out = result.structuredContent || {};
+    if (result.isError) { say("failed"); return; }
+    if (out.url) {
+      // preview_link: the pages it froze; nothing to keep or undo.
+      const first = (input.pages || [])[0] || {};
+      draft = { page: first.page || "", revision: first.revision, tool };
+      setTitle();
+      showPreview(out.url);
+      return;
+    }
+    if (!out.page) { say("failed"); return; }
+    draft = { page: out.page, revision: out.revision, tool };
+    setTitle();
+    if (!canCallTools()) { say("noTools"); return; }
+    if (input.revision === out.revision) { say("unchanged"); return; }
+    loadPreview();
+    if (UNDOABLE.has(tool)) {
+      $("keep").hidden = false;
+      $("undo").hidden = false;
+    }
+  }
+
+  function settle() {
+    $("keep").hidden = true;
+    $("undo").hidden = true;
+  }
+
+  $("open").addEventListener("click", () => {
+    if (previewURL) request("ui/open-link", { url: previewURL }).catch(() => {});
+  });
+
+  $("keep").addEventListener("click", () => {
+    settle();
+    say("kept");
+    tell(`The person kept the change to ${draft.page} (draft revision ` +
+      `${draft.revision}). It stays a draft until a person publishes it in ` +
+      `the store's editor.`);
+  });
+
+  // Undo puts back the draft this write replaced: the version before the
+  // newest, which must be this app's own save (a checkpoint). The write's
+  // revision goes as If-Match, so any save since is refused, not undone.
+  $("undo").addEventListener("click", async () => {
+    $("keep").disabled = true;
+    $("undo").disabled = true;
+    say("undoing");
+    try {
+      const listed = await callTool("list_versions", { page: draft.page });
+      const versions = (!listed.isError && listed.structuredContent &&
+        listed.structuredContent.versions) || [];
+      const [newest, replaced] = versions;
+      if (!newest || !replaced || !newest.agent || newest.kind !== "checkpoint") {
+        settle();
+        say("undoStale");
+        return;
+      }
+      const res = await callTool("restore_version", {
+        page: draft.page, revision: draft.revision, number: replaced.number,
+      });
+      if (res.isError) {
+        settle();
+        say(toolErrorCode(res) === "revision_conflict" ? "undoStale" : "undoFailed");
+        return;
+      }
+      settle();
+      draft = { ...draft, revision: res.structuredContent.revision };
+      say("undone");
+      tell(`The person undid the change to ${draft.page}: version ` +
+        `${replaced.number} was restored and the draft is now at revision ` +
+        `${draft.revision}. Read the page again before changing it.`);
+      loadPreview().then(() => say("undone"));
+    } catch {
+      $("keep").disabled = false;
+      $("undo").disabled = false;
+      say("undoFailed");
+    }
+  });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && !msg.method) {
+      const waiting = pending.get(msg.id);
+      if (!waiting) return;
+      pending.delete(msg.id);
+      if (msg.error) waiting.reject(msg.error); else waiting.resolve(msg.result);
+      return;
+    }
+    if (msg.id !== undefined) {
+      // A request from the host: teardown and ping need no work here.
+      if (msg.method === "ui/resource-teardown" || msg.method === "ping") {
+        post({ id: msg.id, result: {} });
+      } else {
+        post({ id: msg.id, error: { code: -32601, message: "Method not found" } });
+      }
+      return;
+    }
+    const params = msg.params || {};
+    switch (msg.method) {
+      case "ui/notifications/tool-input":
+        input = params.arguments || {};
+        break;
+      case "ui/notifications/tool-result":
+        onResult(params);
+        break;
+      case "ui/notifications/tool-cancelled":
+        say("cancelled");
+        break;
+      case "ui/notifications/host-context-changed":
+        applyContext(params);
+        break;
+    }
+  });
+
+  new ResizeObserver(() => {
+    notify("ui/notifications/size-changed",
+      { height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
+  }).observe(document.documentElement);
+
+  request("ui/initialize", {
+    appInfo: { name: "draft-preview", version: "1" },
+    appCapabilities: {},
+    protocolVersion: PROTOCOL,
+  }).then((result) => {
+    host = { hostCapabilities: result.hostCapabilities || {}, hostContext: {} };
+    applyContext(result.hostContext || {});
+    for (const id of ["open", "keep", "undo"]) $(id).textContent = text[id];
+    notify("ui/notifications/initialized", {});
+  }).catch(() => say("noTools"));
+})();
+</script>
+</body>
+</html>
