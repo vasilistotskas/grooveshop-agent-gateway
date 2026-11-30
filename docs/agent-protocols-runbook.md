@@ -578,7 +578,7 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 
 **Needs:** what S3 needs, and an MCP Apps host connected to `https://demo-staging.grooveshop.space/mcp/admin`. The storefront's share-preview page lets any https page frame it (storefront#539). A host that approves no nested frame shows **Open preview** instead of the frame, and the rest of the probe still holds.
 
-1. On `page:ai-probe` (S3 step 1), ask for an `faq` section. The answer shows the view: the page's draft through its share link (or **Open preview**), with **Keep** and **Undo**.
+1. On `page:ai-probe` (S3 step 1), ask for an `faq` section. The answer shows the view with **Show preview**, **Keep** and **Undo**; press **Show preview** to load the page's draft through its share link (or **Open preview**).
 2. **Keep**: nothing is called; ask the app what happened, and it says the change was kept as a draft.
 3. Ask for another change, then **Undo**: the draft is back to the step before (`get_page`), and `list_versions` shows a `restore` credited to the app.
 4. Ask for a change, edit the page in the editor, then **Undo** in the view: it says the page changed since, and the editor's edit stays.

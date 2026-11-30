@@ -126,6 +126,42 @@ func TestTheDraftViewCallsOnlyOurDraftTools(t *testing.T) {
 	}
 }
 
+// Each preview_link call creates a new Django BuilderPreviewLink against the
+// store's cap, so the view must mint one only when the person asks:
+// callTool("preview_link" lives once inside loadPreview, and loadPreview is
+// called only from the Show preview button's click handler.
+func TestTheDraftViewMakesAPreviewLinkOnlyWhenAsked(t *testing.T) {
+	previewCalls := regexp.MustCompile(`callTool\("preview_link"`).
+		FindAllStringIndex(draftViewHTML, -1)
+	require.Len(t, previewCalls, 1,
+		"preview_link must be called in exactly one place")
+
+	loadFn := regexp.MustCompile(`(?s)async function loadPreview\(\) \{.*?\n  \}`).
+		FindStringIndex(draftViewHTML)
+	require.NotNil(t, loadFn, "loadPreview function not found")
+	assert.GreaterOrEqual(t, previewCalls[0][0], loadFn[0],
+		"preview_link call must be inside loadPreview")
+	assert.LessOrEqual(t, previewCalls[0][1], loadFn[1],
+		"preview_link call must be inside loadPreview")
+
+	withoutDef := regexp.MustCompile(`function loadPreview\(`).
+		ReplaceAllString(draftViewHTML, "")
+	invocations := regexp.MustCompile(`loadPreview\(`).
+		FindAllStringIndex(withoutDef, -1)
+	require.Len(t, invocations, 1,
+		"loadPreview must be called from exactly one place")
+
+	showHandler := regexp.MustCompile(
+		`(?s)\$\("show"\)\.addEventListener\("click",.*?\n  \}\);`).
+		FindStringIndex(withoutDef)
+	require.NotNil(t, showHandler,
+		`Show preview click handler ($("show").addEventListener("click", ...)) not found`)
+	assert.GreaterOrEqual(t, invocations[0][0], showHandler[0],
+		"loadPreview call must be inside the show button click handler")
+	assert.LessOrEqual(t, invocations[0][1], showHandler[1],
+		"loadPreview call must be inside the show button click handler")
+}
+
 // A preview link is built on the origin the view's CSP declares.
 func TestThePreviewLinkIsOnTheViewsFrameOrigin(t *testing.T) {
 	tn := acme()

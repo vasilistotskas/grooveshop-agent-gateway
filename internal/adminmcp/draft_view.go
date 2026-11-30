@@ -18,10 +18,12 @@ import (
 // client that does not ignores the tool's _meta and reads the result as
 // text, as before ("Resource Discovery": text-only fallback).
 //
-// The view shows the draft through the store's share-preview link, which
-// it asks preview_link for, and offers Keep (no call: the draft stays a
-// draft) and Undo (list_versions, then restore_version on the version the
-// write replaced). It calls no other tool, and nothing here publishes.
+// The view shows the draft through the store's share-preview link —
+// directly when preview_link was called, or on demand via preview_link
+// when the person presses Show preview after an edit — and offers Keep
+// (no call: the draft stays a draft) and Undo (list_versions, then
+// restore_version on the version the write replaced). It calls no other
+// tool, and nothing here publishes.
 const (
 	draftViewURI = "ui://admin/draft-preview"
 	// draftViewMIME is the only type the spec defines for a view
