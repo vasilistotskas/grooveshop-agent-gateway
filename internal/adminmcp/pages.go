@@ -3,6 +3,8 @@ package adminmcp
 import (
 	"context"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
@@ -103,6 +105,12 @@ type surface interface {
 	// accessGated: the store can switch the surface off, and Django then
 	// answers 404 on every route (upstreamErr).
 	accessGated() bool
+	// draftView is the _meta a page tool that changes or shares a draft
+	// declares: the MCP Apps view its result is shown in. /mcp/admin
+	// always declares it (a stateless server cannot see whether the
+	// client runs MCP Apps; one that does not ignores it); nil on a
+	// surface that serves no view, the editor's.
+	draftView() mcp.Meta
 }
 
 // adminSurface is /mcp/admin: the AI app's bearer, verified by
@@ -122,3 +130,7 @@ func (a adminSurface) pages(
 }
 
 func (adminSurface) accessGated() bool { return true }
+
+// draftView: an AI app on /mcp/admin may be an MCP Apps host
+// (draft_view.go).
+func (adminSurface) draftView() mcp.Meta { return draftViewTool }

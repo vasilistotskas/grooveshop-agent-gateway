@@ -147,7 +147,11 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 		Title:   id.Title,
 		Version: d.Version,
 	}, &mcp.ServerOptions{
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		// A stateless server sends no list_changed notification.
+		Capabilities: &mcp.ServerCapabilities{
+			Tools:     &mcp.ToolCapabilities{},
+			Resources: &mcp.ResourceCapabilities{},
+		},
 		// Every request here carries a person's credential.
 		SetCacheable: mcptool.Cacheable(d.ListTTL, mcptool.CachePrivate),
 		Instructions: "Reads the store's orders, sales, stock, customers, " +
@@ -159,6 +163,7 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 	rec := mcptool.Recorder{Server: mcptool.ServerAdmin, Log: d.Log,
 		Metrics: d.Metrics}
 	addTools(srv, rec, h, func(string) bool { return true })
+	addDraftView(srv)
 	return srv
 }
 
@@ -319,6 +324,7 @@ func addTools(
 	}, h.listVersions)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "preview_link",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Adds("Create a preview link"),
 		Description: "Freeze the reviewed draft revisions of one or more " +
 			"pages behind a short-lived shareable preview URL. Does not " +
@@ -326,6 +332,7 @@ func addTools(
 	}, h.previewLink)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "add_section",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Adds("Add a section or block"),
 		Description: "Add a section or child block to a page draft from " +
 			"its default preset, applying optional non-text settings and " +
@@ -336,6 +343,7 @@ func addTools(
 	}, h.addSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "update_section",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Update a section or block"),
 		Description: "Merge non-text settings or toggle disabled on one " +
 			"section or block in a page draft. Use set_texts for " +
@@ -344,6 +352,7 @@ func addTools(
 	}, h.updateSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "move_section",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Move a section or block"),
 		Description: "Move a section or child block to a new 0-based " +
 			"index within its parent's list in a page draft. Never " +
@@ -351,6 +360,7 @@ func addTools(
 	}, h.moveSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "remove_section",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Remove a section or block"),
 		Description: "Remove a section or block (and its children) from a " +
 			"page draft. Can be undone via list_versions and " +
@@ -358,6 +368,7 @@ func addTools(
 	}, h.removeSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "set_texts",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Set section or page texts"),
 		Description: "Set translatable text fields on a section, block or " +
 			"\"@document\" (SEO/page root) in one or more store languages. " +
@@ -365,6 +376,7 @@ func addTools(
 	}, h.setTexts)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "set_theme",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Update theme draft"),
 		Description: "Update the store's theme draft (light/dark brand " +
 			"colours, fonts, radius, container width). Brand colours " +
@@ -374,6 +386,7 @@ func addTools(
 	}, h.setTheme)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "restore_version",
+		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Restore a page version"),
 		Description: "Restore an older version from list_versions back " +
 			"into the page's draft. Never publishes.",

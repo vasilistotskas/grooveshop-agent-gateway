@@ -572,6 +572,22 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 - **Refused by role and by scope:** a STAFF member is offered `admin:builder:read` and never `admin:builder:write`, and their app's `add_section` is `not_allowed`; an ADMIN's app granted only `admin:builder:read` gets `not_granted`. Neither changes the draft. That the gateway refuses both without asking Django is proved in `internal/adminmcp` by `TestAStaffRoleReadsButIsRefusedWrites` (the role) and `TestAScopeNotGrantedIsRefusedWithoutAskingTheStore` (the scope).
 - **Access off:** Django answers the app's token 404, and the gateway `access_off`, or 404 once it has read the switch.
 
+### S4. The draft view in an MCP Apps host
+
+**Label:** Staging. **Purpose:** prove that a page edit made from an AI app that runs MCP Apps (ChatGPT, VS Code; claude.ai shows no nested frame today) shows the draft in the conversation, and that Keep and Undo work.
+
+**Needs:** what S3 needs, and an MCP Apps host connected to `https://demo-staging.grooveshop.space/mcp/admin`. The storefront's share-preview page lets any https page frame it (storefront#539). A host that approves no nested frame shows **Open preview** instead of the frame, and the rest of the probe still holds.
+
+1. On `page:ai-probe` (S3 step 1), ask for an `faq` section. The answer shows the view: the page's draft through its share link (or **Open preview**), with **Keep** and **Undo**.
+2. **Keep**: nothing is called; ask the app what happened, and it says the change was kept as a draft.
+3. Ask for another change, then **Undo**: the draft is back to the step before (`get_page`), and `list_versions` shows a `restore` credited to the app.
+4. Ask for a change, edit the page in the editor, then **Undo** in the view: it says the page changed since, and the editor's edit stays.
+5. In a client without MCP Apps (Claude Code), the same tools answer as in S3.
+
+**Expected:** every step as written, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet. The view's protocol flow (initialize, the framed and unframed preview, Keep, Undo, a conflict and a publish since) was driven in a headless browser against a spec-shaped host; `internal/adminmcp/draft_view_test.go` proves the resource, its CSP and the tools' metadata.
+
+**Real-stack test** (`TestTheDraftViewUndoesExactlyTheAppsWrite` in `internal/realstack/builder_test.go`), against a real Django: the page tools name the view, the store serves it with only its own origin in `frameDomains`, and the view's Undo (the version before the app's newest, restored with the write's revision) takes back the app's last write and nothing before it; sent again once the draft moved on, it answers `revision_conflict`.
+
 ## 8. Behaviour to know
 
 These were checked and left as they are:

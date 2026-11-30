@@ -39,13 +39,13 @@ const (
 
 var builderScopes = []string{"admin:builder:read", "admin:builder:write"}
 
-// builderSession signs a new member with role in and connects an AI app
-// granted scopes. It returns the session and the app's token.
+// builderSession signs a new ADMIN in and connects an AI app granted
+// scopes. It returns the session and the app's token.
 func builderSession(
-	t *testing.T, email, role string, scopes []string,
+	t *testing.T, email string, scopes []string,
 ) (*mcp.ClientSession, string) {
 	t.Helper()
-	staffMember(t, email, role)
+	staffMember(t, email, "admin")
 	c := browser(t)
 	server, clientID := staffClient(t)
 	v := verifier(t)
@@ -149,7 +149,7 @@ func byLanguage(el, en string) map[string]string {
 // the app's token a release.
 func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 	personPublishesPage(t, "builder-owner@realstack.test", faqPage)
-	s, token := builderSession(t, "builder-admin@realstack.test", "admin",
+	s, token := builderSession(t, "builder-admin@realstack.test",
 		builderScopes)
 
 	tools, err := s.ListTools(t.Context(), nil)
@@ -295,6 +295,88 @@ func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 	assert.Equal(t, staffAppName, untrustedText(t, newest["agent"]))
 }
 
+// The draft view (internal/adminmcp/draft_view.html) through the real
+// gateway and Django: the page tools name it, the store serves it with its
+// own origin as the one frame it may show, and its Undo (the version before
+// the app's newest, restored with the write's revision) takes back exactly
+// the app's last write. Sent again once the draft moved on, it is refused.
+func TestTheDraftViewUndoesExactlyTheAppsWrite(t *testing.T) {
+	const undoPage = "page:realstack-undo"
+	const view = "ui://admin/draft-preview"
+	personPublishesPage(t, "undo-owner@realstack.test", undoPage)
+	s, _ := builderSession(t, "undo-admin@realstack.test",
+		builderScopes)
+
+	tools, err := s.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	named := map[string]bool{}
+	for _, tool := range tools.Tools {
+		if ui, ok := tool.Meta["ui"].(map[string]any); ok {
+			named[tool.Name] = ui["resourceUri"] == view
+		}
+	}
+	assert.Equal(t, map[string]bool{"preview_link": true, "add_section": true,
+		"update_section": true, "move_section": true, "remove_section": true,
+		"set_texts": true, "set_theme": true, "restore_version": true}, named)
+
+	read, err := s.ReadResource(t.Context(),
+		&mcp.ReadResourceParams{URI: view})
+	require.NoError(t, err)
+	require.Len(t, read.Contents, 1)
+	assert.Equal(t, "text/html;profile=mcp-app", read.Contents[0].MIMEType)
+	csp := read.Contents[0].Meta["ui"].(map[string]any)["csp"]
+	assert.Equal(t, map[string]any{
+		"frameDomains": []any{"https://" + storeHost},
+	}, csp)
+
+	start := revisionOf(t, getPage(t, s, undoPage))
+	added := structured(t, call(t, s, "add_section", map[string]any{
+		"page": undoPage, "revision": start, "type": "faq",
+		"texts": map[string]any{"/heading": byLanguage("Ερωτήσεις", "Questions")},
+		"blocks": []any{map[string]any{
+			"type": "faq_item",
+			"texts": map[string]any{
+				"/question": byLanguage("Ερώτηση;", "Question?"),
+				"/answer":   byLanguage("Απάντηση.", "Answer."),
+			},
+		}},
+	}))
+	faq := added["node"].(map[string]any)["id"].(string)
+	before := added["node"].(map[string]any)["settings"].(map[string]any)["surface"]
+	require.NotEqual(t, "muted", before)
+	written := revisionOf(t, structured(t, call(t, s, "update_section",
+		map[string]any{
+			"page": undoPage, "revision": revisionOf(t, added), "id": faq,
+			"settings": map[string]any{"surface": "muted"},
+		})))
+
+	// Undo as the view runs it.
+	versions := structured(t, call(t, s, "list_versions",
+		map[string]any{"page": undoPage}))["versions"].([]any)
+	require.GreaterOrEqual(t, len(versions), 2, "%v", versions)
+	newest := versions[0].(map[string]any)
+	assert.Equal(t, "checkpoint", newest["kind"])
+	assert.Equal(t, staffAppName, untrustedText(t, newest["agent"]))
+	replaced := int64(versions[1].(map[string]any)["number"].(float64))
+	undone := revisionOf(t, structured(t, call(t, s, "restore_version",
+		map[string]any{
+			"page": undoPage, "revision": written, "number": replaced,
+		})))
+	require.Greater(t, undone, written)
+
+	page := getPage(t, s, undoPage)
+	section := sectionOf(page, faq)
+	require.NotNil(t, section, "the section the earlier write added stays")
+	assert.Equal(t, before, section["settings"].(map[string]any)["surface"],
+		"only the last write was taken back")
+
+	again := errorText(t, call(t, s, "restore_version", map[string]any{
+		"page": undoPage, "revision": written, "number": replaced,
+	}))
+	assert.Contains(t, again, `"code":"revision_conflict"`)
+	assert.Equal(t, undone, revisionOf(t, getPage(t, s, undoPage)))
+}
+
 // A STAFF member's app may read the pages and never write them, and an
 // ADMIN's app not granted the write scope may not either: the gateway
 // refuses both, and nothing is written.
@@ -312,7 +394,7 @@ func TestABuilderWriteNotOpenToTheAppIsRefused(t *testing.T) {
 	staffApp := connectAdmin(t, grant(t, c, server, clientID, v, resp,
 		consent, []string{"admin:builder:read"}))
 	adminApp, _ := builderSession(t, "builder-reader@realstack.test",
-		"admin", []string{"admin:builder:read"})
+		[]string{"admin:builder:read"})
 
 	for app, code := range map[*mcp.ClientSession]string{
 		staffApp: "not_allowed", adminApp: "not_granted",
@@ -367,7 +449,7 @@ func answerOf(resp *http.Response) (toolAnswer, error) {
 // next call: Django answers 404, and the gateway answers access_off, or
 // 404 once it has read the switch itself.
 func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
-	s, token := builderSession(t, "builder-cut@realstack.test", "admin",
+	s, token := builderSession(t, "builder-cut@realstack.test",
 		builderScopes)
 	getPage(t, s, homePage)
 
