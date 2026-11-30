@@ -82,6 +82,7 @@
       kept: "Kept as a draft. A person publishes it in the store's editor.",
       undoing: "Undoing…",
       undone: "Undone: the page is back to how it was before this change.",
+      undoneNoPreview: "Undone: the page is back to how it was before this change. The preview could not be refreshed; ask in the chat for a preview link.",
       undoStale: "This change can no longer be undone here: the page changed since. Use the version history in the store's editor.",
       undoFailed: "Undo failed; nothing was changed. Try again.",
     },
@@ -99,6 +100,7 @@
       kept: "Διατηρήθηκε ως πρόχειρο. Ένα άτομο το δημοσιεύει στον επεξεργαστή του καταστήματος.",
       undoing: "Αναίρεση…",
       undone: "Αναιρέθηκε: η σελίδα είναι όπως ήταν πριν από αυτή την αλλαγή.",
+      undoneNoPreview: "Αναιρέθηκε: η σελίδα είναι όπως ήταν πριν από αυτή την αλλαγή. Η προεπισκόπηση δεν ανανεώθηκε· ζητήστε στη συνομιλία έναν σύνδεσμο προεπισκόπησης.",
       undoStale: "Αυτή η αλλαγή δεν αναιρείται πια εδώ: η σελίδα άλλαξε από τότε. Χρησιμοποιήστε το ιστορικό εκδόσεων στον επεξεργαστή του καταστήματος.",
       undoFailed: "Η αναίρεση απέτυχε· δεν άλλαξε τίποτα. Δοκιμάστε ξανά.",
     },
@@ -193,8 +195,18 @@
     $("open").hidden = !host.hostCapabilities.openLinks;
   }
 
-  // Answers whether this request is still the newest, so a caller knows
-  // whether it may say anything after it.
+  // A preview that could not be made shows nothing: the frame and the link
+  // of an earlier revision would show a draft that is no longer there.
+  function clearPreview() {
+    previewURL = "";
+    const frame = $("frame");
+    frame.hidden = true;
+    frame.removeAttribute("src");
+    $("open").hidden = true;
+  }
+
+  // Answers "stale" when a newer request was made since (it says nothing),
+  // else "shown" or "failed", so a caller knows what it may say after it.
   async function loadPreview() {
     const seq = ++previewSeq;
     say("loading");
@@ -205,10 +217,14 @@
     } catch {
       res = null;
     }
-    if (seq !== previewSeq) return false;
-    if (!res || res.isError || !res.structuredContent) say("previewFailed");
-    else showPreview(res.structuredContent.url);
-    return true;
+    if (seq !== previewSeq) return "stale";
+    if (!res || res.isError || !res.structuredContent) {
+      clearPreview();
+      say("previewFailed");
+      return "failed";
+    }
+    showPreview(res.structuredContent.url);
+    return "shown";
   }
 
   function tell(message) {
@@ -297,7 +313,10 @@
       tell(`The person undid the change to ${draft.page}: version ` +
         `${replaced.number} was restored and the draft is now at revision ` +
         `${draft.revision}. Read the page again before changing it.`);
-      loadPreview().then((newest) => { if (newest) say("undone"); });
+      loadPreview().then((outcome) => {
+        if (outcome === "shown") say("undone");
+        else if (outcome === "failed") say("undoneNoPreview");
+      });
     } catch {
       retry();
     }
