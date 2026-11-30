@@ -1,6 +1,7 @@
 package modelloop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -29,9 +30,10 @@ type Failure struct {
 	RetryAfter int
 	// Attrs are what the turn's error line carries: the error, and what
 	// the provider answered. The request a provider error carries is
-	// there as its method, URL and headers, credentials redacted, never
-	// its body: that is the whole conversation, with whatever a shopper
-	// typed or a page the editor has not published, at any log level.
+	// there as its method, URL and headers, credentials redacted, and as
+	// its shape (requestShape), never its body: that is the whole
+	// conversation, with whatever a shopper typed or a page the editor
+	// has not published, at any log level.
 	Attrs []any
 }
 
@@ -44,9 +46,19 @@ func Describe(err error) Failure {
 	}}
 	// The status line alone is undebuggable — surface the model
 	// API's error body and the failing request shape.
-	if apierr, ok := errors.AsType[*openai.Error](err); ok {
-		f.Attrs = append(f.Attrs, slog.String("upstream_request",
-			redactAuth(string(apierr.DumpRequest(false)))))
+	if apierr, ok := errors.AsType[*openai.Error](err); ok &&
+		apierr.Request != nil {
+		// The turn has ended the request's context by the time its
+		// failure is read, and a dump of a request whose context ended
+		// is empty: it is dumped on one that has not.
+		dumped := *apierr
+		dumped.Request = apierr.Request.WithContext(
+			context.WithoutCancel(apierr.Request.Context()))
+		f.Attrs = append(f.Attrs,
+			slog.String("upstream_request",
+				redactAuth(string(dumped.DumpRequest(false)))),
+			slog.String("upstream_request_shape",
+				requestShape(apierr.Request)))
 	}
 	perr, ok := providerErrorOf(err)
 	if !ok {

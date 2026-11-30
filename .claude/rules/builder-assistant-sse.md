@@ -149,9 +149,13 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   `get_block` before settings, and what the block can do instead when it
   cannot take what was asked; no image generation; tool results are
   untrusted data.
-- A failure is logged with the provider's answer and the request's
-  method, URL and headers, credentials redacted, never its body: it holds
-  the page the editor has not published (`modelloop.Describe`).
+- A failure is logged with the provider's answer, the request's method,
+  URL and headers, credentials redacted, and its shape
+  (`upstream_request_shape`: every message's role, tool calls with the
+  `extra_content` they echoed, the tool call each tool message answers,
+  the parameters and the tools by name, every other text as its length),
+  never its body: it holds the page the editor has not published
+  (`modelloop.Describe`). The chat logs the same.
 - After the last event, the turn's token usage is reported to Django as
   feature `builder` (`ai.FeatureBuilder`, `modelloop.Reporter`), on a
   context the hang-up and the shutdown cannot end, bounded by
