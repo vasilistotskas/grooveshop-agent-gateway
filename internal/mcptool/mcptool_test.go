@@ -283,3 +283,47 @@ func TestEveryGatewayCodeIsCountedAsItself(t *testing.T) {
 		assert.Equal(t, code, counted(code))
 	}
 }
+
+// A refusal with problems names each one's code and path in its log line,
+// so a refused write is explained from the log, and never its message or
+// detail, which can carry the text the model wrote. Past
+// maxLoggedProblems the rest are counted.
+func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
+	out := &output{}
+	rec := Recorder{Server: ServerBuilderAssistant,
+		Log: slog.New(slog.NewJSONHandler(out, nil))}
+	problems := []Problem{
+		{Path: "/i18n/fr/hero/heading", Code: "unknown_locale",
+			Message: "secret words", Detail: MarkUntrusted("model", argumentValue)},
+		{Page: "page:about", Path: "/sections/hero/settings/heading",
+			Code: "invalid_settings"},
+	}
+	for range maxLoggedProblems {
+		problems = append(problems, Problem{Path: "/x", Code: "required"})
+	}
+	session := serve(t, func(srv *mcp.Server) {
+		Add(srv, rec, &mcp.Tool{Name: "set_texts",
+			Annotations: ReadOnly("Set texts")}, func(
+			context.Context, *mcp.CallToolRequest, secretIn,
+		) (*mcp.CallToolResult, secretOut, error) {
+			return nil, secretOut{}, &ToolError{Code: CodeInvalid,
+				Problems: problems, Hint: "fix them"}
+		})
+	})
+
+	_, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_texts", Arguments: map[string]any{"secret": "x"},
+	})
+	require.NoError(t, err)
+
+	raw, lines := out.lines(t)
+	require.Len(t, lines, 1)
+	logged := lines[0]["problems"].([]any)
+	require.Len(t, logged, maxLoggedProblems+1)
+	assert.Equal(t, "unknown_locale /i18n/fr/hero/heading", logged[0])
+	assert.Equal(t,
+		"invalid_settings page:about/sections/hero/settings/heading", logged[1])
+	assert.Equal(t, "and 2 more", logged[maxLoggedProblems])
+	assert.NotContains(t, raw, "secret words")
+	assert.NotContains(t, raw, argumentValue)
+}
