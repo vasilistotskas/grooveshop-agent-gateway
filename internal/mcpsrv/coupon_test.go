@@ -124,9 +124,10 @@ func TestCouponToolsNeedACart(t *testing.T) {
 	assert.False(t, activity.Mutated())
 }
 
-// Every tool that acts on an existing cart answers a shopper who has none
-// with no_cart and what to do instead, never asking Django and never a
-// bare "cartId is required", which a model repeated to the shopper.
+// Every tool that acts on an existing cart answers a call that names none
+// with no_cart: pass the id held, else what to do with no cart. It never
+// asks Django, and is never a bare "cartId is required", which a model
+// repeated to the shopper.
 func TestCartToolsAnswerNoCartBeforeTheFirstAdd(t *testing.T) {
 	h, seen := couponDjango(t, http.StatusOK)
 	guest := tenant.NewContext(t.Context(), cartTenant())
@@ -152,7 +153,16 @@ func TestCartToolsAnswerNoCartBeforeTheFirstAdd(t *testing.T) {
 		var toolErr *mcptool.ToolError
 		require.ErrorAs(t, call(), &toolErr, name)
 		assert.Equal(t, mcptool.CodeNoCart, toolErr.Code, name)
-		assert.NotEmpty(t, toolErr.Hint, name)
+		assert.Contains(t, toolErr.Hint, "pass the cartId you were given", name)
 	}
+	assert.Empty(t, *seen)
+
+	// A signed-in shopper's own cart needs no cartId: the line checks
+	// that follow the cart's are what answer.
+	_, _, err := h.updateCartItem(signedIn(t), nil, UpdateCartItemIn{})
+	require.EqualError(t, err, "itemId and a positive quantity are "+
+		"required; use remove_cart_item to delete a line")
+	_, _, err = h.removeCartItem(signedIn(t), nil, RemoveCartItemIn{})
+	require.EqualError(t, err, "itemId is required")
 	assert.Empty(t, *seen)
 }

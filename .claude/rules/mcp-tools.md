@@ -82,7 +82,9 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   reason as the code), a cart tool called before the shopper has a cart
   (`no_cart`, `mcpsrv.noCart`, from `get_cart`, `update_cart_item`,
   `remove_cart_item`, `apply_coupon`, `remove_coupon` and
-  `get_checkout_link`; its hint says what to do instead, and
+  `get_checkout_link`: the call named no cartId and no shopper is signed
+  in, which the tool cannot tell from a caller that left out the id it
+  holds, so its hint says to pass the id given, else what to do, and
   `apply_coupon`'s says to ask for the product first and never to add one
   only to try a code), the checkout store down
   (`errCheckoutUnavailable`, one value, `retryAfterSeconds` as an

@@ -42,7 +42,8 @@ type Problem struct {
 //   - Code: the store's stable code when it gave one for a refusal the
 //     agent may explain (Django's `code`, or a refused coupon's
 //     `reason`), else the gateway's own.
-//   - Detail: the store's explanation, in the store's language.
+//   - Detail: the store's explanation, in the store's language; for a
+//     state the gateway itself finds (no_cart), its own plain statement.
 //   - RetryAfter: seconds to wait before retrying, when known.
 //   - Problems: per-path validation issues, when the refusal carries them.
 //   - Hint: what the agent should do next.

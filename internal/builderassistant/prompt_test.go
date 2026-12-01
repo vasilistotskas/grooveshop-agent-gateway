@@ -34,7 +34,8 @@ func TestSystemPrompt(t *testing.T) {
 	assert.Contains(t, p, "Reply to the person in Greek (el)")
 	assert.NotContains(t, p, "offer_ideas")
 	// A page review "corrected" a brand slogan (webside, 2026-12-01).
-	assert.Contains(t, p, "Never change a brand name, a slogan or deliberate wordplay")
+	assert.Contains(t, p, "Unless the person asks you to, never change a "+
+		"brand name, a slogan or deliberate wordplay")
 	assert.Contains(t, p, "never claim a check you did not make")
 
 	p = promptFor(t, "hero_1", adminmcp.EditorIdeas, "en")
