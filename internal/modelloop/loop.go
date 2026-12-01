@@ -305,10 +305,12 @@ const lastCallInstruction = "You have no steps left and no tools: answer " +
 // reviews"): a call no tool answers, which the provider then refuses as an
 // invalid argument when the turn sends it back. A delta that names its
 // index keeps it; a call that names none takes the next index no call
-// holds, so a stream that mixes the two never gives two calls one index.
+// holds, so a stream that mixes the two never gives two calls one index,
+// and a later delta of it that names neither id nor index continues it.
 type toolCallIndexes struct {
-	byID map[string]int64
-	next int64
+	byID    map[string]int64
+	next    int64
+	current int64
 }
 
 func (x *toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
@@ -316,21 +318,24 @@ func (x *toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
 		calls := chunk.Choices[c].Delta.ToolCalls
 		for i := range calls {
 			tc := &calls[i]
-			if tc.ID == "" {
-				continue
-			}
-			if tc.JSON.Index.Valid() {
-				x.byID[tc.ID] = tc.Index
+			switch {
+			case tc.JSON.Index.Valid():
+				if tc.ID != "" {
+					x.byID[tc.ID] = tc.Index
+				}
 				x.next = max(x.next, tc.Index+1)
-				continue
+			case tc.ID == "":
+				tc.Index = x.current
+			default:
+				index, seen := x.byID[tc.ID]
+				if !seen {
+					index = x.next
+					x.byID[tc.ID] = index
+					x.next++
+				}
+				tc.Index = index
 			}
-			index, seen := x.byID[tc.ID]
-			if !seen {
-				index = x.next
-				x.byID[tc.ID] = index
-				x.next++
-			}
-			tc.Index = index
+			x.current = tc.Index
 		}
 	}
 }

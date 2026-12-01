@@ -318,7 +318,8 @@ const geminiParallelCalls = `data: {"id":"c","object":"chat.completion.chunk",` 
 	`data: {"id":"c","object":"chat.completion.chunk",` +
 	`"created":1,"model":"m","choices":[{"index":0,"delta":{` +
 	`"tool_calls":[{"id":"call_1416757606273313652","type":"function",` +
-	`"function":{"name":"get_product_reviews","arguments":"{\"productId\":68}"}}]},` +
+	`"function":{"name":"get_product_reviews","arguments":"{\"productId\":68}"},` +
+	`"extra_content":{"google":{"thought_signature":"sig-68"}}}]},` +
 	`"finish_reason":null}]}` + "\n\n" +
 	`data: {"id":"c","object":"chat.completion.chunk",` +
 	`"created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
@@ -384,6 +385,12 @@ func TestParallelToolCallsStreamedWithoutAnIndexStayApart(t *testing.T) {
 		assert.Equal(t, "get_product_reviews", fn["name"])
 		assert.Equal(t, want, fn["arguments"])
 	}
+	// Gemini 3 refuses a call sent back without its thought signature:
+	// the second call's goes back on the second call, not the first.
+	assert.NotContains(t, sent[0], "extra_content")
+	assert.Equal(t,
+		map[string]any{"google": map[string]any{"thought_signature": "sig-68"}},
+		sent[1].(map[string]any)["extra_content"])
 }
 
 // saying is a Surface that records what it was told to say.
@@ -490,13 +497,15 @@ func TestACutReplyFailsTheTurn(t *testing.T) {
 
 // A call that names no index takes one no call in the stream holds, even
 // after a call that named its own: index 1 named first, the unnamed call
-// is 2, never 1, which would merge the two.
+// is 2, never 1, which would merge the two. Its later argument delta,
+// with no id and no index, stays on 2.
 func TestAnUnindexedToolCallTakesAFreeIndex(t *testing.T) {
 	x := toolCallIndexes{byID: map[string]int64{}}
 	var indexes []int64
 	for _, raw := range []string{
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}]}}]}`,
-		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"b","type":"function","function":{"name":"g","arguments":"{}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"b","type":"function","function":{"name":"g","arguments":"{\"q\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"1}"}}]}}]}`,
 		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"c","type":"function","function":{"name":"h","arguments":"{}"}}]}}]}`,
 	} {
 		var chunk openai.ChatCompletionChunk
@@ -504,5 +513,6 @@ func TestAnUnindexedToolCallTakesAFreeIndex(t *testing.T) {
 		x.assign(&chunk)
 		indexes = append(indexes, chunk.Choices[0].Delta.ToolCalls[0].Index)
 	}
-	assert.Equal(t, []int64{1, 2, 3}, indexes)
+	assert.Equal(t, []int64{1, 2, 2, 3}, indexes,
+		"a later delta naming neither id nor index continues its call")
 }
