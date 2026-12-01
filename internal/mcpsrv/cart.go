@@ -353,8 +353,18 @@ func (h *handlers) applyCoupon(
 	}
 	lang := django.Language(ctx, t.TenantConfig)
 	code := strings.TrimSpace(in.Code)
-	if code == "" || (in.CartID == "" && !django.HasCartToken(ctx)) {
-		return nil, out, errors.New("cartId and code are required")
+	if code == "" {
+		return nil, out, errors.New("code is required")
+	}
+	if in.CartID == "" && !django.HasCartToken(ctx) {
+		// A coupon applies to a cart. The model is told what to do next,
+		// and not to make a cart only to try the code: that changes a
+		// cart the shopper never asked to change.
+		return nil, out, &mcptool.ToolError{Code: "no_cart",
+			Detail: "the shopper has no cart yet",
+			Hint: "a coupon applies to a cart: ask the shopper which " +
+				"product they want first, add it when they say so, then " +
+				"apply the code; never add a product only to try a code"}
 	}
 	c, err := h.deps.Django.ApplyCoupon(
 		ctx, t.Domain, lang, in.CartID, code)

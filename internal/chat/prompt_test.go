@@ -96,6 +96,29 @@ func TestSystemPromptBatchesIndependentLookups(t *testing.T) {
 		"request them together in one step")
 }
 
+// A tool's failure reaches the shopper in their language with the tool's
+// reason, never as the tool's English text (#240).
+func TestSystemPromptExplainsFailuresInTheReplysLanguage(t *testing.T) {
+	p := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, p, "in the language of your reply: give the reason the tool gave, never its English text")
+	assert.NotContains(t, p, "tool's own words")
+}
+
+// The cart changes only when the shopper asks: Gemini added a product
+// unasked to try a coupon (#240).
+func TestSystemPromptChangesTheCartOnlyWhenAsked(t *testing.T) {
+	assert.Contains(t, systemPrompt(testTenant(), "el", "", false),
+		"change the cart only when the shopper asks for that change")
+}
+
+// Amounts are the tools' own, written as the reply's language writes
+// money, so one reply never mixes 19.99 € and 19,99 € (#240).
+func TestSystemPromptWritesAmountsInTheReplysLanguage(t *testing.T) {
+	p := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, p, "never round or recompute it")
+	assert.Contains(t, p, "written the way the language of your reply writes money")
+}
+
 func TestSystemPromptWithCart(t *testing.T) {
 	p := systemPrompt(testTenant(), "el", "cart-uuid-1", false)
 	assert.Contains(t, p, "cart-uuid-1")
@@ -119,7 +142,7 @@ func TestSystemPromptOffersCouponsOnlyWithPromotions(t *testing.T) {
 	p := systemPrompt(tn, tn.DefaultLocale, "", false)
 	assert.Contains(t, p, "apply_coupon")
 	assert.Contains(t, p, "never invent or guess codes")
-	assert.Contains(t, p, "in the tool's own words")
+	assert.Contains(t, p, "with the store's reason, in the language of your reply")
 
 	tn.Features.Promotions = false
 	assert.NotContains(t, systemPrompt(tn, tn.DefaultLocale, "", false), "coupon")

@@ -104,9 +104,12 @@ func TestCouponToolsNeedACart(t *testing.T) {
 	guest := tenant.NewContext(t.Context(), cartTenant())
 
 	_, _, err := h.applyCoupon(guest, nil, ApplyCouponIn{Code: "SAVE10"})
-	require.EqualError(t, err, "cartId and code are required")
+	var noCart *mcptool.ToolError
+	require.ErrorAs(t, err, &noCart)
+	assert.Equal(t, "no_cart", noCart.Code)
+	assert.Contains(t, noCart.Hint, "never add a product only to try a code")
 	_, _, err = h.applyCoupon(signedIn(t), nil, ApplyCouponIn{Code: " "})
-	require.EqualError(t, err, "cartId and code are required")
+	require.EqualError(t, err, "code is required")
 	_, _, err = h.removeCoupon(guest, nil, RemoveCouponIn{})
 	require.EqualError(t, err, "cartId is required")
 	assert.Empty(t, *seen)
