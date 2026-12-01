@@ -161,7 +161,11 @@ func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 	page := getPage(t, s, faqPage)
 	start := revisionOf(t, page)
 	assert.Equal(t, "el", page["defaultLanguage"])
-	assert.ElementsMatch(t, []any{"el", "en"}, page["languages"])
+	// The real stack's store serves its default alone (no
+	// available_locales): a text is owed in Greek, and English may be
+	// written, never required (#239).
+	assert.Equal(t, []any{"el"}, page["languages"])
+	assert.Equal(t, []any{"en"}, page["optionalLanguages"])
 	assert.Empty(t, page["sections"], "the page as its person released it")
 
 	var offered []string
