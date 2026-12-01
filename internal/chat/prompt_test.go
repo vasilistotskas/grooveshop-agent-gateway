@@ -107,8 +107,21 @@ func TestSystemPromptExplainsFailuresInTheReplysLanguage(t *testing.T) {
 // The cart changes only when the shopper asks: Gemini added a product
 // unasked to try a coupon (#240).
 func TestSystemPromptChangesTheCartOnlyWhenAsked(t *testing.T) {
-	assert.Contains(t, systemPrompt(testTenant(), "el", "", false),
+	prompt := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, prompt,
 		"change the cart only when the shopper asks for that change")
+	// Asked for "2 of that one" after a list of a model in three colours,
+	// Gemini added the white one unasked (staging, 2026-12-01).
+	assert.Contains(t, prompt, "ask which one before adding it")
+}
+
+// Asked about loyalty points, Gemini said the store had none (it has
+// them), and asked to match a price, that "our prices are fixed": neither
+// came from a tool (staging, 2026-12-01). What no tool showed is unknown,
+// never absent.
+func TestSystemPromptClaimsNoStoreFactNoToolShowed(t *testing.T) {
+	assert.Contains(t, systemPrompt(testTenant(), "el", "", false),
+		"Never say the store lacks something")
 }
 
 // Amounts are the tools' own, written as the reply's language writes

@@ -96,8 +96,11 @@ cross-repo change. The code wins over this page.
   live product's name. `track_order` shows the SKU it was sold under too
   (`OrderItem.SKU`); the UCP/ACP order and completed-checkout lines carry
   the name only. The prompt also forbids naming a product,
-  category or brand no tool result showed, and answers return and
-  policy questions only from `get_store_policies`. `turnId` is a UUID the widget mints per message and sends
+  category or brand no tool result showed, or saying the store lacks
+  something or has a rule no tool result showed, and answers return and
+  policy questions only from `get_store_policies`. It asks which product
+  the shopper means before adding one of several that match (the colours
+  of one model). `turnId` is a UUID the widget mints per message and sends
   again when the shopper retries it: each `add_to_cart` of the turn
   sends an `Idempotency-Key` derived from it, the call and how many
   identical adds the turn already made (`mcpsrv.Turn`), so Django's
