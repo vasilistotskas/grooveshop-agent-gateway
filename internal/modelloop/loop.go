@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,23 +75,32 @@ type Result struct {
 	Unanswered *Unanswered
 }
 
-// Unanswered is how a turn that said Incomplete ended.
+// Unanswered is how a turn that said Incomplete ended. It goes to the
+// log, so it holds nothing the model or the person wrote: tool names
+// only when they are among the tools the turn offered, any other only
+// counted (a name the model made up can carry a shopper's words).
 type Unanswered struct {
 	// ModelCalls is how many model calls the turn made.
 	ModelCalls int
-	// FinishReason is the last call's, as the provider sent it.
+	// FinishReason is the last call's, as the provider sent it; empty
+	// when it sent no choice.
 	FinishReason string
-	// ToolCalls names the tools the last call still asked for, which
-	// did not run: on the last iteration, one sent tool_choice none.
+	// ToolCalls names the offered tools the last call still asked for,
+	// which did not run: on the last iteration, one sent tool_choice
+	// none.
 	ToolCalls []string
+	// UnofferedToolCalls counts the last call's tool calls that named no
+	// offered tool.
+	UnofferedToolCalls int
 }
 
 // Attrs are the log attributes of u.
 func (u *Unanswered) Attrs() []any {
 	return []any{
-		"model_calls", u.ModelCalls,
-		"finish_reason", u.FinishReason,
-		"unrun_tool_calls", u.ToolCalls,
+		slog.Int("model_calls", u.ModelCalls),
+		slog.String("finish_reason", u.FinishReason),
+		slog.Any("unrun_tool_calls", u.ToolCalls),
+		slog.Int("unoffered_tool_calls", u.UnofferedToolCalls),
 	}
 }
 
@@ -111,6 +121,12 @@ func Run(
 	messages := p.Messages
 	var usage ai.Usage
 	var reply strings.Builder
+	offered := make(map[string]bool, len(p.Tools))
+	for _, tool := range p.Tools {
+		if f := tool.OfFunction; f != nil {
+			offered[f.Function.Name] = true
+		}
+	}
 	ending := Unanswered{}
 	for iteration := range p.MaxIterations {
 		last := iteration == p.MaxIterations-1
@@ -144,7 +160,11 @@ func Run(
 		msg := acc.Choices[0].Message
 		ending.FinishReason = acc.Choices[0].FinishReason
 		for _, call := range msg.ToolCalls {
-			ending.ToolCalls = append(ending.ToolCalls, call.Function.Name)
+			if offered[call.Function.Name] {
+				ending.ToolCalls = append(ending.ToolCalls, call.Function.Name)
+			} else {
+				ending.UnofferedToolCalls++
+			}
 		}
 
 		if msg.Refusal != "" {

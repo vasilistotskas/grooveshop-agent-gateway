@@ -81,8 +81,8 @@ func TestSystemPromptAnswersPoliciesFromTheTool(t *testing.T) {
 		"returns and the store's policies only from get_store_policies")
 }
 
-// A stated budget reaches the search as its price filter, so the cards
-// the widget shows are within it (#235).
+// A stated budget reaches the search as its price filter, so the products
+// suggested are within it (#235).
 func TestSystemPromptAppliesAStatedBudget(t *testing.T) {
 	p := systemPrompt(testTenant(), "el", "", false)
 	assert.Contains(t, p, "pass it to search_products as priceMax")
