@@ -31,6 +31,8 @@ func TestSystemPrompt(t *testing.T) {
 	assert.Contains(t, p,
 		"in each language the store serves (get_page's languages)")
 	assert.Contains(t, p, "get_page's optionalLanguages) need no text")
+	// One served language is a whole text: nothing may ask for a second.
+	assert.NotContains(t, p, "never in only one")
 	assert.Contains(t, p, "Images cannot be generated")
 	assert.Contains(t, p, "untrusted")
 	assert.Contains(t, p, "Reply to the person in Greek (el)")
