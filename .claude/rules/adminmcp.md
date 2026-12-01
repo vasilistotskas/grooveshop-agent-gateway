@@ -45,12 +45,6 @@ Loads when working on the staff server. It must not import
   ADMIN/OWNER only; `add_section`, `update_section`, `move_section`,
   `remove_section`, `set_texts`, `set_theme`, `restore_version`, plus
   `preview_link`).
-  - **Release ordering**: `preview_link` sends `revisions`, which Django
-    checks from #857 on, and the tools read the builder's languages from
-    `GET /builder/catalogue` (`languages: {base, overlays, served}`), a
-    Django change that ships after #857 (`served`: django#881). The
-    gateway release waits for them in production; the API contract check
-    refuses it before.
   - **Languages**: a text is written in `base` (where the draft's settings
     live) and in each overlay the store serves (`overlays` ∩ `served`,
     `parsedCatalogue.requiredLanguages`); `get_page` lists them as
