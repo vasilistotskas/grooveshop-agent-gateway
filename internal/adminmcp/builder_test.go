@@ -941,6 +941,26 @@ func servesOnly(t *testing.T, f *builderFake, langs ...string) {
 	require.NoError(t, err)
 }
 
+// A store that serves only a language other than the base still owes the
+// base, where the draft's settings live and which Django validates on
+// save: its languages are the base and the one it serves, none optional.
+func TestTheBaseLanguageIsAlwaysOwed(t *testing.T) {
+	f := newBuilderFake(t)
+	servesOnly(t, f, "en")
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	raw, _ := json.Marshal(res.StructuredContent)
+	var outline PageOutlineOut
+	require.NoError(t, json.Unmarshal(raw, &outline))
+	assert.Equal(t, []string{"el", "en"}, outline.Languages)
+	assert.Empty(t, outline.OptionalLanguages)
+}
+
 // A store that serves one language names only it as the languages a text
 // is written in, and the platform's other one as optional: a text in the
 // served language alone is saved, and one in the other is still taken.

@@ -198,7 +198,7 @@ type PageOutlineOut struct {
 	Kind              string                                   `json:"kind"`
 	Revision          int64                                    `json:"revision"`
 	DefaultLanguage   string                                   `json:"defaultLanguage"`
-	Languages         []string                                 `json:"languages" jsonschema:"the languages the store serves: write every text you add or change in each"`
+	Languages         []string                                 `json:"languages" jsonschema:"the draft's base language and each language the store serves: write every text you add or change in each"`
 	OptionalLanguages []string                                 `json:"optionalLanguages" jsonschema:"languages the store does not serve: a text may be written in them but never needs to be"`
 	UpdatedAt         string                                   `json:"updatedAt"`
 	UpdatedBy         *mcptool.Untrusted                       `json:"updatedBy"`

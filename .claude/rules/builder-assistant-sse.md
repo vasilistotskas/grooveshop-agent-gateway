@@ -156,8 +156,8 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   reaches a Django write route. With a node selected, a write outside it is
   the tool error `outside_selection`, which the model reads and corrects.
 - The system prompt (`systemPrompt`, in English; the model replies in the
-  editor's language): the page it edits; every store text in each
-  language the store serves (`get_page`'s `languages`), the others
+  editor's language): the page it edits; every store text in the base
+  and each language the store serves (`get_page`'s `languages`), the others
   (`optionalLanguages`) left out unless asked for; only what was asked,
   only in the selected node; `get_block` before settings, and what the
   block can do instead when it cannot take what was asked; the store's

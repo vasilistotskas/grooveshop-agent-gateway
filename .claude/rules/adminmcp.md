@@ -146,8 +146,8 @@ Loads when working on the staff server. It must not import
   `find_link_targets`, `find_media`, and in `change` mode `add_section`,
   `update_section`, `move_section`, `remove_section`, `set_texts`; in
   `ideas` mode `offer_ideas` instead of the writes, which applies 1 to 3
-  versions of the selected node (settings replaced, texts in every
-  language the store serves, `missing_language` otherwise) each to its
+  versions of the selected node (settings replaced, texts in the base
+  and every language the store serves, `missing_language` otherwise) each to its
   own copy with `update_section`'s and `set_texts`' checks and offers them only when all are valid. No tool there reaches a
   Django write route (`TestNoEditorToolReachesADjangoWriteRoute`,
   `TestTheEditorWritesOnlyInsideTheSelection`). A 404 there is not

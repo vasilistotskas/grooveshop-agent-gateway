@@ -79,8 +79,8 @@ func NewEditor(d Deps) *Editor {
 		Description: "Offer the person one to three alternative versions " +
 			"of the selected section or block, for them to choose from. " +
 			"Each idea replaces the block's non-text settings and its " +
-			"texts, written in each language the store serves (get_page's " +
-			"languages; its optionalLanguages may be left out); " +
+			"texts, written in each of get_page's languages (its " +
+			"optionalLanguages may be left out); " +
 			"its child blocks stay as they are. Each idea is checked as " +
 			"update_section and set_texts check a change; an invalid one " +
 			"is refused with its problems under /ideas/<n>, and nothing is " +
@@ -530,7 +530,8 @@ func applyIdea(
 		}), nil
 	}
 	// An idea replaces the block's texts in every language, so each text
-	// it gives comes in every language the store serves: one left out
+	// it gives comes in the base and every language the store serves
+	// (requiredLanguages): one left out
 	// would keep no text of its own and show the old version's, or none.
 	// A language the store does not serve is never shown, so it may be
 	// left out.
