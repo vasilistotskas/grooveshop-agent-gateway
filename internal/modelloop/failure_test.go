@@ -138,8 +138,8 @@ func TestAFailureLogsTheShapeOfTheRequestItRefused(t *testing.T) {
 			BaseURL: "https://provider.test/v1beta/openai/",
 			Model:   "gemini-test", APIKey: "sk-secret",
 			ReasoningEffort: "low"},
+		System: "the store's prompt",
 		Messages: []openai.ChatCompletionMessageParamUnion{
-			openai.SystemMessage("the store's prompt"),
 			openai.UserMessage("what the shopper typed"),
 		},
 		Tools: []openai.ChatCompletionToolUnionParam{

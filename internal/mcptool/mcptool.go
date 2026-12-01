@@ -270,23 +270,38 @@ func Add[In, Out any](
 // names; the rest are counted.
 const maxLoggedProblems = 10
 
+// maxLoggedPathRunes bounds each logged problem's path: a path can hold a
+// key the model wrote (a texts pointer, a settings key), which may be
+// prose.
+const maxLoggedPathRunes = 80
+
 // problemsAttr names a refusal's problems in its log line, each as its
 // code, its page when it names one, and its path ("unknown_locale
 // /i18n/fr/hero/heading", "invalid_settings page:about /sections/…"): what the
 // model was told was wrong, so a refused write can be explained from the
 // log. Never a problem's message or detail, which can carry the text the
-// model wrote or a customer's.
+// model wrote or a customer's; a path, which can hold a key the model
+// made up, is cut at maxLoggedPathRunes.
 func problemsAttr(problems []Problem) slog.Attr {
 	named := make([]string, 0, min(len(problems), maxLoggedProblems)+1)
 	for _, p := range problems[:min(len(problems), maxLoggedProblems)] {
 		named = append(named, strings.Join(slices.DeleteFunc(
-			[]string{p.Code, p.Page, p.Path},
+			[]string{p.Code, p.Page, cut(p.Path, maxLoggedPathRunes)},
 			func(s string) bool { return s == "" }), " "))
 	}
 	if more := len(problems) - maxLoggedProblems; more > 0 {
 		named = append(named, fmt.Sprintf("and %d more", more))
 	}
 	return slog.Any("problems", named)
+}
+
+// cut is s, or its first n runes and an ellipsis.
+func cut(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n]) + "…"
 }
 
 // OutputSchema is a tool's output schema for t, inferred as the SDK would

@@ -298,7 +298,10 @@ func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
 		{Page: "page:about", Path: "/sections/hero/settings/heading",
 			Code: "invalid_settings"},
 	}
-	for range maxLoggedProblems {
+	prose := "/texts/" + strings.Repeat("Καλώς ήρθατε στις εκπτώσεις ", 10)
+	problems = append(problems, Problem{Path: prose,
+		Code: "untranslatable_setting"})
+	for range maxLoggedProblems - 1 {
 		problems = append(problems, Problem{Path: "/x", Code: "required"})
 	}
 	session := serve(t, func(srv *mcp.Server) {
@@ -323,6 +326,9 @@ func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
 	assert.Equal(t, "unknown_locale /i18n/fr/hero/heading", logged[0])
 	assert.Equal(t,
 		"invalid_settings page:about /sections/hero/settings/heading", logged[1])
+	assert.Equal(t, "untranslatable_setting "+
+		string([]rune(prose)[:maxLoggedPathRunes])+"…", logged[2],
+		"a path the model made up is cut")
 	assert.Equal(t, "and 2 more", logged[maxLoggedProblems])
 	assert.NotContains(t, raw, "secret words")
 	assert.NotContains(t, raw, argumentValue)

@@ -280,9 +280,7 @@ func (s *Service) runTurn(
 	}
 
 	messages := make(
-		[]openai.ChatCompletionMessageParamUnion, 0, len(req.History)+2)
-	messages = append(messages, openai.SystemMessage(
-		systemPrompt(t, turn, req.Mode, req.Locale)))
+		[]openai.ChatCompletionMessageParamUnion, 0, len(req.History)+1)
 	for _, m := range req.History {
 		if m.Role == roleAssistant {
 			messages = append(messages, openai.AssistantMessage(m.Text))
@@ -294,6 +292,7 @@ func (s *Service) runTurn(
 
 	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
 		Profile:       t.AIProfile,
+		System:        systemPrompt(t, turn, req.Mode, req.Locale),
 		Messages:      messages,
 		Tools:         tools,
 		MaxIterations: s.cfg.BuilderAssistantMaxIterations,

@@ -49,8 +49,9 @@ type Surface interface {
 // Params are one turn's.
 type Params struct {
 	Profile *django.AIProfile
-	// Messages open the turn: its system prompt, earlier turns and the
-	// person's message.
+	// System is the turn's system prompt, sent first on every call.
+	System string
+	// Messages follow it: earlier turns and the person's message.
 	Messages []openai.ChatCompletionMessageParamUnion
 	Tools    []openai.ChatCompletionToolUnionParam
 	// MaxIterations bounds the model calls; the last one is offered no
@@ -118,7 +119,8 @@ func Run(
 	turnCtx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 
-	messages := p.Messages
+	messages := append([]openai.ChatCompletionMessageParamUnion{
+		openai.SystemMessage(p.System)}, p.Messages...)
 	var usage ai.Usage
 	var reply strings.Builder
 	offered := make(map[string]bool, len(p.Tools))
@@ -149,11 +151,15 @@ func Run(
 			// Offered no tools after rounds of them, Claude can end the
 			// turn with no text at all (2026-12-01, the editor's
 			// assistant after nine rounds): the person sees nothing of
-			// what was done. Told it has no steps left, Gemini and Claude
-			// both answer in prose (measured the same day). The message
-			// goes to this call only, never into the stored conversation.
-			params.Messages = append(slices.Clip(messages),
-				openai.UserMessage(lastCallInstruction))
+			// what was done. Told in this call's system prompt that it has
+			// no steps left, Gemini and Claude both answer in prose
+			// (measured 2026-12-01, 3 of 3 each). The system prompt, not
+			// a user message after the tool results: Mistral refuses a
+			// user message right after a tool message. It goes to this
+			// call only, never into the stored conversation.
+			params.Messages = append([]openai.ChatCompletionMessageParamUnion{
+				openai.SystemMessage(p.System + "\n\n" + lastCallInstruction),
+			}, messages[1:]...)
 		}
 		params.ReasoningEffort = shared.ReasoningEffort(p.Profile.ReasoningEffort)
 
