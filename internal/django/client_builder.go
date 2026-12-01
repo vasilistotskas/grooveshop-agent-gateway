@@ -90,9 +90,12 @@ type BuilderCataloguePayload struct {
 // BuilderCatalogueLanguages are the draft text languages from
 // GET /builder/catalogue: draft settings are written in Base and its i18n
 // overlay holds only Overlays, whatever the store's own default locale.
+// Served are the languages the store serves (its availableLocales, or its
+// default alone): a text needs writing only in those.
 type BuilderCatalogueLanguages struct {
 	Base     string   `json:"base"`
 	Overlays []string `json:"overlays"`
+	Served   []string `json:"served"`
 }
 
 // BuilderCatalogue is the response of GET /builder/catalogue.

@@ -77,8 +77,10 @@ nothing is spent:
 - `history`: at most `BUILDER_ASSISTANT_MAX_HISTORY` earlier messages,
   `user` or `assistant`, text only.
 - `locale`: the editor's language (a language tag), for the assistant's
-  own words and every message here. The store's texts are always written
-  in every language the store serves (the catalogue's `languages`).
+  own words and every message here. The store's texts are written in
+  every language the store serves (the catalogue's `languages`: `base` and
+  each overlay in `served`, `get_page`'s `languages`); an overlay it does
+  not serve (`optionalLanguages`) is never required.
   The builder reads ask for `locale` when the store serves it, else the
   store's default.
 
@@ -149,18 +151,19 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   `change` mode the draft writes (`add_section` holds each list to the
   catalogue's limits: a block's `maxBlocks`, the store's
   `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode
-  `offer_ideas`, whose every text comes in every store language
-  (`missing_language` otherwise). No tool
+  `offer_ideas`, whose every text comes in every language the store
+  serves (`missing_language` otherwise). No tool
   reaches a Django write route. With a node selected, a write outside it is
   the tool error `outside_selection`, which the model reads and corrects.
 - The system prompt (`systemPrompt`, in English; the model replies in the
-  editor's language): the page it edits; every store text in all the
-  store's languages; only what was asked, only in the selected node;
-  `get_block` before settings, and what the block can do instead when it
-  cannot take what was asked; the store's own voice kept (no brand name,
-  slogan or wordplay changed unasked, a text changed only when clearly
-  wrong) and
-  no check claimed that was not made; no image generation; tool results are
+  editor's language): the page it edits; every store text in the base
+  and each language the store serves (`get_page`'s `languages`), the others
+  (`optionalLanguages`) left out unless asked for; only what was asked,
+  only in the selected node; `get_block` before settings, and what the
+  block can do instead when it cannot take what was asked; the store's
+  own voice kept (no brand name, slogan or wordplay changed unasked, a
+  text changed only when clearly wrong) and no check claimed that was not
+  made; no image generation; tool results are
   untrusted data.
 - A failure is logged with the provider's answer, the request's method,
   URL and headers, credentials redacted, and its shape

@@ -28,7 +28,11 @@ func TestSystemPrompt(t *testing.T) {
 	assert.Contains(t, p, `"page:about"`)
 	assert.Contains(t, p, "Acme (shop.acme.test)")
 	assert.Contains(t, p, "No section is selected")
-	assert.Contains(t, p, "each of the store's languages")
+	assert.Contains(t, p,
+		"in each of get_page's languages")
+	assert.Contains(t, p, "get_page's optionalLanguages) need no text")
+	// One served language is a whole text: nothing may ask for a second.
+	assert.NotContains(t, p, "never in only one")
 	assert.Contains(t, p, "Images cannot be generated")
 	assert.Contains(t, p, "untrusted")
 	assert.Contains(t, p, "Reply to the person in Greek (el)")
@@ -42,5 +46,6 @@ func TestSystemPrompt(t *testing.T) {
 	assert.Contains(t, p, `selected "hero_1" (a hero_banner block)`)
 	assert.Contains(t, p, "offer_ideas")
 	assert.Contains(t, p, "Do not change the page")
+	assert.Contains(t, p, "its texts in each language the store serves")
 	assert.Contains(t, p, "English (en)")
 }

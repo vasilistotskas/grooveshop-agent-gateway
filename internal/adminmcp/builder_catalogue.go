@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -91,16 +92,37 @@ type parsedCatalogue struct {
 	schemas  map[string]*jsonschema.Schema
 }
 
-func (p *parsedCatalogue) allLanguages() []string {
-	out := make([]string, 0, 1+len(p.languages.Overlays))
-	out = append(out, p.languages.Base)
-	out = append(out, p.languages.Overlays...)
+// requiredLanguages are the languages every text is written in: the base,
+// where the draft's settings live, then each overlay the store serves.
+func (p *parsedCatalogue) requiredLanguages() []string {
+	out := []string{p.languages.Base}
+	for _, lang := range p.languages.Overlays {
+		if slices.Contains(p.languages.Served, lang) {
+			out = append(out, lang)
+		}
+	}
+	return out
+}
+
+// optionalLanguages are the overlays the store does not serve: a text may
+// be written in them, never needs to be, as the storefront never shows
+// them.
+func (p *parsedCatalogue) optionalLanguages() []string {
+	out := []string{}
+	for _, lang := range p.languages.Overlays {
+		if !slices.Contains(p.languages.Served, lang) {
+			out = append(out, lang)
+		}
+	}
 	return out
 }
 
 func parseCatalogue(raw *django.BuilderCatalogue) (*parsedCatalogue, error) {
 	if raw.Languages.Base == "" {
 		return nil, errors.New("adminmcp: catalogue is missing languages.base")
+	}
+	if len(raw.Languages.Served) == 0 {
+		return nil, errors.New("adminmcp: catalogue is missing languages.served")
 	}
 	p := &parsedCatalogue{
 		hash:          raw.Catalogue.Hash,

@@ -194,16 +194,17 @@ type OutlineNode struct {
 }
 
 type PageOutlineOut struct {
-	Key             string                                   `json:"key"`
-	Kind            string                                   `json:"kind"`
-	Revision        int64                                    `json:"revision"`
-	DefaultLanguage string                                   `json:"defaultLanguage"`
-	Languages       []string                                 `json:"languages"`
-	UpdatedAt       string                                   `json:"updatedAt"`
-	UpdatedBy       *mcptool.Untrusted                       `json:"updatedBy"`
-	Settings        map[string]any                           `json:"settings"`
-	Texts           map[string]map[string]*mcptool.Untrusted `json:"texts"`
-	Sections        []OutlineNode                            `json:"sections"`
+	Key               string                                   `json:"key"`
+	Kind              string                                   `json:"kind"`
+	Revision          int64                                    `json:"revision"`
+	DefaultLanguage   string                                   `json:"defaultLanguage"`
+	Languages         []string                                 `json:"languages" jsonschema:"the draft's base language and each language the store serves: write every text you add or change in each"`
+	OptionalLanguages []string                                 `json:"optionalLanguages" jsonschema:"languages the store does not serve: a text may be written in them but never needs to be"`
+	UpdatedAt         string                                   `json:"updatedAt"`
+	UpdatedBy         *mcptool.Untrusted                       `json:"updatedBy"`
+	Settings          map[string]any                           `json:"settings"`
+	Texts             map[string]map[string]*mcptool.Untrusted `json:"texts"`
+	Sections          []OutlineNode                            `json:"sections"`
 }
 
 func (h *handlers) getPage(
@@ -262,16 +263,17 @@ func (h *handlers) getPage(
 		sections, _ = outline(cat)
 	}
 	return nil, PageOutlineOut{
-		Key:             doc.Key,
-		Kind:            doc.Kind,
-		Revision:        doc.DraftRevision,
-		DefaultLanguage: cat.languages.Base,
-		Languages:       cat.allLanguages(),
-		UpdatedAt:       doc.UpdatedAt,
-		UpdatedBy:       staffName(doc.UpdatedBy),
-		Settings:        docSettings,
-		Texts:           docTexts,
-		Sections:        sections,
+		Key:               doc.Key,
+		Kind:              doc.Kind,
+		Revision:          doc.DraftRevision,
+		DefaultLanguage:   cat.languages.Base,
+		Languages:         cat.requiredLanguages(),
+		OptionalLanguages: cat.optionalLanguages(),
+		UpdatedAt:         doc.UpdatedAt,
+		UpdatedBy:         staffName(doc.UpdatedBy),
+		Settings:          docSettings,
+		Texts:             docTexts,
+		Sections:          sections,
 	}, nil
 }
 
@@ -769,7 +771,7 @@ type AddSectionIn struct {
 	At       *int                         `json:"at,omitempty" jsonschema:"0-based insertion index; omitted appends to the end"`
 	Parent   string                       `json:"parent,omitempty" jsonschema:"parent node id when adding a child block"`
 	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the default preset"`
-	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, in each of get_page's languages (its optionalLanguages may be left out), e.g. {\"/heading\":{\"el\":\"...\"}}"`
 	Blocks   []AddBlockIn                 `json:"blocks,omitempty" jsonschema:"child blocks to start with, in order, replacing the default preset's; needed when the preset's children have required text (e.g. faq items)"`
 }
 
@@ -807,7 +809,7 @@ func childLimit(cat *parsedCatalogue, parent *catalogueBlock) int {
 type AddBlockIn struct {
 	Type     string                       `json:"type" jsonschema:"bare block type the parent allows as a child (get_block)"`
 	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the child's default preset"`
-	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text"`
+	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, in each of get_page's languages (its optionalLanguages may be left out)"`
 }
 
 func (h *handlers) addSection(
@@ -1281,7 +1283,7 @@ type SetTextsIn struct {
 	Page     string                       `json:"page" jsonschema:"document key, e.g. page:about"`
 	Revision int64                        `json:"revision" jsonschema:"draft revision from your last read or write"`
 	ID       string                       `json:"id" jsonschema:"node id from get_page, or \"@document\" for SEO/page root texts"`
-	Texts    map[string]map[string]string `json:"texts" jsonschema:"pointer to language-keyed text, e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+	Texts    map[string]map[string]string `json:"texts" jsonschema:"pointer to language-keyed text, in get_page's languages or its optionalLanguages, e.g. {\"/heading\":{\"el\":\"...\"}}"`
 }
 
 type SetTextsOut struct {
@@ -1528,7 +1530,7 @@ func (h *handlers) setTexts(
 		return nil, SetTextsOut{}, &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
 			Problems: probs,
-			Hint:     "check translatable pointers with get_block and store languages with get_page",
+			Hint:     "check translatable pointers with get_block and languages with get_page",
 		}
 	}
 

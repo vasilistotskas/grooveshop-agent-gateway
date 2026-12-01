@@ -45,11 +45,13 @@ Loads when working on the staff server. It must not import
   ADMIN/OWNER only; `add_section`, `update_section`, `move_section`,
   `remove_section`, `set_texts`, `set_theme`, `restore_version`, plus
   `preview_link`).
-  - **Release ordering**: `preview_link` sends `revisions`, which Django
-    checks from #857 on, and the tools read the builder's languages from
-    `GET /builder/catalogue` (`languages: {base, overlays}`), a Django
-    change that ships after #857. The gateway release waits for both in
-    production; the API contract check refuses it before.
+  - **Languages**: a text is written in `base` (where the draft's settings
+    live) and in each overlay the store serves (`overlays` ∩ `served`,
+    `parsedCatalogue.requiredLanguages`); `get_page` lists them as
+    `languages`. An overlay the store does not serve (`optionalLanguages`)
+    may be written, never required: the storefront never shows it. A
+    language in neither is `unknown_locale`. A catalogue without `base` or
+    with no `served` language is refused (`parseCatalogue`).
   - **Never publishes**: no tool calls a publish, rollback, schedule or
     delete-page route (`TestNoToolReachesARouteThatPublishes`). A person
     publishes in the editor.
@@ -144,9 +146,9 @@ Loads when working on the staff server. It must not import
   `find_link_targets`, `find_media`, and in `change` mode `add_section`,
   `update_section`, `move_section`, `remove_section`, `set_texts`; in
   `ideas` mode `offer_ideas` instead of the writes, which applies 1 to 3
-  versions of the selected node (settings replaced, texts in every store
-  language) each to its own copy with `update_section`'s and `set_texts`'
-  checks and offers them only when all are valid. No tool there reaches a
+  versions of the selected node (settings replaced, texts in the base
+  and every language the store serves, `missing_language` otherwise) each to its
+  own copy with `update_section`'s and `set_texts`' checks and offers them only when all are valid. No tool there reaches a
   Django write route (`TestNoEditorToolReachesADjangoWriteRoute`,
   `TestTheEditorWritesOnlyInsideTheSelection`). A 404 there is not
   checked against `/agent/staff/me`: the editor has no access switch.

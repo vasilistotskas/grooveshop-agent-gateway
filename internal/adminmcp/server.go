@@ -274,7 +274,9 @@ func addTools(
 		Name:        "get_page",
 		Annotations: mcptool.ReadOnly("Read a page draft"),
 		Description: "Read one page-builder document's draft outline: " +
-			"revision, languages, root settings and texts (@document), and " +
+			"revision, the languages every text is written in (languages: " +
+			"those the store serves) and those it may also be " +
+			"(optionalLanguages), root settings and texts (@document), and " +
 			"its ordered sections and child blocks with settings separated " +
 			"from translatable texts." + builderUntrustedNote,
 	}, h.getPage)
@@ -371,7 +373,8 @@ func addTools(
 		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Set section or page texts"),
 		Description: "Set translatable text fields on a section, block or " +
-			"\"@document\" (SEO/page root) in one or more store languages. " +
+			"\"@document\" (SEO/page root) in one or more of get_page's " +
+			"languages or optionalLanguages. " +
 			"Never publishes." + builderUntrustedNote,
 	}, h.setTexts)
 	add(srv, rec, keep, &mcp.Tool{

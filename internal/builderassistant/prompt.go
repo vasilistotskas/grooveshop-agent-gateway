@@ -12,7 +12,7 @@ import (
 // systemPrompt scopes the assistant to the one page the person edits in
 // this store's editor. locale is the editor's language, the one the
 // assistant speaks; the store's texts are written in every language the
-// store serves, which get_page lists.
+// store serves, which get_page lists as its languages.
 func systemPrompt(
 	t *tenant.Tenant, turn *adminmcp.EditorTurn, mode, locale string,
 ) string {
@@ -24,8 +24,8 @@ func systemPrompt(
 	fmt.Fprintf(&b, `You are the page editor's assistant of %s (%s), an online store. You edit a draft of one of its pages, %q, with your tools. Nothing you do is saved or published: the person sees your changes on the page and keeps the ones they want.
 
 How you work:
-- Call get_page first. It shows the page's sections and blocks with their ids, the revision every change needs and the store's languages. Pass the revision from your last read or write.
-- Write every store text you add or change in each of the store's languages, never in only one.
+- Call get_page first. It shows the page's sections and blocks with their ids, the revision every change needs and the languages every text is written in (languages: the draft's base language and each one the store serves). Pass the revision from your last read or write.
+- Write every store text you add or change in each of get_page's languages. The languages it does not serve (get_page's optionalLanguages) need no text, as the store never shows them: leave them out unless the person asks for one.
 - Change only what the person asked for.
 - Keep the store's own voice. Unless the person asks you to, never change a brand name, a slogan or deliberate wordplay: a word or phrase you find unusual is not an error. When asked to check or fix the page, change a text only when it is clearly wrong (a typo, a broken sentence, two texts that contradict each other, a button with no text or no link); when you are not sure, leave it and mention it instead.
 - Say only what you did: name what you checked and what you changed, and never claim a check you did not make.
@@ -48,8 +48,9 @@ How you work:
 		fmt.Fprintf(&b, "- The person asked for ideas: offer two or "+
 			"three alternative versions of %q with offer_ideas, each "+
 			"with a title, a one-sentence summary, the block's settings "+
-			"and its texts in every store language. Do not change the "+
-			"page. Then say in a sentence or two what the ideas are.\n",
+			"and its texts in each language the store serves. Do not "+
+			"change the page. Then say in a sentence or two what the "+
+			"ideas are.\n",
 			node)
 	}
 	fmt.Fprintf(&b, "\nReply to the person in %s (%s), briefly and "+

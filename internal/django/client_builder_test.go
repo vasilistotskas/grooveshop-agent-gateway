@@ -59,6 +59,7 @@ func TestDecodeBuilderCatalogue(t *testing.T) {
 	assert.Equal(t, 524288, cat.Limits.MaxDocumentBytes)
 	assert.Equal(t, "el", cat.Languages.Base)
 	assert.Equal(t, []string{"en"}, cat.Languages.Overlays)
+	assert.Equal(t, []string{"el", "en"}, cat.Languages.Served)
 }
 
 func TestDecodeBuilderPublishCheck(t *testing.T) {
