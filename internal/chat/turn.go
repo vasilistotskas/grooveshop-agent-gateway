@@ -87,6 +87,10 @@ func (s *Service) runTurn(
 		Refusal:       messageFor(lang, msgRefusal),
 		Incomplete:    messageFor(lang, msgTurnIncomplete),
 	}, chatSurface{br: br, sse: sse})
+	if res.Unanswered != nil {
+		s.log.WarnContext(ctx, "chat turn unanswered",
+			res.Unanswered.Attrs()...)
+	}
 	if err != nil {
 		return result(modelloop.Result{Usage: res.Usage}),
 			fmt.Errorf("chat: %w", err)

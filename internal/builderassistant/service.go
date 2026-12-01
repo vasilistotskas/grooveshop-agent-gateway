@@ -302,6 +302,10 @@ func (s *Service) runTurn(
 		Refusal:       messageFor(req.Locale, msgRefusal),
 		Incomplete:    messageFor(req.Locale, msgIncomplete),
 	}, &editorSurface{br: br, turn: turn, sse: sse})
+	if res.Unanswered != nil {
+		s.log.WarnContext(ctx, "builder assistant turn unanswered",
+			res.Unanswered.Attrs()...)
+	}
 	return res.Usage, err
 }
 
