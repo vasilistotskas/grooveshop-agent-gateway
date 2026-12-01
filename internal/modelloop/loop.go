@@ -68,6 +68,30 @@ type Params struct {
 type Result struct {
 	Text  string
 	Usage ai.Usage
+	// Unanswered is set when no words reached the person and Incomplete
+	// was said in their place: what the last model call returned, for
+	// the caller to log.
+	Unanswered *Unanswered
+}
+
+// Unanswered is how a turn that said Incomplete ended.
+type Unanswered struct {
+	// ModelCalls is how many model calls the turn made.
+	ModelCalls int
+	// FinishReason is the last call's, as the provider sent it.
+	FinishReason string
+	// ToolCalls names the tools the last call still asked for, which
+	// did not run: on the last iteration, one sent tool_choice none.
+	ToolCalls []string
+}
+
+// Attrs are the log attributes of u.
+func (u *Unanswered) Attrs() []any {
+	return []any{
+		"model_calls", u.ModelCalls,
+		"finish_reason", u.FinishReason,
+		"unrun_tool_calls", u.ToolCalls,
+	}
 }
 
 // Run runs one turn: the model looping over the surface's tools,
@@ -87,8 +111,10 @@ func Run(
 	messages := p.Messages
 	var usage ai.Usage
 	var reply strings.Builder
+	ending := Unanswered{}
 	for iteration := range p.MaxIterations {
 		last := iteration == p.MaxIterations-1
+		ending = Unanswered{ModelCalls: iteration + 1}
 		params := openai.ChatCompletionNewParams{
 			Messages:            messages,
 			Tools:               p.Tools,
@@ -116,6 +142,10 @@ func Run(
 			break
 		}
 		msg := acc.Choices[0].Message
+		ending.FinishReason = acc.Choices[0].FinishReason
+		for _, call := range msg.ToolCalls {
+			ending.ToolCalls = append(ending.ToolCalls, call.Function.Name)
+		}
 
 		if msg.Refusal != "" {
 			s.Say(p.Refusal)
@@ -155,6 +185,8 @@ func Run(
 	if reply.Len() == 0 {
 		s.Say(p.Incomplete)
 		reply.WriteString(p.Incomplete)
+		return Result{Text: reply.String(), Usage: usage,
+			Unanswered: &ending}, nil
 	}
 	return Result{Text: reply.String(), Usage: usage}, nil
 }

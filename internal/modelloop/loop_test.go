@@ -151,3 +151,56 @@ func TestACutLastResponseFailsTheTurn(t *testing.T) {
 		})
 	}
 }
+
+const emptyStop = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{"role":` +
+	`"assistant","content":""},"finish_reason":"stop"}]}` + "\n\n" +
+	"data: [DONE]\n\n"
+
+// A turn that says Incomplete reports how its last model call ended (its
+// finish reason and the tool calls it still asked for, which did not
+// run), so the log can tell a provider that ignored tool_choice none
+// from one that answered nothing. A turn that answered reports none.
+func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
+	for _, c := range []struct {
+		name, last string
+		want       *Unanswered
+	}{
+		{"tool calls on the last call", toolCallEnding("tool_calls"),
+			&Unanswered{ModelCalls: 2, FinishReason: "tool_calls",
+				ToolCalls: []string{"remove_section"}}},
+		{"an empty answer", emptyStop,
+			&Unanswered{ModelCalls: 2, FinishReason: "stop"}},
+		{"an answer", textReply, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := ai.New(true, option.WithHTTPClient(&http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					body := c.last
+					if calls.Add(1) == 1 {
+						body = toolCallEnding("tool_calls")
+					}
+					return &http.Response{StatusCode: http.StatusOK,
+						Header: http.Header{"Content-Type": {"text/event-stream"}},
+						Body:   io.NopCloser(strings.NewReader(body))}, nil
+				})}))
+			s := &recording{}
+			res, err := Run(t.Context(), client, Params{
+				Profile: &django.AIProfile{Provider: "openai",
+					BaseURL: "https://api.openai.com/v1/", Model: "m",
+					APIKey: "sk-test"},
+				Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				MaxIterations: 2, MaxTokens: 100, Timeout: 5 * time.Second,
+				Incomplete: "needed more steps",
+			}, s)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"remove_section"}, s.ran,
+				"only the first call's tool runs")
+			assert.Equal(t, c.want, res.Unanswered)
+			if c.want != nil {
+				assert.Equal(t, "needed more steps", res.Text)
+			}
+		})
+	}
+}

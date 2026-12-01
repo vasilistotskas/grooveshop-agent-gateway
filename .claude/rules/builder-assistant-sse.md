@@ -132,7 +132,10 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   next tool call may start. A response's tool calls run only when it
   finished as `tool_calls` or `stop`; one cut short (`length`,
   `content_filter`, no finish) runs none and the turn ends `turn_failed`,
-  on the last iteration too, whose tool calls never run.
+  on the last iteration too, whose tool calls never run. A turn whose
+  words never reached the person says the "incomplete" message and logs
+  `builder assistant turn unanswered` at warn with how its last model
+  call ended (`modelloop.Unanswered`).
 - The tools are `/mcp/admin`'s page tools on the turn's copy
   (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
   `list_blocks`, `get_block`, `find_link_targets`, `find_media`, and in

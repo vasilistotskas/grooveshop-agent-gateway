@@ -81,6 +81,21 @@ func TestSystemPromptAnswersPoliciesFromTheTool(t *testing.T) {
 		"returns and the store's policies only from get_store_policies")
 }
 
+// A stated budget reaches the search as its price filter, so the cards
+// the widget shows are within it (#235).
+func TestSystemPromptAppliesAStatedBudget(t *testing.T) {
+	p := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, p, "pass it to search_products as priceMax")
+	assert.Contains(t, p, "suggest only products whose price is within it")
+}
+
+// A turn has few model calls: independent lookups go out together, not
+// one per call (#235: five searches used five of six calls).
+func TestSystemPromptBatchesIndependentLookups(t *testing.T) {
+	assert.Contains(t, systemPrompt(testTenant(), "el", "", false),
+		"request them together in one step")
+}
+
 func TestSystemPromptWithCart(t *testing.T) {
 	p := systemPrompt(testTenant(), "el", "cart-uuid-1", false)
 	assert.Contains(t, p, "cart-uuid-1")
