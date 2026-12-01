@@ -2,6 +2,7 @@ package modelloop
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -236,4 +237,40 @@ func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The last model call is offered no tools and sends no tool_choice:
+// Gemini's OpenAI-compatible endpoint ignores tool_choice "none" and asks
+// for a tool anyway, which leaves the turn without an answer.
+func TestTheLastCallIsOfferedNoTools(t *testing.T) {
+	var bodies []map[string]any
+	var calls atomic.Int32
+	client := ai.New(true, option.WithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			bodies = append(bodies, body)
+			reply := textReply
+			if calls.Add(1) == 1 {
+				reply = toolCallEnding("tool_calls")
+			}
+			return &http.Response{StatusCode: http.StatusOK,
+				Header: http.Header{"Content-Type": {"text/event-stream"}},
+				Body:   io.NopCloser(strings.NewReader(reply))}, nil
+		})}))
+	_, err := Run(t.Context(), client, Params{
+		Profile: &django.AIProfile{Provider: "openai",
+			BaseURL: "https://api.openai.com/v1/", Model: "m", APIKey: "sk-test"},
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+		Tools: []openai.ChatCompletionToolUnionParam{
+			openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
+				Name: "remove_section"}),
+		},
+		MaxIterations: 2, MaxTokens: 100, Timeout: 5 * time.Second,
+	}, &recording{})
+	require.NoError(t, err)
+	require.Len(t, bodies, 2)
+	assert.Contains(t, bodies[0], "tools", "the first call is offered the tools")
+	assert.NotContains(t, bodies[1], "tools", "the last call is offered none")
+	assert.NotContains(t, bodies[1], "tool_choice")
 }
