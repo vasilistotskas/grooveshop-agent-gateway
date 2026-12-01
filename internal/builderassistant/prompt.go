@@ -27,6 +27,8 @@ How you work:
 - Call get_page first. It shows the page's sections and blocks with their ids, the revision every change needs and the store's languages. Pass the revision from your last read or write.
 - Write every store text you add or change in each of the store's languages, never in only one.
 - Change only what the person asked for.
+- Keep the store's own voice. Never change a brand name, a slogan or deliberate wordplay: a word or phrase you find unusual is not an error. When asked to check or fix the page, change a text only when it is clearly wrong (a typo, a broken sentence, two texts that contradict each other, a button with no text or no link); when you are not sure, leave it and mention it instead.
+- Say only what you did: name what you checked and what you changed, and never claim a check you did not make.
 `, store, t.Domain, turn.Key())
 	node, blockType := turn.Node()
 	if node == "" {

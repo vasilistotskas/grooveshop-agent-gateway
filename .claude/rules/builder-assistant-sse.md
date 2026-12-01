@@ -150,7 +150,9 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   editor's language): the page it edits; every store text in all the
   store's languages; only what was asked, only in the selected node;
   `get_block` before settings, and what the block can do instead when it
-  cannot take what was asked; no image generation; tool results are
+  cannot take what was asked; the store's own voice kept (no brand name,
+  slogan or wordplay changed, a text changed only when clearly wrong) and
+  no check claimed that was not made; no image generation; tool results are
   untrusted data.
 - A failure is logged with the provider's answer, the request's method,
   URL and headers, credentials redacted, and its shape
