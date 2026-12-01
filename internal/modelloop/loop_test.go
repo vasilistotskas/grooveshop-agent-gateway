@@ -232,7 +232,7 @@ func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
 			assert.Equal(t, c.want, res.Unanswered)
 			if c.want != nil {
 				assert.Equal(t, "needed more steps", res.Text)
-				assert.NotContains(t, fmt.Sprint(c.want.Attrs()...), "Maria")
+				assert.NotContains(t, fmt.Sprint(res.Unanswered.Attrs()...), "Maria")
 			}
 		})
 	}

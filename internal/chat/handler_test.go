@@ -296,7 +296,6 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 		}
 		assert.Equal(t, 1, int(count))
 	})
-
 }
 
 // A turn that reaches the shopper no words logs how its last model call
