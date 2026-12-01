@@ -261,6 +261,7 @@ func TestTheLastCallIsOfferedNoTools(t *testing.T) {
 	_, err := Run(t.Context(), client, Params{
 		Profile: &django.AIProfile{Provider: "openai",
 			BaseURL: "https://api.openai.com/v1/", Model: "m", APIKey: "sk-test"},
+		System:   "the prompt",
 		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
 		Tools: []openai.ChatCompletionToolUnionParam{
 			openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
@@ -274,12 +275,18 @@ func TestTheLastCallIsOfferedNoTools(t *testing.T) {
 	assert.NotContains(t, bodies[1], "tools", "the last call is offered none")
 	assert.NotContains(t, bodies[1], "tool_choice")
 	// After rounds of tools the last call is told it must answer: Claude
-	// otherwise ended an editor turn with no text at all.
+	// otherwise ended an editor turn with no text at all. It is told in
+	// that call's system prompt, and the tool results still end the
+	// messages: Mistral refuses a user message right after a tool message.
 	lastMessages := bodies[1]["messages"].([]any)
+	system := lastMessages[0].(map[string]any)
+	assert.Equal(t, "system", system["role"])
+	assert.Equal(t, "the prompt\n\n"+lastCallInstruction, system["content"])
 	final := lastMessages[len(lastMessages)-1].(map[string]any)
-	assert.Equal(t, "user", final["role"])
-	assert.Equal(t, lastCallInstruction, final["content"])
+	assert.Equal(t, "tool", final["role"])
 	firstMessages := bodies[0]["messages"].([]any)
+	assert.Equal(t, "the prompt",
+		firstMessages[0].(map[string]any)["content"])
 	assert.NotContains(t, fmt.Sprint(firstMessages), "no steps left")
 }
 
@@ -299,12 +306,16 @@ func TestASingleCallTurnIsSentAsAsked(t *testing.T) {
 	_, err := Run(t.Context(), client, Params{
 		Profile: &django.AIProfile{Provider: "openai",
 			BaseURL: "https://api.openai.com/v1/", Model: "m", APIKey: "sk-test"},
+		System:        "the prompt",
 		Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
 		MaxIterations: 1, MaxTokens: 100, Timeout: 5 * time.Second,
 	}, &recording{})
 	require.NoError(t, err)
 	require.Len(t, bodies, 1)
-	assert.Len(t, bodies[0]["messages"].([]any), 1)
+	messages := bodies[0]["messages"].([]any)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "the prompt", messages[0].(map[string]any)["content"])
+	assert.Equal(t, "hi", messages[1].(map[string]any)["content"])
 }
 
 // geminiParallelCalls streams two tool calls the way Gemini's
@@ -377,7 +388,7 @@ func TestParallelToolCallsStreamedWithoutAnIndexStayApart(t *testing.T) {
 
 	require.Len(t, bodies, 2)
 	messages := bodies[1]["messages"].([]any)
-	assistant := messages[1].(map[string]any)
+	assistant := messages[2].(map[string]any)
 	sent := assistant["tool_calls"].([]any)
 	require.Len(t, sent, 2)
 	for i, want := range []string{`{"productId":1}`, `{"productId":68}`} {
