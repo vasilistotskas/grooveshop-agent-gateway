@@ -273,6 +273,38 @@ func TestTheLastCallIsOfferedNoTools(t *testing.T) {
 	assert.Contains(t, bodies[0], "tools", "the first call is offered the tools")
 	assert.NotContains(t, bodies[1], "tools", "the last call is offered none")
 	assert.NotContains(t, bodies[1], "tool_choice")
+	// After rounds of tools the last call is told it must answer: Claude
+	// otherwise ended an editor turn with no text at all.
+	lastMessages := bodies[1]["messages"].([]any)
+	final := lastMessages[len(lastMessages)-1].(map[string]any)
+	assert.Equal(t, "user", final["role"])
+	assert.Equal(t, lastCallInstruction, final["content"])
+	firstMessages := bodies[0]["messages"].([]any)
+	assert.NotContains(t, fmt.Sprint(firstMessages), "no steps left")
+}
+
+// A turn of one call has had no tools to run: its only call is the
+// person's question as asked, with no instruction added.
+func TestASingleCallTurnIsSentAsAsked(t *testing.T) {
+	var bodies []map[string]any
+	client := ai.New(true, option.WithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			bodies = append(bodies, body)
+			return &http.Response{StatusCode: http.StatusOK,
+				Header: http.Header{"Content-Type": {"text/event-stream"}},
+				Body:   io.NopCloser(strings.NewReader(textReply))}, nil
+		})}))
+	_, err := Run(t.Context(), client, Params{
+		Profile: &django.AIProfile{Provider: "openai",
+			BaseURL: "https://api.openai.com/v1/", Model: "m", APIKey: "sk-test"},
+		Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+		MaxIterations: 1, MaxTokens: 100, Timeout: 5 * time.Second,
+	}, &recording{})
+	require.NoError(t, err)
+	require.Len(t, bodies, 1)
+	assert.Len(t, bodies[0]["messages"].([]any), 1)
 }
 
 // geminiParallelCalls streams two tool calls the way Gemini's

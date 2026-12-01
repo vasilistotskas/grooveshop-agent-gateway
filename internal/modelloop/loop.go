@@ -144,6 +144,15 @@ func Run(
 		// tool calls anyway is not obeyed (below).
 		if !last {
 			params.Tools = p.Tools
+		} else if iteration > 0 {
+			// Offered no tools after rounds of them, Claude can end the
+			// turn with no text at all (2026-12-01, the editor's
+			// assistant after nine rounds): the person sees nothing of
+			// what was done. Told it has no steps left, Gemini and Claude
+			// both answer in prose (measured the same day). The message
+			// goes to this call only, never into the stored conversation.
+			params.Messages = append(slices.Clip(messages),
+				openai.UserMessage(lastCallInstruction))
 		}
 		params.ReasoningEffort = shared.ReasoningEffort(p.Profile.ReasoningEffort)
 
@@ -263,6 +272,12 @@ func streamCompletion(
 	}
 	return &acc, signatures, nil
 }
+
+// lastCallInstruction is what a turn's last model call is told after
+// rounds of tool calls: it has no tools left, and must answer.
+const lastCallInstruction = "You have no steps left and no tools: answer " +
+	"now, in prose and in the language of this conversation, from what the " +
+	"tools returned above. Say what you did, and what is left undone."
 
 // toolCallIndexes gives every streamed tool call its own index, by its
 // id. Gemini's OpenAI-compatible endpoint streams each call of a parallel
