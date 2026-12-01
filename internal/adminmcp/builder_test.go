@@ -880,6 +880,7 @@ func TestBuilderUsesCatalogueLanguagesOverStoreDefault(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &outline))
 	assert.Equal(t, "el", outline.DefaultLanguage)
 	assert.Equal(t, []string{"el", "en"}, outline.Languages)
+	assert.Empty(t, outline.OptionalLanguages)
 	require.Len(t, outline.Sections, 2)
 	assert.Equal(t, "Καλώς ήρθατε", outline.Sections[0].Texts["/heading"]["el"].Text)
 	assert.Equal(t, "Welcome", outline.Sections[0].Texts["/heading"]["en"].Text)
@@ -927,6 +928,63 @@ func TestBuilderUsesCatalogueLanguagesOverStoreDefault(t *testing.T) {
 	e := toolError(t, res)
 	assert.Equal(t, mcptool.CodeInvalid, e.Code)
 	assert.Equal(t, beforePuts, f.putCalls.Load())
+}
+
+// servesOnly makes f's catalogue that of a store serving only langs.
+func servesOnly(t *testing.T, f *builderFake, langs ...string) {
+	t.Helper()
+	var cat map[string]any
+	require.NoError(t, json.Unmarshal(f.catBody, &cat))
+	cat["languages"].(map[string]any)["served"] = langs
+	var err error
+	f.catBody, err = json.Marshal(cat)
+	require.NoError(t, err)
+}
+
+// A store that serves one language names only it as the languages a text
+// is written in, and the platform's other one as optional: a text in the
+// served language alone is saved, and one in the other is still taken.
+func TestASingleLanguageStoreNeedsTextsOnlyInTheLanguageItServes(t *testing.T) {
+	f := newBuilderFake(t)
+	servesOnly(t, f, "el")
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "get_page", Arguments: map[string]any{"page": "page:about"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	raw, _ := json.Marshal(res.StructuredContent)
+	var outline PageOutlineOut
+	require.NoError(t, json.Unmarshal(raw, &outline))
+	assert.Equal(t, []string{"el"}, outline.Languages)
+	assert.Equal(t, []string{"en"}, outline.OptionalLanguages)
+
+	for i, texts := range []map[string]any{
+		{"el": "Μόνο ελληνικά"},
+		{"el": "Και τα δύο", "en": "Both"},
+	} {
+		res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "set_texts",
+			Arguments: map[string]any{
+				"page": "page:about", "revision": 7, "id": "hero_1",
+				"texts": map[string]any{"/heading": texts},
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%d: %v", i, res.Content)
+	}
+	assert.Equal(t, int32(2), f.putCalls.Load())
+}
+
+// A catalogue that names no language the store serves is refused, as one
+// without a base: no text could be checked against it.
+func TestACatalogueWithoutServedLanguagesIsRefused(t *testing.T) {
+	_, err := parseCatalogue(&django.BuilderCatalogue{
+		Languages: django.BuilderCatalogueLanguages{
+			Base: "el", Overlays: []string{"en"}},
+	})
+	assert.ErrorContains(t, err, "languages.served")
 }
 
 func TestSetThemeRefusesPrimaryChangeWithoutActionShades(t *testing.T) {
@@ -1792,10 +1850,10 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 		if n == 1 {
 			close(inFlight)
 			<-release
-			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"]}}`))
+			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"]}}`))
+		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
 	}))
 	t.Cleanup(srv.Close)
 

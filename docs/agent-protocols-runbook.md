@@ -555,7 +555,7 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 
 Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` and `admin:builder:write`) on the consent page. Then ask it, one step at a time:
 
-1. In the editor, make and publish an empty page, `page:ai-probe`. Do not use the home page until django#873 ships: Django refuses every app write on a draft that holds any block whose store feature is off, its removal included, and the seeded home page holds the offers and loyalty blocks. Then `get_page` on `page:ai-probe`. Note its revision; its languages are `el` and `en`.
+1. In the editor, make and publish an empty page, `page:ai-probe`. Do not use the home page until django#873 ships: Django refuses every app write on a draft that holds any block whose store feature is off, its removal included, and the seeded home page holds the offers and loyalty blocks. Then `get_page` on `page:ai-probe`. Note its revision; its `languages`, those the store serves, are `el` and `en`, and its `optionalLanguages` are none.
 2. `add_section`: an `faq` section with one `faq_item` (question and answer) and a heading, each in both languages, on that revision.
 3. `set_texts` on the new section's `/heading`, in both languages, on the revision step 2 answered.
 4. `set_texts` again, on the revision of step 2. It must answer `revision_conflict` naming the current revision, and the app must not send it again by itself.

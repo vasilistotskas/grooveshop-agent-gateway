@@ -79,7 +79,8 @@ func NewEditor(d Deps) *Editor {
 		Description: "Offer the person one to three alternative versions " +
 			"of the selected section or block, for them to choose from. " +
 			"Each idea replaces the block's non-text settings and its " +
-			"texts, written in every store language (get_page lists them); " +
+			"texts, written in each language the store serves (get_page's " +
+			"languages; its optionalLanguages may be left out); " +
 			"its child blocks stay as they are. Each idea is checked as " +
 			"update_section and set_texts check a change; an invalid one " +
 			"is refused with its problems under /ideas/<n>, and nothing is " +
@@ -429,7 +430,7 @@ type IdeaIn struct {
 	Title    string                       `json:"title" jsonschema:"a few words naming the idea, in the person's language"`
 	Summary  string                       `json:"summary" jsonschema:"one sentence on what it changes, in the person's language"`
 	Settings map[string]any               `json:"settings" jsonschema:"the block's non-text settings, replacing its current ones (get_page shows them; get_block gives the schema)"`
-	Texts    map[string]map[string]string `json:"texts" jsonschema:"the block's translatable fields: pointer to language-keyed text, each in every store language (get_page lists them), e.g. {\"/heading\":{\"el\":\"...\",\"en\":\"...\"}}"`
+	Texts    map[string]map[string]string `json:"texts" jsonschema:"the block's translatable fields: pointer to language-keyed text, each in every one of get_page's languages (its optionalLanguages may be left out), e.g. {\"/heading\":{\"el\":\"...\"}}"`
 }
 
 type OfferIdeasIn struct {
@@ -529,13 +530,15 @@ func applyIdea(
 		}), nil
 	}
 	// An idea replaces the block's texts in every language, so each text
-	// it gives comes in every store language: one left out would keep no
-	// text of its own and show the old version's, or none.
+	// it gives comes in every language the store serves: one left out
+	// would keep no text of its own and show the old version's, or none.
+	// A language the store does not serve is never shown, so it may be
+	// left out.
 	for _, ptr := range slices.Sorted(maps.Keys(idea.Texts)) {
 		if !slices.Contains(b.Translatable, ptr) {
 			continue
 		}
-		for _, lang := range cat.allLanguages() {
+		for _, lang := range cat.requiredLanguages() {
 			if strings.TrimSpace(idea.Texts[ptr][lang]) == "" {
 				probs = append(probs, mcptool.Problem{
 					Path:    "/texts" + ptr + "/" + lang,

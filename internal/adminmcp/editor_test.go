@@ -317,3 +317,31 @@ func TestAnIdeasTextComesInEveryStoreLanguage(t *testing.T) {
 	assert.Contains(t, res.Text, `"code":"missing_language"`)
 	assert.Empty(t, turn.Ideas())
 }
+
+// A store that serves one language needs an idea's texts only in it: an
+// idea in that language alone is offered, without the node's text in the
+// language the store does not serve, and one that gives that language
+// too keeps it.
+func TestAnIdeasTextComesOnlyInTheLanguagesTheStoreServes(t *testing.T) {
+	f := newBuilderFake(t)
+	servesOnly(t, f, "el")
+	turn := editorTurnOn(t, "hero_1")
+	br, _ := editorBridge(t, f.serve(t), EditorIdeas, turn)
+
+	res := callEditor(t, br, "offer_ideas", map[string]any{"ideas": []any{
+		map[string]any{"title": "Greek only", "summary": "Shorter.",
+			"settings": map[string]any{"align": "left"},
+			"texts": map[string]any{"/heading": map[string]any{
+				"el": "Γεια"}}},
+		map[string]any{"title": "Both", "summary": "Warmer.",
+			"settings": map[string]any{"align": "left"},
+			"texts": map[string]any{"/heading": map[string]any{
+				"el": "Καλώς ήρθες", "en": "Welcome in"}}},
+	}})
+	require.False(t, res.Failed, res.Text)
+	ideas := turn.Ideas()
+	require.Len(t, ideas, 2)
+	assert.Contains(t, string(ideas[0].Draft), `"heading":"Γεια"`)
+	assert.NotContains(t, string(ideas[0].I18n), "hero_1")
+	assert.Contains(t, string(ideas[1].I18n), `"Welcome in"`)
+}

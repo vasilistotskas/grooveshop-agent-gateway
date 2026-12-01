@@ -959,11 +959,18 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "served": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "base",
-          "overlays"
+          "overlays",
+          "served"
         ],
         "type": "object"
       },
