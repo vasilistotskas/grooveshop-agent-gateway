@@ -322,7 +322,7 @@ func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
 	require.Len(t, logged, maxLoggedProblems+1)
 	assert.Equal(t, "unknown_locale /i18n/fr/hero/heading", logged[0])
 	assert.Equal(t,
-		"invalid_settings page:about/sections/hero/settings/heading", logged[1])
+		"invalid_settings page:about /sections/hero/settings/heading", logged[1])
 	assert.Equal(t, "and 2 more", logged[maxLoggedProblems])
 	assert.NotContains(t, raw, "secret words")
 	assert.NotContains(t, raw, argumentValue)

@@ -267,14 +267,17 @@ func Add[In, Out any](
 const maxLoggedProblems = 10
 
 // problemsAttr names a refusal's problems in its log line, each as its
-// code and its path ("unknown_locale /i18n/fr/hero/heading"): what the
+// code, its page when it names one, and its path ("unknown_locale
+// /i18n/fr/hero/heading", "invalid_settings page:about /sections/…"): what the
 // model was told was wrong, so a refused write can be explained from the
 // log. Never a problem's message or detail, which can carry the text the
 // model wrote or a customer's.
 func problemsAttr(problems []Problem) slog.Attr {
 	named := make([]string, 0, min(len(problems), maxLoggedProblems)+1)
 	for _, p := range problems[:min(len(problems), maxLoggedProblems)] {
-		named = append(named, strings.TrimSpace(p.Code+" "+p.Page+p.Path))
+		named = append(named, strings.Join(slices.DeleteFunc(
+			[]string{p.Code, p.Page, p.Path},
+			func(s string) bool { return s == "" }), " "))
 	}
 	if more := len(problems) - maxLoggedProblems; more > 0 {
 		named = append(named, fmt.Sprintf("and %d more", more))
