@@ -28,11 +28,12 @@ import (
 // may execute; each one is a Django round trip on the store's behalf.
 const maxToolCallsPerIteration = 8
 
-// toolCallFinishes are the finish reasons a response whose tool calls run
-// may end with: tool_calls, and stop, which Gemini's OpenAI-compatible
-// endpoint sends for a streamed tool call. A response that ended any
-// other way (length, content_filter, none at all) was cut short.
-var toolCallFinishes = []string{"tool_calls", "stop"}
+// completeFinishes are the finish reasons of a response that ended whole:
+// tool_calls, and stop, which ends a reply and which Gemini's
+// OpenAI-compatible endpoint also sends for a streamed tool call. A
+// response that ended any other way (length, content_filter, none at all)
+// was cut short.
+var completeFinishes = []string{"tool_calls", "stop"}
 
 // Surface is the side of a turn that is a surface's own.
 type Surface interface {
@@ -181,18 +182,20 @@ func Run(
 			reply.WriteString(p.Refusal)
 			break
 		}
-		if len(msg.ToolCalls) == 0 {
-			break
-		}
 		// A response cut short (its token cap, a content filter, a stream
 		// that ended with no finish) can hold a whole-looking call the
-		// model never finished deciding on: none of its calls run, and the
-		// words it streamed are as cut, on the last iteration too.
+		// model never finished deciding on, and words cut mid-sentence:
+		// none of its calls run and the turn fails, on the last iteration
+		// too. Read as a finished reply, an editor turn that Gemini's token
+		// cap cut before any words told the person it "needed more steps"
+		// (measured 2026-12-01).
 		if reason := acc.Choices[0].FinishReason; !slices.Contains(
-			toolCallFinishes, reason) {
+			completeFinishes, reason) {
 			return Result{Usage: usage}, fmt.Errorf(
-				"model response ended %q before its tool calls could run",
-				reason)
+				"model response ended %q before it was complete", reason)
+		}
+		if len(msg.ToolCalls) == 0 {
+			break
 		}
 		if last {
 			break

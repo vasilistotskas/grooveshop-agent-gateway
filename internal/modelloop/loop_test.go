@@ -437,3 +437,53 @@ func TestEachModelCallsWordsStartAParagraph(t *testing.T) {
 	assert.Equal(t, "Let me check.\n\nDone.", result.Text)
 	assert.Equal(t, []string{"Let me check.", "\n\n", "Done."}, s.said)
 }
+
+// textEnding streams words only, ending with finish.
+func textEnding(finish string) string {
+	reason := "null"
+	if finish != "" {
+		reason = `"` + finish + `"`
+	}
+	return `data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[{"index":0,"delta":{"role":"assistant",` +
+		`"content":"Partial"},"finish_reason":null}]}` + "\n\n" +
+		`data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+		`"model":"m","choices":[{"index":0,"delta":{},"finish_reason":` +
+		reason + `}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+}
+
+// A reply cut short fails the turn like a cut tool call: its words are
+// not an answer, and a reply cut before any word is not a turn that
+// "needed more steps". Only a reply that stopped is the turn's answer.
+func TestACutReplyFailsTheTurn(t *testing.T) {
+	for _, c := range []struct {
+		finish string
+		ok     bool
+	}{{"stop", true}, {"length", false}, {"content_filter", false}, {"", false}} {
+		t.Run(c.finish, func(t *testing.T) {
+			client := ai.New(true, option.WithHTTPClient(&http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK,
+						Header: http.Header{"Content-Type": {"text/event-stream"}},
+						Body:   io.NopCloser(strings.NewReader(textEnding(c.finish)))}, nil
+				})}))
+			res, err := Run(t.Context(), client, Params{
+				Profile: &django.AIProfile{Provider: "gemini",
+					BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+					Model:   "m", APIKey: "k"},
+				Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				MaxIterations: 3, MaxTokens: 100, Timeout: 5 * time.Second,
+			}, &recording{})
+			if c.ok {
+				require.NoError(t, err)
+				assert.Equal(t, "Partial", res.Text)
+				assert.Nil(t, res.Unanswered)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, res.Text)
+			assert.Nil(t, res.Unanswered, "a cut reply is a failure, not an unanswered turn")
+		})
+	}
+}
