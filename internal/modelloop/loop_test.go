@@ -2,6 +2,7 @@ package modelloop
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -157,10 +159,31 @@ const emptyStop = `data: {"id":"c","object":"chat.completion.chunk",` +
 	`"assistant","content":""},"finish_reason":"stop"}]}` + "\n\n" +
 	"data: [DONE]\n\n"
 
+const noChoices = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[],"usage":{"prompt_tokens":5,` +
+	`"completion_tokens":0,"total_tokens":5}}` + "\n\n" +
+	"data: [DONE]\n\n"
+
+const refusal = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{"role":` +
+	`"assistant","refusal":"No."},"finish_reason":"stop"}]}` + "\n\n" +
+	"data: [DONE]\n\n"
+
+// unofferedCall streams one tool call naming a tool no one offered, its
+// "name" a shopper's words.
+const unofferedCall = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{"role":` +
+	`"assistant","tool_calls":[{"index":0,"id":"call_9","type":"function",` +
+	`"function":{"name":"Maria 6912345678","arguments":"{}"}}]},` +
+	`"finish_reason":"tool_calls"}]}` + "\n\n" +
+	"data: [DONE]\n\n"
+
 // A turn that says Incomplete reports how its last model call ended (its
 // finish reason and the tool calls it still asked for, which did not
 // run), so the log can tell a provider that ignored tool_choice none
-// from one that answered nothing. A turn that answered reports none.
+// from one that answered nothing. A tool name the turn did not offer is
+// only counted: the model may have made it of a shopper's words. A turn
+// that answered, or refused, reports none.
 func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
 	for _, c := range []struct {
 		name, last string
@@ -169,9 +192,14 @@ func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
 		{"tool calls on the last call", toolCallEnding("tool_calls"),
 			&Unanswered{ModelCalls: 2, FinishReason: "tool_calls",
 				ToolCalls: []string{"remove_section"}}},
+		{"a tool call naming no offered tool", unofferedCall,
+			&Unanswered{ModelCalls: 2, FinishReason: "tool_calls",
+				UnofferedToolCalls: 1}},
 		{"an empty answer", emptyStop,
 			&Unanswered{ModelCalls: 2, FinishReason: "stop"}},
+		{"no choice at all", noChoices, &Unanswered{ModelCalls: 2}},
 		{"an answer", textReply, nil},
+		{"a refusal", refusal, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -190,9 +218,13 @@ func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
 				Profile: &django.AIProfile{Provider: "openai",
 					BaseURL: "https://api.openai.com/v1/", Model: "m",
 					APIKey: "sk-test"},
-				Messages:      []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				Tools: []openai.ChatCompletionToolUnionParam{
+					openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
+						Name: "remove_section"}),
+				},
 				MaxIterations: 2, MaxTokens: 100, Timeout: 5 * time.Second,
-				Incomplete: "needed more steps",
+				Incomplete: "needed more steps", Refusal: "refused",
 			}, s)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"remove_section"}, s.ran,
@@ -200,6 +232,7 @@ func TestAnUnansweredTurnReportsHowItsLastCallEnded(t *testing.T) {
 			assert.Equal(t, c.want, res.Unanswered)
 			if c.want != nil {
 				assert.Equal(t, "needed more steps", res.Text)
+				assert.NotContains(t, fmt.Sprint(c.want.Attrs()...), "Maria")
 			}
 		})
 	}

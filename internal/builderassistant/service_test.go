@@ -2,6 +2,7 @@ package builderassistant
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -276,14 +277,16 @@ type harness struct {
 	dj    *fakeDjango
 	redis *fakeRedis
 	svc   *Service
+	// logs holds what the service logged, as JSON lines.
+	logs *bytes.Buffer
 }
 
 func newHarness(t *testing.T, model http.RoundTripper) *harness {
 	t.Helper()
-	h := &harness{dj: &fakeDjango{}, redis: &fakeRedis{}}
+	h := &harness{dj: &fakeDjango{}, redis: &fakeRedis{}, logs: &bytes.Buffer{}}
 	dj := h.dj.serve(t)
 	rdb := h.redis.client(t)
-	log := slog.New(slog.DiscardHandler)
+	log := slog.New(slog.NewJSONHandler(h.logs, nil))
 	cfg := config.Config{
 		UpstreamTimeout:                   5 * time.Second,
 		BuilderAssistantMaxIterations:     4,
@@ -669,4 +672,28 @@ func TestAToolCallCutByShutdownEndsItsStep(t *testing.T) {
 	assert.Equal(t, map[string]any{"name": "get_page", "status": "error"},
 		evs[1].data)
 	assert.Equal(t, codeShuttingDown, evs[2].data["code"])
+}
+
+// A turn whose words never reach the editor says it needed more steps and
+// logs how its last model call ended, never the page or the ask.
+func TestAnUnansweredTurnIsLogged(t *testing.T) {
+	model, _ := scripted(t, reply(""))
+	h := newHarness(t, model)
+	rec := h.post(t, acme(), "owner-tok", pageBody(t, nil))
+
+	evs := events(t, rec)
+	assert.Equal(t, []string{"delta", "done"}, names(evs))
+	var line map[string]any
+	for raw := range strings.SplitSeq(strings.TrimSpace(h.logs.String()), "\n") {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &entry))
+		if entry["msg"] == "builder assistant turn unanswered" {
+			line = entry
+		}
+	}
+	require.NotNil(t, line, "the unanswered turn is logged")
+	assert.Equal(t, "WARN", line["level"])
+	assert.InDelta(t, 1, line["model_calls"], 0)
+	assert.Equal(t, "stop", line["finish_reason"])
+	assert.NotContains(t, h.logs.String(), "Make the welcome warmer.")
 }

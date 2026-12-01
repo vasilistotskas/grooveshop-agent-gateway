@@ -296,4 +296,69 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 		}
 		assert.Equal(t, 1, int(count))
 	})
+
+}
+
+// A turn that reaches the shopper no words logs how its last model call
+// ended, and nothing the shopper wrote.
+func TestHandlerLogsAnUnansweredTurn(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	rdb := newHandlerFakeRedis(t)
+	budget := ai.NewBudget(rdb, &stubBudgetClient{
+		usageFn: func(context.Context, string) (django.AIBudget, error) {
+			return django.AIBudget{Exhausted: false}, nil
+		},
+		reportFn: func(context.Context, django.AIUsageReport) (django.AIBudget, error) {
+			return django.AIBudget{}, nil
+		},
+	}, time.Minute)
+	emptyAnswer := `data: {"id":"cmpl-1","object":"chat.completion.chunk",` +
+		`"created":1,"model":"m","choices":[{"index":0,` +
+		`"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+	cfg := config.Config{
+		ChatMaxTokens:     512,
+		ChatMaxTurns:      10,
+		ChatMaxIterations: 1,
+		ChatTurnTimeout:   5 * time.Second,
+		ChatMaxMessageLen: 1000,
+		UpstreamTimeout:   5 * time.Second,
+	}
+	svc := New(cfg,
+		mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
+		NewStore(rdb, time.Hour, 10),
+		ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
+		budget, log, obs.NewMetrics(),
+		option.WithHTTPClient(&http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(emptyAnswer)),
+				}, nil
+			}),
+		}),
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/chat",
+		strings.NewReader(`{"message":"δώρο μέχρι 30 ευρώ για τη Μαρία"}`))
+	req = req.WithContext(tenant.NewContext(req.Context(), handlerTenant()))
+	rec := httptest.NewRecorder()
+	svc.Handler().ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	var line map[string]any
+	for raw := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &entry))
+		if entry["msg"] == "chat turn unanswered" {
+			line = entry
+		}
+	}
+	require.NotNil(t, line, "the unanswered turn is logged")
+	assert.Equal(t, "WARN", line["level"])
+	assert.InDelta(t, 1, line["model_calls"], 0)
+	assert.Equal(t, "stop", line["finish_reason"])
+	assert.NotContains(t, logs.String(), "Μαρία", "no shopper text reaches the log")
 }
