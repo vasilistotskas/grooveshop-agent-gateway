@@ -393,7 +393,7 @@ func TestChatRefusesAWithheldTool(t *testing.T) {
 }
 
 // The last iteration must answer in prose: tool calls requested there
-// would run with their results shown to nobody.
+// would run with their results shown to nobody, so it is offered no tools.
 func TestChatFinalIterationForbidsTools(t *testing.T) {
 	search := toolUseTurnSSE("search_products", `{"query": "θήκη"}`)
 	fake := &fakeChatAPI{scripts: []string{
@@ -403,7 +403,9 @@ func TestChatFinalIterationForbidsTools(t *testing.T) {
 
 	postChat(t, gw.URL, map[string]any{"message": "θήκες"})
 	require.Equal(t, int32(4), fake.calls.Load())
-	assert.Contains(t, string(*fake.lastBody.Load()), `"tool_choice":"none"`)
+	last := string(*fake.lastBody.Load())
+	assert.NotContains(t, last, `"tools"`)
+	assert.NotContains(t, last, `"tool_choice"`)
 }
 
 // The cart id reaches the system prompt, so anything but a UUID is

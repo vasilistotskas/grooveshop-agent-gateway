@@ -52,8 +52,8 @@ type Params struct {
 	// person's message.
 	Messages []openai.ChatCompletionMessageParamUnion
 	Tools    []openai.ChatCompletionToolUnionParam
-	// MaxIterations bounds the model calls; the last one is sent
-	// tool_choice none.
+	// MaxIterations bounds the model calls; the last one is offered no
+	// tools.
 	MaxIterations int
 	MaxTokens     int
 	// Timeout, counted from the turn's start, bounds its model calls and
@@ -86,8 +86,7 @@ type Unanswered struct {
 	// when it sent no choice.
 	FinishReason string
 	// ToolCalls names the offered tools the last call still asked for,
-	// which did not run: on the last iteration, one sent tool_choice
-	// none.
+	// which did not run: on the last iteration, one offered no tools.
 	ToolCalls []string
 	// UnofferedToolCalls counts the last call's tool calls that named no
 	// offered tool.
@@ -133,18 +132,18 @@ func Run(
 		ending = Unanswered{ModelCalls: iteration + 1}
 		params := openai.ChatCompletionNewParams{
 			Messages:            messages,
-			Tools:               p.Tools,
 			MaxCompletionTokens: openai.Int(int64(p.MaxTokens)),
 		}
 		// The last iteration must answer in prose: tool calls requested
 		// there would run (a change included) with their results never
-		// shown to the model or the person. A provider that returns some
-		// anyway is not obeyed (below).
-		if last {
-			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{
-				OfAuto: openai.String(string(
-					openai.ChatCompletionToolChoiceOptionAutoNone)),
-			}
+		// shown to the model or the person. So it is offered no tools at
+		// all: Gemini's OpenAI-compatible endpoint ignores tool_choice
+		// "none" and asks for a tool anyway (2026-12-01, a turn left
+		// unanswered), and both it and Anthropic's answer a history of
+		// tool calls with no tools declared. A provider that returns
+		// tool calls anyway is not obeyed (below).
+		if !last {
+			params.Tools = p.Tools
 		}
 		params.ReasoningEffort = shared.ReasoningEffort(p.Profile.ReasoningEffort)
 

@@ -127,7 +127,7 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
 
 - The shared model loop (`modelloop.Run`): at most
   `BUILDER_ASSISTANT_MAX_ITERATIONS` model calls of up to
-  `BUILDER_ASSISTANT_MAX_TOKENS`, the last sent `tool_choice: none`, all
+  `BUILDER_ASSISTANT_MAX_TOKENS`, the last offered no tools, all
   within `BUILDER_ASSISTANT_TURN_TIMEOUT`, which also decides whether the
   next tool call may start. A response's tool calls run only when it
   finished as `tool_calls` or `stop`; one cut short (`length`,
