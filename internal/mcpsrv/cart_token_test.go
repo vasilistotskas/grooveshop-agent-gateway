@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
@@ -85,7 +86,9 @@ func TestCheckoutLinkForAGuestClaimsTheCart(t *testing.T) {
 	assert.Equal(t, fixtureCartID, (*seen)[0].Get("X-Cart-Id"))
 
 	_, _, err = h.getCheckoutLink(ctx, nil, CheckoutLinkIn{})
-	assert.EqualError(t, err, "cartId is required")
+	var noCart *mcptool.ToolError
+	require.ErrorAs(t, err, &noCart)
+	assert.Equal(t, mcptool.CodeNoCart, noCart.Code)
 }
 
 // A refused token is no link and no "create a new cart" advice: the

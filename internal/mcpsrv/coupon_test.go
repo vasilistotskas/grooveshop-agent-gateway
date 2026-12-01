@@ -104,11 +104,15 @@ func TestCouponToolsNeedACart(t *testing.T) {
 	guest := tenant.NewContext(t.Context(), cartTenant())
 
 	_, _, err := h.applyCoupon(guest, nil, ApplyCouponIn{Code: "SAVE10"})
-	require.EqualError(t, err, "cartId and code are required")
+	var noCart *mcptool.ToolError
+	require.ErrorAs(t, err, &noCart)
+	assert.Equal(t, mcptool.CodeNoCart, noCart.Code)
+	assert.Contains(t, noCart.Hint, "never add a product only to try a code")
 	_, _, err = h.applyCoupon(signedIn(t), nil, ApplyCouponIn{Code: " "})
-	require.EqualError(t, err, "cartId and code are required")
+	require.EqualError(t, err, "code is required")
 	_, _, err = h.removeCoupon(guest, nil, RemoveCouponIn{})
-	require.EqualError(t, err, "cartId is required")
+	require.ErrorAs(t, err, &noCart)
+	assert.Equal(t, mcptool.CodeNoCart, noCart.Code)
 	assert.Empty(t, *seen)
 
 	h, _ = couponDjango(t, http.StatusUnauthorized)
@@ -118,4 +122,47 @@ func TestCouponToolsNeedACart(t *testing.T) {
 	_, _, err = h.removeCoupon(signedIn(t), nil, RemoveCouponIn{})
 	assert.Contains(t, err.Error(), "could not be reached")
 	assert.False(t, activity.Mutated())
+}
+
+// Every tool that acts on an existing cart answers a call that names none
+// with no_cart: pass the id held, else what to do with no cart. It never
+// asks Django, and is never a bare "cartId is required", which a model
+// repeated to the shopper.
+func TestCartToolsAnswerNoCartBeforeTheFirstAdd(t *testing.T) {
+	h, seen := couponDjango(t, http.StatusOK)
+	guest := tenant.NewContext(t.Context(), cartTenant())
+	for name, call := range map[string]func() error{
+		"get_cart": func() error {
+			_, _, err := h.getCart(guest, nil, GetCartIn{})
+			return err
+		},
+		"update_cart_item": func() error {
+			_, _, err := h.updateCartItem(guest, nil,
+				UpdateCartItemIn{ItemID: 1, Quantity: 2})
+			return err
+		},
+		"remove_cart_item": func() error {
+			_, _, err := h.removeCartItem(guest, nil, RemoveCartItemIn{ItemID: 1})
+			return err
+		},
+		"get_checkout_link": func() error {
+			_, _, err := h.getCheckoutLink(guest, nil, CheckoutLinkIn{})
+			return err
+		},
+	} {
+		var toolErr *mcptool.ToolError
+		require.ErrorAs(t, call(), &toolErr, name)
+		assert.Equal(t, mcptool.CodeNoCart, toolErr.Code, name)
+		assert.Contains(t, toolErr.Hint, "pass the cartId you were given", name)
+	}
+	assert.Empty(t, *seen)
+
+	// A signed-in shopper's own cart needs no cartId: the line checks
+	// that follow the cart's are what answer.
+	_, _, err := h.updateCartItem(signedIn(t), nil, UpdateCartItemIn{})
+	require.EqualError(t, err, "itemId and a positive quantity are "+
+		"required; use remove_cart_item to delete a line")
+	_, _, err = h.removeCartItem(signedIn(t), nil, RemoveCartItemIn{})
+	require.EqualError(t, err, "itemId is required")
+	assert.Empty(t, *seen)
 }
