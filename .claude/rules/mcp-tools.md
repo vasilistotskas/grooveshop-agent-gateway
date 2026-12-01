@@ -79,9 +79,12 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   The other failures an agent acts on by their kind are `ToolError`s
   too: no linked account (`unauthorized`), a token without the tool's
   scope (`not_granted`, as on `/mcp/admin`), a refused coupon (its
-  reason as the code), a coupon with no cart to apply it to (`no_cart`,
-  whose hint says to ask for the product first and never to add one only
-  to try a code), the checkout store down
+  reason as the code), a cart tool called before the shopper has a cart
+  (`no_cart`, `mcpsrv.noCart`, from `get_cart`, `update_cart_item`,
+  `remove_cart_item`, `apply_coupon`, `remove_coupon` and
+  `get_checkout_link`; its hint says what to do instead, and
+  `apply_coupon`'s says to ask for the product first and never to add one
+  only to try a code), the checkout store down
   (`errCheckoutUnavailable`, one value, `retryAfterSeconds` as an
   upstream outage). Every refusal of the UCP checkout tools is one,
   named as ACP's `Error` codes name the same state:

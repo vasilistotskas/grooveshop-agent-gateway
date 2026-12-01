@@ -138,6 +138,19 @@ type GetCartIn struct {
 	CartID string `json:"cartId" jsonschema:"the cartId a cart tool returned"`
 }
 
+// hasCart reports whether the call names a cart: its cartId, or a
+// signed-in shopper's own cart, which the cart token reaches.
+func hasCart(ctx context.Context, cartID string) bool {
+	return cartID != "" || django.HasCartToken(ctx)
+}
+
+// noCart answers a tool that acts on the shopper's cart when they have
+// none yet: not a failure but a state, which hint says what to do with.
+func noCart(hint string) *mcptool.ToolError {
+	return &mcptool.ToolError{Code: mcptool.CodeNoCart,
+		Detail: "the shopper has no cart yet", Hint: hint}
+}
+
 func (h *handlers) getCart(
 	ctx context.Context, _ *mcp.CallToolRequest, in GetCartIn,
 ) (*mcp.CallToolResult, CartOut, error) {
@@ -147,9 +160,9 @@ func (h *handlers) getCart(
 		return nil, out, err
 	}
 	lang := django.Language(ctx, t.TenantConfig)
-	if in.CartID == "" && !django.HasCartToken(ctx) {
-		return nil, out, errors.New(
-			"cartId is required; add_to_cart without one creates a cart")
+	if !hasCart(ctx, in.CartID) {
+		return nil, out, noCart("the shopper's cart is empty: nothing " +
+			"has been added yet; add_to_cart creates the cart")
 	}
 	c, err := h.deps.Django.GetCart(ctx, t.Domain, lang, in.CartID)
 	if err != nil {
@@ -244,10 +257,13 @@ func (h *handlers) updateCartItem(
 		return nil, out, err
 	}
 	lang := django.Language(ctx, t.TenantConfig)
-	if (in.CartID == "" && !django.HasCartToken(ctx)) ||
-		in.ItemID <= 0 || in.Quantity <= 0 {
+	if !hasCart(ctx, in.CartID) {
+		return nil, out, noCart("the cart is empty: there is no line " +
+			"to change; add_to_cart creates the cart")
+	}
+	if in.ItemID <= 0 || in.Quantity <= 0 {
 		return nil, out, errors.New(
-			"cartId, itemId and a positive quantity are required; use " +
+			"itemId and a positive quantity are required; use " +
 				"remove_cart_item to delete a line")
 	}
 	if _, err := h.deps.Django.UpdateCartItem(
@@ -279,8 +295,12 @@ func (h *handlers) removeCartItem(
 		return nil, out, err
 	}
 	lang := django.Language(ctx, t.TenantConfig)
-	if (in.CartID == "" && !django.HasCartToken(ctx)) || in.ItemID <= 0 {
-		return nil, out, errors.New("cartId and itemId are required")
+	if !hasCart(ctx, in.CartID) {
+		return nil, out, noCart("the cart is empty: there is nothing " +
+			"to remove")
+	}
+	if in.ItemID <= 0 {
+		return nil, out, errors.New("itemId is required")
 	}
 	if err := h.deps.Django.RemoveCartItem(
 		ctx, t.Domain, lang, in.CartID, in.ItemID,
@@ -315,8 +335,9 @@ func (h *handlers) getCheckoutLink(
 	}
 	lang := django.Language(ctx, t.TenantConfig)
 	signedIn := django.HasCartToken(ctx)
-	if in.CartID == "" && !signedIn {
-		return nil, out, errors.New("cartId is required")
+	if !hasCart(ctx, in.CartID) {
+		return nil, out, noCart("there is nothing to check out yet: " +
+			"ask the shopper what they want, and add it when they say so")
 	}
 	// Validate the cart exists before handing the shopper a dead link.
 	if _, err := h.deps.Django.GetCart(
@@ -356,15 +377,12 @@ func (h *handlers) applyCoupon(
 	if code == "" {
 		return nil, out, errors.New("code is required")
 	}
-	if in.CartID == "" && !django.HasCartToken(ctx) {
-		// A coupon applies to a cart. The model is told what to do next,
-		// and not to make a cart only to try the code: that changes a
-		// cart the shopper never asked to change.
-		return nil, out, &mcptool.ToolError{Code: "no_cart",
-			Detail: "the shopper has no cart yet",
-			Hint: "a coupon applies to a cart: ask the shopper which " +
-				"product they want first, add it when they say so, then " +
-				"apply the code; never add a product only to try a code"}
+	if !hasCart(ctx, in.CartID) {
+		// The model is told not to make a cart only to try the code:
+		// that changes a cart the shopper never asked to change.
+		return nil, out, noCart("a coupon applies to a cart: ask the " +
+			"shopper which product they want first, add it when they say " +
+			"so, then apply the code; never add a product only to try a code")
 	}
 	c, err := h.deps.Django.ApplyCoupon(
 		ctx, t.Domain, lang, in.CartID, code)
@@ -394,8 +412,8 @@ func (h *handlers) removeCoupon(
 		return nil, out, err
 	}
 	lang := django.Language(ctx, t.TenantConfig)
-	if in.CartID == "" && !django.HasCartToken(ctx) {
-		return nil, out, errors.New("cartId is required")
+	if !hasCart(ctx, in.CartID) {
+		return nil, out, noCart("the cart is empty: no coupon is on it")
 	}
 	c, err := h.deps.Django.RemoveCoupon(
 		ctx, t.Domain, lang, in.CartID)

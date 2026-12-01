@@ -102,6 +102,9 @@ const (
 	// CodeOutsideSelection: the page editor's assistant wrote outside the
 	// section or block the person selected.
 	CodeOutsideSelection = "outside_selection"
+	// CodeNoCart: a cart tool that acts on an existing cart was called
+	// before the shopper had one.
+	CodeNoCart = "no_cart"
 )
 
 // UnavailableRetryAfter is the wait, in seconds, an unavailable answer
@@ -140,7 +143,7 @@ var gatewayCodes = []string{
 	CodeInvalid, CodeUnavailable, CodeMissing, CodeCheckoutClosed,
 	CodeUnsupported,
 	CodeOutOfStock, CodeOrderPlaced, CodeOrderOutcomeUnknown,
-	CodePaymentLinkFailed, CodeOutsideSelection,
+	CodePaymentLinkFailed, CodeOutsideSelection, CodeNoCart,
 }
 
 // KeyServer is the log key naming which surface served a call, with one

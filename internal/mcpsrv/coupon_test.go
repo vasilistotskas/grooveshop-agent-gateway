@@ -106,12 +106,13 @@ func TestCouponToolsNeedACart(t *testing.T) {
 	_, _, err := h.applyCoupon(guest, nil, ApplyCouponIn{Code: "SAVE10"})
 	var noCart *mcptool.ToolError
 	require.ErrorAs(t, err, &noCart)
-	assert.Equal(t, "no_cart", noCart.Code)
+	assert.Equal(t, mcptool.CodeNoCart, noCart.Code)
 	assert.Contains(t, noCart.Hint, "never add a product only to try a code")
 	_, _, err = h.applyCoupon(signedIn(t), nil, ApplyCouponIn{Code: " "})
 	require.EqualError(t, err, "code is required")
 	_, _, err = h.removeCoupon(guest, nil, RemoveCouponIn{})
-	require.EqualError(t, err, "cartId is required")
+	require.ErrorAs(t, err, &noCart)
+	assert.Equal(t, mcptool.CodeNoCart, noCart.Code)
 	assert.Empty(t, *seen)
 
 	h, _ = couponDjango(t, http.StatusUnauthorized)
@@ -121,4 +122,37 @@ func TestCouponToolsNeedACart(t *testing.T) {
 	_, _, err = h.removeCoupon(signedIn(t), nil, RemoveCouponIn{})
 	assert.Contains(t, err.Error(), "could not be reached")
 	assert.False(t, activity.Mutated())
+}
+
+// Every tool that acts on an existing cart answers a shopper who has none
+// with no_cart and what to do instead, never asking Django and never a
+// bare "cartId is required", which a model repeated to the shopper.
+func TestCartToolsAnswerNoCartBeforeTheFirstAdd(t *testing.T) {
+	h, seen := couponDjango(t, http.StatusOK)
+	guest := tenant.NewContext(t.Context(), cartTenant())
+	for name, call := range map[string]func() error{
+		"get_cart": func() error {
+			_, _, err := h.getCart(guest, nil, GetCartIn{})
+			return err
+		},
+		"update_cart_item": func() error {
+			_, _, err := h.updateCartItem(guest, nil,
+				UpdateCartItemIn{ItemID: 1, Quantity: 2})
+			return err
+		},
+		"remove_cart_item": func() error {
+			_, _, err := h.removeCartItem(guest, nil, RemoveCartItemIn{ItemID: 1})
+			return err
+		},
+		"get_checkout_link": func() error {
+			_, _, err := h.getCheckoutLink(guest, nil, CheckoutLinkIn{})
+			return err
+		},
+	} {
+		var toolErr *mcptool.ToolError
+		require.ErrorAs(t, call(), &toolErr, name)
+		assert.Equal(t, mcptool.CodeNoCart, toolErr.Code, name)
+		assert.NotEmpty(t, toolErr.Hint, name)
+	}
+	assert.Empty(t, *seen)
 }
