@@ -10,8 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -238,6 +240,7 @@ func Add[In, Out any](
 		start := time.Now()
 		res, out, err, panicked := run(ctx, rec.Log, def.Name, h, req, in)
 		outcome := OutcomeOK
+		attrs := []slog.Attr{}
 		switch {
 		case panicked:
 			outcome, err = OutcomePanic, errPanicked
@@ -245,19 +248,66 @@ func Add[In, Out any](
 			outcome = OutcomeError
 			if te, ok := errors.AsType[*ToolError](err); ok {
 				outcome = te.Code
+				if len(te.Problems) > 0 {
+					attrs = append(attrs, problemsAttr(te.Problems))
+				}
 			}
 		}
-		rec.Log.InfoContext(ctx, "tool call",
+		rec.Log.LogAttrs(ctx, slog.LevelInfo, "tool call", append([]slog.Attr{
 			slog.String(KeyServer, rec.Server),
 			slog.String("tool", def.Name),
 			slog.String("outcome", outcome),
-			slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+		}, attrs...)...)
 		if rec.Metrics != nil {
 			rec.Metrics.ToolCalls.WithLabelValues(
 				rec.Server, def.Name, counted(outcome)).Inc()
 		}
 		return res, out, err
 	})
+}
+
+// maxLoggedProblems bounds how many of a refusal's problems its log line
+// names; the rest are counted.
+const maxLoggedProblems = 10
+
+// loggedSegment is a path segment a log line may name: an identifier
+// (a node id, a settings key, a language, an index), never free text. A
+// path can hold a key the model wrote (a texts pointer, a settings key the
+// schema does not know), and a segment that is not an identifier is
+// logged as "…".
+var loggedSegment = regexp.MustCompile(`^[A-Za-z0-9_.:@-]{1,64}$`)
+
+// problemsAttr names a refusal's problems in its log line, each as its
+// code, its page when it names one, and its path ("unknown_locale
+// /i18n/fr/hero/heading", "invalid_settings page:about /sections/…"): what the
+// model was told was wrong, so a refused write can be explained from the
+// log. Never a problem's message or detail, which can carry the text the
+// model wrote or a customer's; a path's segments only as identifiers
+// (loggedPath).
+func problemsAttr(problems []Problem) slog.Attr {
+	named := make([]string, 0, min(len(problems), maxLoggedProblems)+1)
+	for _, p := range problems[:min(len(problems), maxLoggedProblems)] {
+		named = append(named, strings.Join(slices.DeleteFunc(
+			[]string{p.Code, p.Page, loggedPath(p.Path)},
+			func(s string) bool { return s == "" }), " "))
+	}
+	if more := len(problems) - maxLoggedProblems; more > 0 {
+		named = append(named, fmt.Sprintf("and %d more", more))
+	}
+	return slog.Any("problems", named)
+}
+
+// loggedPath is path with every segment that is not an identifier
+// replaced by "…" (loggedSegment).
+func loggedPath(path string) string {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if segment != "" && !loggedSegment.MatchString(segment) {
+			segments[i] = "…"
+		}
+	}
+	return strings.Join(segments, "/")
 }
 
 // OutputSchema is a tool's output schema for t, inferred as the SDK would

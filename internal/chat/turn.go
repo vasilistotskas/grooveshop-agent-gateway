@@ -64,10 +64,7 @@ func (s *Service) runTurn(
 	}
 
 	messages := make(
-		[]openai.ChatCompletionMessageParamUnion, 0, len(conv.Turns)+2)
-	messages = append(messages,
-		openai.SystemMessage(systemPrompt(
-			t, lang, conv.CartID, django.HasCartToken(ctx))))
+		[]openai.ChatCompletionMessageParamUnion, 0, len(conv.Turns)+1)
 	for _, turn := range conv.Turns {
 		if turn.Role == "assistant" {
 			messages = append(messages, openai.AssistantMessage(turn.Text))
@@ -78,7 +75,9 @@ func (s *Service) runTurn(
 	messages = append(messages, openai.UserMessage(userMessage))
 
 	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
-		Profile:       t.AIProfile,
+		Profile: t.AIProfile,
+		System: systemPrompt(
+			t, lang, conv.CartID, django.HasCartToken(ctx)),
 		Messages:      messages,
 		Tools:         tools,
 		MaxIterations: s.cfg.ChatMaxIterations,
