@@ -100,7 +100,10 @@ comes first). A Redis or Django failure in either is 503 `unavailable`.
 `text/event-stream`, as `/chat` writes it: `event: <name>`,
 `data: <json>`, flushed per event.
 
-- `delta {text}`: the assistant's words, streamed.
+- `delta {text}`: the assistant's words, streamed. A model call whose
+  words follow an earlier call's starts with a blank line
+  (`modelloop.paragraphBreak`), so a line said before the tools and the
+  answer after them do not run together.
 - `tool {name, status: "running"|"done"|"error", nodeId?}`: before and
   after each tool call, a call the shutdown or the caller's hang-up cut
   included (`error`). `nodeId` is the node the call names: its `id`

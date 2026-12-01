@@ -385,3 +385,55 @@ func TestParallelToolCallsStreamedWithoutAnIndexStayApart(t *testing.T) {
 		assert.Equal(t, want, fn["arguments"])
 	}
 }
+
+// saying is a Surface that records what it was told to say.
+type saying struct{ said []string }
+
+func (s *saying) Say(text string) { s.said = append(s.said, text) }
+
+func (s *saying) Run(context.Context, string, map[string]any) (string, error) {
+	return "ok", nil
+}
+
+// textThenToolCall streams a line of text, then a tool call, as Claude
+// does when it says what it is about to check before it checks it.
+const textThenToolCall = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant",` +
+	`"content":"Let me check."},"finish_reason":null}]}` + "\n\n" +
+	`data: {"id":"c","object":"chat.completion.chunk","created":1,` +
+	`"model":"m","choices":[{"index":0,"delta":{` +
+	`"tool_calls":[{"index":0,"id":"call_1","type":"function",` +
+	`"function":{"name":"get_cart","arguments":"{}"}}]},` +
+	`"finish_reason":"tool_calls"}]}` + "\n\n" +
+	"data: [DONE]\n\n"
+
+// The words of a call that follows an earlier call's words start a new
+// paragraph, in the reply and on the surface: run together they read
+// "Let me check.Done." A call that is the first to speak starts none.
+func TestEachModelCallsWordsStartAParagraph(t *testing.T) {
+	var calls atomic.Int32
+	client := ai.New(true, option.WithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			reply := textReply
+			if calls.Add(1) == 1 {
+				reply = textThenToolCall
+			}
+			return &http.Response{StatusCode: http.StatusOK,
+				Header: http.Header{"Content-Type": {"text/event-stream"}},
+				Body:   io.NopCloser(strings.NewReader(reply))}, nil
+		})}))
+	s := &saying{}
+	result, err := Run(t.Context(), client, Params{
+		Profile: &django.AIProfile{Provider: "anthropic",
+			BaseURL: "https://api.anthropic.com/v1/", Model: "m", APIKey: "k"},
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+		Tools: []openai.ChatCompletionToolUnionParam{
+			openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
+				Name: "get_cart"}),
+		},
+		MaxIterations: 3, MaxTokens: 100, Timeout: 5 * time.Second,
+	}, s)
+	require.NoError(t, err)
+	assert.Equal(t, "Let me check.\n\nDone.", result.Text)
+	assert.Equal(t, []string{"Let me check.", "\n\n", "Done."}, s.said)
+}

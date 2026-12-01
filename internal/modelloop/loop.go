@@ -220,8 +220,12 @@ func Run(
 }
 
 // streamCompletion streams one chat completion: each text delta is
-// added to reply and said. It returns the accumulated completion and the
-// Gemini thought signatures of its tool calls.
+// added to reply and said. Text that follows an earlier call's words
+// starts a new paragraph: a model that writes a line before its tool calls
+// and answers after them would otherwise run the two together
+// ("…availability.The two…", measured on Claude 2026-12-01). It returns
+// the accumulated completion and the Gemini thought signatures of its tool
+// calls.
 func streamCompletion(
 	ctx context.Context,
 	client *ai.Client,
@@ -242,6 +246,7 @@ func streamCompletion(
 	// extra-fields channel; keyed by tool-call index.
 	signatures := map[int]string{}
 	indexes := toolCallIndexes{}
+	spoke := false
 	for stream.Next() {
 		chunk := stream.Current()
 		indexes.assign(&chunk)
@@ -257,6 +262,11 @@ func streamCompletion(
 		}
 		if len(chunk.Choices) > 0 {
 			if delta := chunk.Choices[0].Delta.Content; delta != "" {
+				if !spoke && reply.Len() > 0 {
+					reply.WriteString(paragraphBreak)
+					s.Say(paragraphBreak)
+				}
+				spoke = true
 				reply.WriteString(delta)
 				s.Say(delta)
 			}
@@ -272,6 +282,11 @@ func streamCompletion(
 	}
 	return &acc, signatures, nil
 }
+
+// paragraphBreak separates the words of one model call from an earlier
+// call's: a blank line, a paragraph break in Markdown and in plain text
+// alike.
+const paragraphBreak = "\n\n"
 
 // lastCallInstruction is what a turn's last model call is told after
 // rounds of tool calls: it has no tools left, and must answer.

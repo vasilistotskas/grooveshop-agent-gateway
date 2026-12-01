@@ -20,7 +20,9 @@ storefront's `app/composables/useShopChat.ts`, so a change here is a
 cross-repo change. The code wins over this page.
 
 - Nuxt chat widget (`app/composables/useShopChat.ts`) reads the `/chat`
-  SSE events: `delta {text}`, `tool {name, status: running|done|error}`
+  SSE events: `delta {text}` (a model call whose words follow an
+  earlier call's starts with a blank line, `modelloop.paragraphBreak`),
+  `tool {name, status: running|done|error}`
   (`error`: the call failed, and the model was told why),
   `products {tool, query?, total?, products: [{id}]}`,
   `error {message, code?, retryAfter?, conversationId?, cartId?,
