@@ -232,8 +232,10 @@ func streamCompletion(
 	// It's a non-standard field, so it only survives via the raw
 	// extra-fields channel; keyed by tool-call index.
 	signatures := map[int]string{}
+	indexes := toolCallIndexes{}
 	for stream.Next() {
 		chunk := stream.Current()
+		indexes.assign(&chunk)
 		// A rejected chunk (a foreign id, an out-of-range index) is
 		// dropped by the accumulator, tool calls included — the turn
 		// would act on a partial request.
@@ -260,6 +262,38 @@ func streamCompletion(
 		return &acc, nil, err
 	}
 	return &acc, signatures, nil
+}
+
+// toolCallIndexes gives every streamed tool call its own index, by its
+// id. Gemini's OpenAI-compatible endpoint streams each call of a parallel
+// batch as one whole delta with no index (measured 2026-12-01). The
+// accumulator reads a missing index as 0 and appends the second call's
+// name and arguments to the first's ("get_product_reviewsget_product_
+// reviews"): a call no tool answers, which the provider then refuses as an
+// invalid argument when the turn sends it back. A delta that names its
+// index keeps it.
+type toolCallIndexes map[string]int64
+
+func (x toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
+	for c := range chunk.Choices {
+		calls := chunk.Choices[c].Delta.ToolCalls
+		for i := range calls {
+			tc := &calls[i]
+			if tc.ID == "" {
+				continue
+			}
+			if tc.JSON.Index.Valid() {
+				x[tc.ID] = tc.Index
+				continue
+			}
+			index, seen := x[tc.ID]
+			if !seen {
+				index = int64(len(x))
+				x[tc.ID] = index
+			}
+			tc.Index = index
+		}
+	}
 }
 
 // echoThoughtSignatures puts back on the assistant message the thought

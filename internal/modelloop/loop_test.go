@@ -274,3 +274,82 @@ func TestTheLastCallIsOfferedNoTools(t *testing.T) {
 	assert.NotContains(t, bodies[1], "tools", "the last call is offered none")
 	assert.NotContains(t, bodies[1], "tool_choice")
 }
+
+// geminiParallelCalls streams two tool calls the way Gemini's
+// OpenAI-compatible endpoint does (measured 2026-12-01): each call whole,
+// in its own delta, with no index, and the finish in a chunk of its own.
+const geminiParallelCalls = `data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant",` +
+	`"tool_calls":[{"id":"call_1416757606273311377","type":"function",` +
+	`"function":{"name":"get_product_reviews","arguments":"{\"productId\":1}"}}]},` +
+	`"finish_reason":null}]}` + "\n\n" +
+	`data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{` +
+	`"tool_calls":[{"id":"call_1416757606273313652","type":"function",` +
+	`"function":{"name":"get_product_reviews","arguments":"{\"productId\":68}"}}]},` +
+	`"finish_reason":null}]}` + "\n\n" +
+	`data: {"id":"c","object":"chat.completion.chunk",` +
+	`"created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+	"data: [DONE]\n\n"
+
+// capturing is a Surface that records each tool call with its input.
+type capturing struct{ calls []string }
+
+func (c *capturing) Say(string) {}
+
+func (c *capturing) Run(
+	_ context.Context, name string, input map[string]any,
+) (string, error) {
+	c.calls = append(c.calls, fmt.Sprint(name, input))
+	return "ok", nil
+}
+
+// Each call of a parallel batch streamed without an index runs as its own
+// call, and the next request sends them back apart: merged, they were one
+// call named get_product_reviewsget_product_reviews, which no tool
+// answers and Gemini then refused with a 400 (#232).
+func TestParallelToolCallsStreamedWithoutAnIndexStayApart(t *testing.T) {
+	var bodies []map[string]any
+	var calls atomic.Int32
+	client := ai.New(true, option.WithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			bodies = append(bodies, body)
+			reply := textReply
+			if calls.Add(1) == 1 {
+				reply = geminiParallelCalls
+			}
+			return &http.Response{StatusCode: http.StatusOK,
+				Header: http.Header{"Content-Type": {"text/event-stream"}},
+				Body:   io.NopCloser(strings.NewReader(reply))}, nil
+		})}))
+	s := &capturing{}
+	_, err := Run(t.Context(), client, Params{
+		Profile: &django.AIProfile{Provider: "gemini",
+			BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+			Model:   "m", APIKey: "k"},
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+		Tools: []openai.ChatCompletionToolUnionParam{
+			openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
+				Name: "get_product_reviews"}),
+		},
+		MaxIterations: 2, MaxTokens: 100, Timeout: 5 * time.Second,
+	}, s)
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"get_product_reviewsmap[productId:1]",
+		"get_product_reviewsmap[productId:68]",
+	}, s.calls)
+
+	require.Len(t, bodies, 2)
+	messages := bodies[1]["messages"].([]any)
+	assistant := messages[1].(map[string]any)
+	sent := assistant["tool_calls"].([]any)
+	require.Len(t, sent, 2)
+	for i, want := range []string{`{"productId":1}`, `{"productId":68}`} {
+		fn := sent[i].(map[string]any)["function"].(map[string]any)
+		assert.Equal(t, "get_product_reviews", fn["name"])
+		assert.Equal(t, want, fn["arguments"])
+	}
+}
