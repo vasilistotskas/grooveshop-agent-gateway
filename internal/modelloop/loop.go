@@ -28,11 +28,12 @@ import (
 // may execute; each one is a Django round trip on the store's behalf.
 const maxToolCallsPerIteration = 8
 
-// toolCallFinishes are the finish reasons a response whose tool calls run
-// may end with: tool_calls, and stop, which Gemini's OpenAI-compatible
-// endpoint sends for a streamed tool call. A response that ended any
-// other way (length, content_filter, none at all) was cut short.
-var toolCallFinishes = []string{"tool_calls", "stop"}
+// completeFinishes are the finish reasons of a response that ended whole:
+// tool_calls, and stop, which ends a reply and which Gemini's
+// OpenAI-compatible endpoint also sends for a streamed tool call. A
+// response that ended any other way (length, content_filter, none at all)
+// was cut short.
+var completeFinishes = []string{"tool_calls", "stop"}
 
 // Surface is the side of a turn that is a surface's own.
 type Surface interface {
@@ -144,6 +145,15 @@ func Run(
 		// tool calls anyway is not obeyed (below).
 		if !last {
 			params.Tools = p.Tools
+		} else if iteration > 0 {
+			// Offered no tools after rounds of them, Claude can end the
+			// turn with no text at all (2026-12-01, the editor's
+			// assistant after nine rounds): the person sees nothing of
+			// what was done. Told it has no steps left, Gemini and Claude
+			// both answer in prose (measured the same day). The message
+			// goes to this call only, never into the stored conversation.
+			params.Messages = append(slices.Clip(messages),
+				openai.UserMessage(lastCallInstruction))
 		}
 		params.ReasoningEffort = shared.ReasoningEffort(p.Profile.ReasoningEffort)
 
@@ -172,18 +182,20 @@ func Run(
 			reply.WriteString(p.Refusal)
 			break
 		}
-		if len(msg.ToolCalls) == 0 {
-			break
-		}
 		// A response cut short (its token cap, a content filter, a stream
 		// that ended with no finish) can hold a whole-looking call the
-		// model never finished deciding on: none of its calls run, and the
-		// words it streamed are as cut, on the last iteration too.
+		// model never finished deciding on, and words cut mid-sentence:
+		// none of its calls run and the turn fails, on the last iteration
+		// too. Read as a finished reply, an editor turn that Gemini's token
+		// cap cut before any words told the person it "needed more steps"
+		// (measured 2026-12-01).
 		if reason := acc.Choices[0].FinishReason; !slices.Contains(
-			toolCallFinishes, reason) {
+			completeFinishes, reason) {
 			return Result{Usage: usage}, fmt.Errorf(
-				"model response ended %q before its tool calls could run",
-				reason)
+				"model response ended %q before it was complete", reason)
+		}
+		if len(msg.ToolCalls) == 0 {
+			break
 		}
 		if last {
 			break
@@ -211,8 +223,12 @@ func Run(
 }
 
 // streamCompletion streams one chat completion: each text delta is
-// added to reply and said. It returns the accumulated completion and the
-// Gemini thought signatures of its tool calls.
+// added to reply and said. Text that follows an earlier call's words
+// starts a new paragraph: a model that writes a line before its tool calls
+// and answers after them would otherwise run the two together
+// ("…availability.The two…", measured on Claude 2026-12-01). It returns
+// the accumulated completion and the Gemini thought signatures of its tool
+// calls.
 func streamCompletion(
 	ctx context.Context,
 	client *ai.Client,
@@ -232,8 +248,11 @@ func streamCompletion(
 	// It's a non-standard field, so it only survives via the raw
 	// extra-fields channel; keyed by tool-call index.
 	signatures := map[int]string{}
+	indexes := toolCallIndexes{byID: map[string]int64{}}
+	spoke := false
 	for stream.Next() {
 		chunk := stream.Current()
+		indexes.assign(&chunk)
 		// A rejected chunk (a foreign id, an out-of-range index) is
 		// dropped by the accumulator, tool calls included — the turn
 		// would act on a partial request.
@@ -246,6 +265,11 @@ func streamCompletion(
 		}
 		if len(chunk.Choices) > 0 {
 			if delta := chunk.Choices[0].Delta.Content; delta != "" {
+				if !spoke && reply.Len() > 0 {
+					reply.WriteString(paragraphBreak)
+					s.Say(paragraphBreak)
+				}
+				spoke = true
 				reply.WriteString(delta)
 				s.Say(delta)
 			}
@@ -260,6 +284,60 @@ func streamCompletion(
 		return &acc, nil, err
 	}
 	return &acc, signatures, nil
+}
+
+// paragraphBreak separates the words of one model call from an earlier
+// call's: a blank line, a paragraph break in Markdown and in plain text
+// alike.
+const paragraphBreak = "\n\n"
+
+// lastCallInstruction is what a turn's last model call is told after
+// rounds of tool calls: it has no tools left, and must answer.
+const lastCallInstruction = "You have no steps left and no tools: answer " +
+	"now, in prose and in the language of this conversation, from what the " +
+	"tools returned above. Say what you did, and what is left undone."
+
+// toolCallIndexes gives every streamed tool call its own index, by its
+// id. Gemini's OpenAI-compatible endpoint streams each call of a parallel
+// batch as one whole delta with no index (measured 2026-12-01). The
+// accumulator reads a missing index as 0 and appends the second call's
+// name and arguments to the first's ("get_product_reviewsget_product_
+// reviews"): a call no tool answers, which the provider then refuses as an
+// invalid argument when the turn sends it back. A delta that names its
+// index keeps it; a call that names none takes the next index no call
+// holds, so a stream that mixes the two never gives two calls one index,
+// and a later delta of it that names neither id nor index continues it.
+type toolCallIndexes struct {
+	byID    map[string]int64
+	next    int64
+	current int64
+}
+
+func (x *toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
+	for c := range chunk.Choices {
+		calls := chunk.Choices[c].Delta.ToolCalls
+		for i := range calls {
+			tc := &calls[i]
+			switch {
+			case tc.JSON.Index.Valid():
+				if tc.ID != "" {
+					x.byID[tc.ID] = tc.Index
+				}
+				x.next = max(x.next, tc.Index+1)
+			case tc.ID == "":
+				tc.Index = x.current
+			default:
+				index, seen := x.byID[tc.ID]
+				if !seen {
+					index = x.next
+					x.byID[tc.ID] = index
+					x.next++
+				}
+				tc.Index = index
+			}
+			x.current = tc.Index
+		}
+	}
 }
 
 // echoThoughtSignatures puts back on the assistant message the thought

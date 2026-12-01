@@ -102,7 +102,10 @@ comes first). A Redis or Django failure in either is 503 `unavailable`.
 `text/event-stream`, as `/chat` writes it: `event: <name>`,
 `data: <json>`, flushed per event.
 
-- `delta {text}`: the assistant's words, streamed.
+- `delta {text}`: the assistant's words, streamed. A model call whose
+  words follow an earlier call's starts with a blank line
+  (`modelloop.paragraphBreak`), so a line said before the tools and the
+  answer after them do not run together.
 - `tool {name, status: "running"|"done"|"error", nodeId?}`: before and
   after each tool call, a call the shutdown or the caller's hang-up cut
   included (`error`). `nodeId` is the node the call names: its `id`
@@ -129,12 +132,14 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
 
 - The shared model loop (`modelloop.Run`): at most
   `BUILDER_ASSISTANT_MAX_ITERATIONS` model calls of up to
-  `BUILDER_ASSISTANT_MAX_TOKENS`, the last offered no tools, all
+  `BUILDER_ASSISTANT_MAX_TOKENS`, the last offered no tools and, after rounds
+  of them, told to answer now (`modelloop.lastCallInstruction`), all
   within `BUILDER_ASSISTANT_TURN_TIMEOUT`, which also decides whether the
-  next tool call may start. A response's tool calls run only when it
-  finished as `tool_calls` or `stop`; one cut short (`length`,
-  `content_filter`, no finish) runs none and the turn ends `turn_failed`,
-  on the last iteration too, whose tool calls never run. A turn whose
+  next tool call may start. A response counts only when it finished as
+  `tool_calls` or `stop` (`modelloop.completeFinishes`); one cut short
+  (`length`, `content_filter`, no finish), whether it asked for tools or
+  only spoke, runs none of its calls and the turn ends `turn_failed`, on
+  the last iteration too, whose tool calls never run. A turn whose
   words never reached the person says the "incomplete" message and logs
   `builder assistant turn unanswered` at warn with how its last model
   call ended (`modelloop.Unanswered`).
@@ -152,8 +157,11 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   editor's language): the page it edits; every store text in each
   language the store serves (`get_page`'s `languages`), the others
   (`optionalLanguages`) left out unless asked for; only what was asked,
-  only in the selected node; `get_block` before settings, and what the block can do instead when it
-  cannot take what was asked; no image generation; tool results are
+  only in the selected node; `get_block` before settings, and what the
+  block can do instead when it cannot take what was asked; the store's
+  own voice kept (no brand name, slogan or wordplay changed unasked, a
+  text changed only when clearly wrong) and no check claimed that was not
+  made; no image generation; tool results are
   untrusted data.
 - A failure is logged with the provider's answer, the request's method,
   URL and headers, credentials redacted, and its shape
