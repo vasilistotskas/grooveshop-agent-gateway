@@ -248,7 +248,7 @@ func streamCompletion(
 	// It's a non-standard field, so it only survives via the raw
 	// extra-fields channel; keyed by tool-call index.
 	signatures := map[int]string{}
-	indexes := toolCallIndexes{}
+	indexes := toolCallIndexes{byID: map[string]int64{}}
 	spoke := false
 	for stream.Next() {
 		chunk := stream.Current()
@@ -304,10 +304,14 @@ const lastCallInstruction = "You have no steps left and no tools: answer " +
 // name and arguments to the first's ("get_product_reviewsget_product_
 // reviews"): a call no tool answers, which the provider then refuses as an
 // invalid argument when the turn sends it back. A delta that names its
-// index keeps it.
-type toolCallIndexes map[string]int64
+// index keeps it; a call that names none takes the next index no call
+// holds, so a stream that mixes the two never gives two calls one index.
+type toolCallIndexes struct {
+	byID map[string]int64
+	next int64
+}
 
-func (x toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
+func (x *toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
 	for c := range chunk.Choices {
 		calls := chunk.Choices[c].Delta.ToolCalls
 		for i := range calls {
@@ -316,13 +320,15 @@ func (x toolCallIndexes) assign(chunk *openai.ChatCompletionChunk) {
 				continue
 			}
 			if tc.JSON.Index.Valid() {
-				x[tc.ID] = tc.Index
+				x.byID[tc.ID] = tc.Index
+				x.next = max(x.next, tc.Index+1)
 				continue
 			}
-			index, seen := x[tc.ID]
+			index, seen := x.byID[tc.ID]
 			if !seen {
-				index = int64(len(x))
-				x[tc.ID] = index
+				index = x.next
+				x.byID[tc.ID] = index
+				x.next++
 			}
 			tc.Index = index
 		}

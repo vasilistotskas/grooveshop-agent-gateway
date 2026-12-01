@@ -487,3 +487,22 @@ func TestACutReplyFailsTheTurn(t *testing.T) {
 		})
 	}
 }
+
+// A call that names no index takes one no call in the stream holds, even
+// after a call that named its own: index 1 named first, the unnamed call
+// is 2, never 1, which would merge the two.
+func TestAnUnindexedToolCallTakesAFreeIndex(t *testing.T) {
+	x := toolCallIndexes{byID: map[string]int64{}}
+	var indexes []int64
+	for _, raw := range []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"b","type":"function","function":{"name":"g","arguments":"{}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"c","type":"function","function":{"name":"h","arguments":"{}"}}]}}]}`,
+	} {
+		var chunk openai.ChatCompletionChunk
+		require.NoError(t, json.Unmarshal([]byte(raw), &chunk))
+		x.assign(&chunk)
+		indexes = append(indexes, chunk.Choices[0].Delta.ToolCalls[0].Index)
+	}
+	assert.Equal(t, []int64{1, 2, 3}, indexes)
+}
