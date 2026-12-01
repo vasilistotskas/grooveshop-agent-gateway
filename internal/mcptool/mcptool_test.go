@@ -286,8 +286,9 @@ func TestEveryGatewayCodeIsCountedAsItself(t *testing.T) {
 
 // A refusal with problems names each one's code and path in its log line,
 // so a refused write is explained from the log, and never its message or
-// detail, which can carry the text the model wrote. Past
-// maxLoggedProblems the rest are counted.
+// detail, which can carry the text the model wrote; a path segment that
+// is not an identifier is "…". Past maxLoggedProblems the rest are
+// counted.
 func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
 	out := &output{}
 	rec := Recorder{Server: ServerBuilderAssistant,
@@ -326,9 +327,8 @@ func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
 	assert.Equal(t, "unknown_locale /i18n/fr/hero/heading", logged[0])
 	assert.Equal(t,
 		"invalid_settings page:about /sections/hero/settings/heading", logged[1])
-	assert.Equal(t, "untranslatable_setting "+
-		string([]rune(prose)[:maxLoggedPathRunes])+"…", logged[2],
-		"a path the model made up is cut")
+	assert.Equal(t, "untranslatable_setting /texts/…", logged[2],
+		"a segment that is not an identifier is never logged")
 	assert.Equal(t, "and 2 more", logged[maxLoggedProblems])
 	assert.NotContains(t, raw, "secret words")
 	assert.NotContains(t, raw, argumentValue)

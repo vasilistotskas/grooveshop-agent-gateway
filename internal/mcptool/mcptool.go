@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -270,23 +271,25 @@ func Add[In, Out any](
 // names; the rest are counted.
 const maxLoggedProblems = 10
 
-// maxLoggedPathRunes bounds each logged problem's path: a path can hold a
-// key the model wrote (a texts pointer, a settings key), which may be
-// prose.
-const maxLoggedPathRunes = 80
+// loggedSegment is a path segment a log line may name: an identifier
+// (a node id, a settings key, a language, an index), never free text. A
+// path can hold a key the model wrote (a texts pointer, a settings key the
+// schema does not know), and a segment that is not an identifier is
+// logged as "…".
+var loggedSegment = regexp.MustCompile(`^[A-Za-z0-9_.:@-]{1,64}$`)
 
 // problemsAttr names a refusal's problems in its log line, each as its
 // code, its page when it names one, and its path ("unknown_locale
 // /i18n/fr/hero/heading", "invalid_settings page:about /sections/…"): what the
 // model was told was wrong, so a refused write can be explained from the
 // log. Never a problem's message or detail, which can carry the text the
-// model wrote or a customer's; a path, which can hold a key the model
-// made up, is cut at maxLoggedPathRunes.
+// model wrote or a customer's; a path's segments only as identifiers
+// (loggedPath).
 func problemsAttr(problems []Problem) slog.Attr {
 	named := make([]string, 0, min(len(problems), maxLoggedProblems)+1)
 	for _, p := range problems[:min(len(problems), maxLoggedProblems)] {
 		named = append(named, strings.Join(slices.DeleteFunc(
-			[]string{p.Code, p.Page, cut(p.Path, maxLoggedPathRunes)},
+			[]string{p.Code, p.Page, loggedPath(p.Path)},
 			func(s string) bool { return s == "" }), " "))
 	}
 	if more := len(problems) - maxLoggedProblems; more > 0 {
@@ -295,13 +298,16 @@ func problemsAttr(problems []Problem) slog.Attr {
 	return slog.Any("problems", named)
 }
 
-// cut is s, or its first n runes and an ellipsis.
-func cut(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
-		return s
+// loggedPath is path with every segment that is not an identifier
+// replaced by "…" (loggedSegment).
+func loggedPath(path string) string {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if segment != "" && !loggedSegment.MatchString(segment) {
+			segments[i] = "…"
+		}
 	}
-	return string(runes[:n]) + "…"
+	return strings.Join(segments, "/")
 }
 
 // OutputSchema is a tool's output schema for t, inferred as the SDK would

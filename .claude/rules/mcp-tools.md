@@ -24,9 +24,9 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
     `ServerAdmin` or `ServerBuilderAssistant`), the tool, the outcome (ok,
     the code, error or panic) and the duration. A refusal with problems
     also names them, each as its code, page and path (`problems`, at
-    most `maxLoggedProblems`, then a count; a path cut at
-    `maxLoggedPathRunes`, as it can hold a key the model made up), so a
-    refused write is explained from the log. The context handler adds the request id and the store.
+    most `maxLoggedProblems`, then a count; a path segment that is not an
+    identifier is logged as "…", as a path can hold a key the model made
+    up), so a refused write is explained from the log. The context handler adds the request id and the store.
   - It never logs the arguments, the result, or a problem's message or
     detail, which can carry what the model wrote.
   - It counts the call on `gateway_tool_calls_total{server,tool,outcome}`.
