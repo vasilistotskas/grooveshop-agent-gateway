@@ -49,3 +49,18 @@ func TestSystemPrompt(t *testing.T) {
 	assert.Contains(t, p, "its texts in each language the store serves")
 	assert.Contains(t, p, "English (en)")
 }
+
+// The line before a tool call was written in English in a Greek editor
+// ("Route /products is allowed."): the model reads it as a working note,
+// not as the reply (#246).
+func TestSystemPromptPutsTheLineBeforeAToolCallInTheEditorsLanguage(
+	t *testing.T,
+) {
+	p := promptFor(t, "", adminmcp.EditorChange, "el")
+	assert.Contains(t, p, "Every word you write reaches the person, so all "+
+		"of it is in Greek (el): the line before a tool call is part of "+
+		"the reply, not a working note, so write it in Greek (el) too, or "+
+		"write nothing before your tools.")
+	assert.Contains(t, promptFor(t, "", adminmcp.EditorIdeas, "en"),
+		"so all of it is in English (en)")
+}
