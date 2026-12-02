@@ -403,6 +403,56 @@ type PricingBreakdown struct {
 	Currency         string      `json:"currency" contract:"optional"`
 }
 
+// OrderTracking is an order as track_order shows it: where it stands,
+// what it holds and its tracking, nothing that reads the customer.
+// LookupOrder decodes it; an order opened by its uuid gives it with
+// Order.Tracking.
+type OrderTracking struct {
+	// ID is the order's number, the one its emails and account page give.
+	ID                   int64               `json:"id"`
+	Status               string              `json:"status" contract:"optional"`
+	StatusDisplay        string              `json:"statusDisplay"`
+	PaymentStatusDisplay string              `json:"paymentStatusDisplay"`
+	IsPaid               bool                `json:"isPaid"`
+	CreatedAt            string              `json:"createdAt"`
+	Items                []OrderTrackingItem `json:"items"`
+	TrackingDetails      *TrackingDetails    `json:"trackingDetails"`
+	PricingBreakdown     PricingBreakdown    `json:"pricingBreakdown"`
+}
+
+// Tracking is the order as track_order shows it, the shape an order
+// opened by its number (LookupOrder) has.
+func (o *Order) Tracking() *OrderTracking {
+	items := make([]OrderTrackingItem, 0, len(o.Items))
+	for _, it := range o.Items {
+		items = append(items, OrderTrackingItem{
+			ProductName: it.ProductName,
+			SKU:         it.SKU,
+			Quantity:    it.Quantity,
+			TotalPrice:  it.TotalPrice,
+		})
+	}
+	return &OrderTracking{
+		ID:                   o.ID,
+		Status:               o.Status,
+		StatusDisplay:        o.StatusDisplay,
+		PaymentStatusDisplay: o.PaymentStatusDisplay,
+		IsPaid:               o.IsPaid,
+		CreatedAt:            o.CreatedAt,
+		Items:                items,
+		TrackingDetails:      o.TrackingDetails,
+		PricingBreakdown:     o.PricingBreakdown,
+	}
+}
+
+// OrderTrackingItem is an order line as it was sold.
+type OrderTrackingItem struct {
+	ProductName string      `json:"productName"`
+	SKU         string      `json:"sku"`
+	Quantity    int         `json:"quantity" contract:"optional"`
+	TotalPrice  json.Number `json:"totalPrice"`
+}
+
 // Order decodes the guest-accessible detail shape. Recipient contact and
 // address fields are deliberately not decoded: possession of the UUID
 // authorizes status tracking, not PII retrieval.

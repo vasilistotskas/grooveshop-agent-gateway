@@ -462,3 +462,56 @@ func TestCreateOrderCheckoutSessionNamesTheGateway(t *testing.T) {
 	assert.Equal(t, "order-uuid", gotUUID)
 	assert.Equal(t, "https://pay.example.test/s", res.CheckoutURL)
 }
+
+// An order is looked up by its number with the email it was placed with;
+// on a signed-in shopper's turn the cart token rides along, and Django's
+// 401 for it is the token refused, recorded for the turn.
+func TestLookupOrder(t *testing.T) {
+	var got map[string]any
+	var token string
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "/api/v1/order/lookup", r.URL.Path)
+			token = r.Header.Get("X-Cart-Token")
+			got = nil
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			if status == http.StatusOK {
+				_, _ = w.Write(fixture(t, "order_lookup.json"))
+				return
+			}
+			_, _ = w.Write([]byte(`{"detail":"no","code":"order_not_found"}`))
+		}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+
+	o, err := c.LookupOrder(t.Context(), "shop.example.test", "el", 684,
+		"guest@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, int64(684), o.ID)
+	assert.Equal(t, map[string]any{
+		"orderId": float64(684), "email": "guest@example.com",
+	}, got)
+	assert.Empty(t, token)
+
+	tok, err := ParseCartToken("Zk3n_Q8vX2-rT5yLmW9aB4cD7eF0gH1iJ6k")
+	require.NoError(t, err)
+	ctx := WithCartToken(t.Context(), tok)
+	_, err = c.LookupOrder(ctx, "shop.example.test", "el", 684, "")
+	require.NoError(t, err)
+	assert.Equal(t, tok.value, token)
+	assert.NotContains(t, got, "email")
+
+	status = http.StatusNotFound
+	_, err = c.LookupOrder(t.Context(), "shop.example.test", "el", 684,
+		"other@example.com")
+	require.ErrorIs(t, err, ErrNotFound)
+
+	status = http.StatusUnauthorized
+	_, err = c.LookupOrder(ctx, "shop.example.test", "el", 684, "")
+	require.ErrorIs(t, err, ErrCartTokenRefused)
+	assert.True(t, tok.Refused())
+}

@@ -596,6 +596,7 @@ These were checked and left as they are:
 - **An unknown `pay_way_id` is accepted at update and refused at complete.** It is safe, because no order is placed, but it is reported late.
 - **An unknown JSON-RPC method answers plain 400.** That is the MCP SDK's own answer, not -32601.
 - **A guest-order UUID stops working once the order has an owner, or `GUEST_ORDER_ACCESS_DAYS` after the order.** `get_order` and `track_order` then answer that no order can be opened with that id, with the same words as for an unknown id. The gateway's own reads use a private route, so order webhooks keep working.
+- **`track_order` by number takes the email the order was placed with** (Django's `POST /order/lookup`), within the same `GUEST_ORDER_ACCESS_DAYS`, for an order served as a guest's. In the chat a signed-in shopper's cart token opens their own orders by number alone. A wrong email, an unknown number and an order too old read the same.
 - **A placed checkout's €0 shipping row stays**, to match what the buyer approved. `get_order` leaves it out.
 - **ACP accepts `quantity`, which the spec's request item does not have.** Omitted, it means one.
 - **The challenge asks for every account scope at once.** Tokens are opaque to the gateway, so it could not step a grant up later. The shopper can narrow it on the consent screen.

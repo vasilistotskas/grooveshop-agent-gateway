@@ -160,3 +160,16 @@ func TestSystemPromptOffersCouponsOnlyWithPromotions(t *testing.T) {
 	tn.Features.Promotions = false
 	assert.NotContains(t, systemPrompt(tn, tn.DefaultLocale, "", false), "coupon")
 }
+
+// A guest's order opens by its number with the email it was placed with,
+// so the assistant asks for both; a signed-in shopper's own orders open
+// by number alone, and the email is asked for only when none opens.
+func TestSystemPromptTracksAnOrderByItsNumber(t *testing.T) {
+	guest := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, guest, "track_order with the order number")
+	assert.Contains(t, guest, "ask for both, never guess either")
+
+	signedIn := systemPrompt(testTenant(), "el", "", true)
+	assert.Contains(t, signedIn, "their own orders open by number alone")
+	assert.Contains(t, signedIn, "ask for the email it was placed with")
+}

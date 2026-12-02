@@ -1748,6 +1748,131 @@
         ],
         "type": "object"
       },
+      "OrderLookupRequest": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "type": "string"
+          },
+          "orderId": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "orderId"
+        ],
+        "type": "object"
+      },
+      "OrderTracking": {
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "isPaid": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderTrackingItem"
+            },
+            "type": "array"
+          },
+          "paymentStatusDisplay": {
+            "type": "string"
+          },
+          "pricingBreakdown": {
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "discount": {
+                "type": "number"
+              },
+              "giftCardAmount": {
+                "type": "number"
+              },
+              "grandTotal": {
+                "type": "number"
+              },
+              "itemsSubtotal": {
+                "type": "number"
+              },
+              "loyaltyDiscount": {
+                "type": "number"
+              },
+              "paymentMethodFee": {
+                "type": "number"
+              },
+              "shippingCost": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "statusDisplay": {
+            "type": "string"
+          },
+          "trackingDetails": {
+            "nullable": true,
+            "properties": {
+              "hasTracking": {
+                "type": "boolean"
+              },
+              "shippingCarrier": {
+                "nullable": true,
+                "type": "string"
+              },
+              "trackingNumber": {
+                "nullable": true,
+                "type": "string"
+              },
+              "trackingUrl": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "createdAt",
+          "id",
+          "isPaid",
+          "items",
+          "paymentStatusDisplay",
+          "pricingBreakdown",
+          "statusDisplay"
+        ],
+        "type": "object"
+      },
+      "OrderTrackingItem": {
+        "properties": {
+          "productName": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "totalPrice": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "productName",
+          "sku",
+          "totalPrice"
+        ],
+        "type": "object"
+      },
       "PaginatedAcsStationList": {
         "properties": {
           "count": {
@@ -4691,6 +4816,33 @@
           }
         },
         "summary": "django.Client.CreateOrder"
+      }
+    },
+    "/api/v1/order/lookup": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderTracking"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.LookupOrder"
       }
     },
     "/api/v1/order/uuid/{uuid}": {

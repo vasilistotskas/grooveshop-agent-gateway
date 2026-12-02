@@ -513,6 +513,17 @@ var djangoContract = []contractCall{
 		names: map[string]string{"Order": "OrderDetail"},
 	},
 	{
+		fn: "LookupOrder", method: http.MethodPost,
+		path: "/order/lookup", status: http.StatusOK,
+		body: reflect.TypeFor[orderLookup](),
+		out:  reflect.TypeFor[OrderTracking](),
+		names: map[string]string{
+			"orderLookup":       "OrderLookupRequest",
+			"OrderTracking":     "OrderTracking",
+			"OrderTrackingItem": "OrderTrackingItem",
+		},
+	},
+	{
 		fn: "CreateOrder", method: http.MethodPost,
 		path: "/order", status: http.StatusCreated,
 		body: reflect.TypeFor[OrderCreate](),
