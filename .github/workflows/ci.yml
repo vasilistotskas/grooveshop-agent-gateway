@@ -59,10 +59,46 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Coverage counts every package under internal/ in both runs
+      # (-coverpkg), so code another package's tests exercise counts as
+      # covered, as in the Django and Vitest suites; without it each
+      # package counts only its own tests. -race makes the mode atomic.
       - name: Unit tests (race)
-        run: go test -race ./internal/...
+        run: go test -race -coverpkg=./internal/... -coverprofile=coverage-unit.out ./internal/...
       - name: Integration tests (testcontainers)
-        run: go test -race -tags integration -timeout 10m ./internal/integration/...
+        run: go test -race -coverpkg=./internal/... -coverprofile=coverage-integration.out -tags integration -timeout 10m ./internal/integration/...
+      # The two profiles concatenated (one mode line): go tool cover merges
+      # the blocks both runs report. The floor sits about 2 points under
+      # the measured total (90.3% on 2026-12-02), so a regression fails CI
+      # while normal churn does not. Raise it as coverage grows; never
+      # lower it to make a run pass.
+      - name: Coverage
+        id: coverage
+        env:
+          COVERAGE_FLOOR: '88'
+        run: |
+          { cat coverage-unit.out; tail -n +2 coverage-integration.out; } > coverage.out
+          go tool cover -html=coverage.out -o coverage.html
+          total="$(go tool cover -func=coverage.out | awk '$1 == "total:" { sub(/%$/, "", $NF); print $NF }')"
+          echo "Total coverage: ${total}% of statements (floor ${COVERAGE_FLOOR}%)"
+          {
+            echo '## Coverage Report'
+            echo '| Metric | Coverage | Floor |'
+            echo '|---|---|---|'
+            echo "| Statements | ${total}% | ${COVERAGE_FLOOR}% |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          awk -v total="$total" -v floor="$COVERAGE_FLOOR" 'BEGIN { exit !(total >= floor) }' \
+            || { echo "::error::Coverage ${total}% is below the floor of ${COVERAGE_FLOOR}%"; exit 1; }
+      # A run below the floor is exactly when the report is needed.
+      - name: Upload coverage report
+        if: ${{ !cancelled() && steps.coverage.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: |
+            coverage.out
+            coverage.html
+          if-no-files-found: error
 
   build:
     runs-on: ubuntu-latest
