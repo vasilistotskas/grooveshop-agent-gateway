@@ -343,8 +343,9 @@ func addTools(
 			"per-language texts. Pass blocks to start it with your own " +
 			"child blocks instead of the preset's, which a block whose " +
 			"children need text (faq items) requires. A block with fixed " +
-			"parts (get_block's parts) comes with each of them, empty, " +
-			"under the slot get_page shows: set their texts and settings " +
+			"parts (get_block's parts) comes with each of them, made from " +
+			"its own block's default preset, under the slot get_page " +
+			"shows: set their texts and settings " +
 			"by their ids. Requires the revision from your last read " +
 			"or write; never publishes." + builderUntrustedNote,
 	}, h.addSection)
