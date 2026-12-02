@@ -76,6 +76,23 @@ Loads when working on the staff server. It must not import
     the top (`childLimit`). The
     shared catalogue fetch outlives a caller that gives up but ends at the
     shutdown cut (`httpmw.UntilShutdown`).
+  - **Static parts** (gateway#249): a block whose catalogue entry has
+    `static` (`slot: blockType`, `catalogueBlock.Static`) holds one child
+    of that type per slot, under a derived id (`staticPartID`:
+    `<parentId>-<slot>` while it fits 64 characters, else the parent id's
+    FNV-1a 64 as 16 hex digits then `_<slot>`, the storefront's
+    `staticChildId` and Django's `static_child_id`, held to their shared
+    vector in `TestAStaticPartsIdIsDerivedAsTheStorefrontAndDjangoDeriveIt`).
+    `add_section` makes them with the block, each from its own default
+    preset (`instantiateBlock`), and `blocks` replaces the preset's
+    children, never the parts, which count towards the limit, as Django
+    counts them. `get_block` lists them as `parts`; `get_page`, and a
+    section a write answers, show each part among the section's blocks
+    with its `slot`. A part is changed and hidden (`disabled`) by its id, and
+    `move_section` / `remove_section` refuse it, problem `static_part` at
+    `/id`, before any save (`refuseStaticPart`; Django would answer
+    `static_child_missing` to a removal); moving or removing its section
+    carries it. The editor's prompt says the same.
   - **A block the store does not offer** (its feature off, so Django's
     catalogue leaves it out): after one refetch, `get_page` shows it opaque
     (`unavailable`, none of its copy) and every write on it is refused

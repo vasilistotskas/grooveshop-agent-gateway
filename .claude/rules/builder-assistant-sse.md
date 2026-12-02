@@ -159,7 +159,9 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   editor's language): the page it edits; every store text in the base
   and each language the store serves (`get_page`'s `languages`), the others
   (`optionalLanguages`) left out unless asked for; only what was asked,
-  only in the selected node; `get_block` before settings, and what the
+  only in the selected node; a section's named parts (get_page's `slot`,
+  "the second button" is `secondaryButton`) changed and hidden by their
+  id, never removed or moved; `get_block` before settings, and what the
   block can do instead when it cannot take what was asked; the store's
   own voice kept (no brand name, slogan or wordplay changed unasked, a
   text changed only when clearly wrong) and no check claimed that was not

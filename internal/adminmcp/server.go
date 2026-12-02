@@ -278,7 +278,9 @@ func addTools(
 			"those the store serves) and those it may also be " +
 			"(optionalLanguages), root settings and texts (@document), and " +
 			"its ordered sections and child blocks with settings separated " +
-			"from translatable texts." + builderUntrustedNote,
+			"from translatable texts. A block with a slot is its section's " +
+			"fixed part (secondaryButton is the second button)." +
+			builderUntrustedNote,
 	}, h.getPage)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_blocks",
@@ -291,8 +293,8 @@ func addTools(
 		Name:        "get_block",
 		Annotations: mcptool.ReadOnly("Get a block schema"),
 		Description: "Full JSON Schema, version, translatable pointers, " +
-			"references, link references, data props and default preset " +
-			"for one block type.",
+			"references, link references, data props, default preset " +
+			"and fixed parts (parts: slot to block type) for one block type.",
 	}, h.getBlock)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:         "find_link_targets",
@@ -340,7 +342,10 @@ func addTools(
 			"its default preset, applying optional non-text settings and " +
 			"per-language texts. Pass blocks to start it with your own " +
 			"child blocks instead of the preset's, which a block whose " +
-			"children need text (faq items) requires. Requires the revision from your last read " +
+			"children need text (faq items) requires. A block with fixed " +
+			"parts (get_block's parts) comes with each of them, empty, " +
+			"under the slot get_page shows: set their texts and settings " +
+			"by their ids. Requires the revision from your last read " +
 			"or write; never publishes." + builderUntrustedNote,
 	}, h.addSection)
 	add(srv, rec, keep, &mcp.Tool{
@@ -348,7 +353,8 @@ func addTools(
 		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Update a section or block"),
 		Description: "Merge non-text settings or toggle disabled on one " +
-			"section or block in a page draft. Use set_texts for " +
+			"section, block or fixed part in a page draft; disabled is " +
+			"how a fixed part is hidden. Use set_texts for " +
 			"translatable text fields. Never publishes." +
 			builderUntrustedNote,
 	}, h.updateSection)
@@ -357,16 +363,18 @@ func addTools(
 		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Move a section or block"),
 		Description: "Move a section or child block to a new 0-based " +
-			"index within its parent's list in a page draft. Never " +
-			"publishes." + builderUntrustedNote,
+			"index within its parent's list in a page draft, with its " +
+			"child blocks and fixed parts. A fixed part (a block with a " +
+			"slot) never moves. Never publishes." + builderUntrustedNote,
 	}, h.moveSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "remove_section",
 		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Remove a section or block"),
-		Description: "Remove a section or block (and its children) from a " +
-			"page draft. Can be undone via list_versions and " +
-			"restore_version. Never publishes.",
+		Description: "Remove a section or block (and its children and " +
+			"fixed parts) from a page draft. A fixed part (a block with a " +
+			"slot) is never removed: hide it with update_section. Can be " +
+			"undone via list_versions and restore_version. Never publishes.",
 	}, h.removeSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "set_texts",

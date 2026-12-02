@@ -41,6 +41,10 @@ func TestSystemPrompt(t *testing.T) {
 	assert.Contains(t, p, "Unless the person asks you to, never change a "+
 		"brand name, a slogan or deliberate wordplay")
 	assert.Contains(t, p, "never claim a check you did not make")
+	// "Remove the second button" on a hero_showcase: its buttons are
+	// fixed parts, hidden, never removed (gateway#249).
+	assert.Contains(t, p, `"the second button" is its secondaryButton part`)
+	assert.Contains(t, p, "a part can never be removed or moved")
 
 	p = promptFor(t, "hero_1", adminmcp.EditorIdeas, "en")
 	assert.Contains(t, p, `selected "hero_1" (a hero_banner block)`)

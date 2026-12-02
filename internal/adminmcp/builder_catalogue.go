@@ -51,11 +51,26 @@ type catalogueBlock struct {
 	Data         map[string]any    `json:"data,omitempty"`
 	Limits       map[string]int    `json:"limits,omitempty"`
 	Children     catalogueChildren `json:"children"`
-	Kinds        []string          `json:"kinds"`
-	Groups       []string          `json:"groups"`
-	Templates    []string          `json:"templates"`
-	Deprecated   bool              `json:"deprecated,omitempty"`
-	Presets      []cataloguePreset `json:"presets"`
+	// Static names the block's static parts: slot -> the block type of
+	// the one child in it, whose id is derived (staticPartID). A part may
+	// be hidden, never removed or moved; it is not in Children.Allowed.
+	Static     map[string]string `json:"static,omitempty"`
+	Kinds      []string          `json:"kinds"`
+	Groups     []string          `json:"groups"`
+	Templates  []string          `json:"templates"`
+	Deprecated bool              `json:"deprecated,omitempty"`
+	Presets    []cataloguePreset `json:"presets"`
+}
+
+// staticSlot is the slot of this block, at parentID, whose static part
+// childID is; "" for a child a person added.
+func (b *catalogueBlock) staticSlot(parentID, childID string) string {
+	for slot := range b.Static {
+		if staticPartID(parentID, slot) == childID {
+			return slot
+		}
+	}
+	return ""
 }
 
 func (b *catalogueBlock) defaultPreset() *cataloguePreset {
