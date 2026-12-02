@@ -47,8 +47,14 @@ func orderHandlers(t *testing.T, status int) (*handlers, *[]orderCall) {
 			}
 			seen = append(seen, call)
 			w.Header().Set("Content-Type", "application/json")
+			if status == http.StatusTooManyRequests {
+				w.Header().Set("Retry-After", "30")
+			}
 			w.WriteHeader(status)
 			switch {
+			case status == http.StatusTooManyRequests:
+				_, _ = w.Write([]byte(
+					`{"detail":"Request was throttled.","code":"throttled"}`))
 			case status != http.StatusOK:
 				_, _ = w.Write([]byte(
 					`{"detail":"No order.","code":"order_not_found"}`))
@@ -156,4 +162,45 @@ func TestTrackOrderByNumberThatOpensNothing(t *testing.T) {
 	require.ErrorAs(t, err, &te)
 	assert.Equal(t, mcptool.CodeNotFound, te.Code)
 	assert.Contains(t, te.Hint, "that number and email")
+}
+
+// A signed-in shopper whose number opens none of their orders is pointed at
+// the order's emails, never asked to sign in or for an email.
+func TestTrackOrderByOwnNumberThatOpensNothing(t *testing.T) {
+	h, _ := orderHandlers(t, http.StatusNotFound)
+
+	_, _, err := h.trackOrder(signedIn(t), nil, TrackOrderIn{OrderNumber: 684})
+
+	var te *mcptool.ToolError
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, mcptool.CodeNotFound, te.Code)
+	assert.Contains(t, te.Hint, "the shopper's own orders")
+	assert.NotContains(t, te.Hint, "sign in")
+}
+
+// A cart token Django refuses on the lookup is the shopper's session gone:
+// cart_unreachable, as on the cart routes, never "no such order".
+func TestTrackOrderWithARefusedToken(t *testing.T) {
+	h, _ := orderHandlers(t, http.StatusUnauthorized)
+
+	_, _, err := h.trackOrder(signedIn(t), nil, TrackOrderIn{OrderNumber: 684})
+
+	var te *mcptool.ToolError
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, mcptool.CodeCartUnreachable, te.Code)
+}
+
+// Django's per-visitor lookup budget, spent, is throttled with its wait.
+func TestTrackOrderByNumberThrottled(t *testing.T) {
+	h, _ := orderHandlers(t, http.StatusTooManyRequests)
+	ctx := tenant.NewContext(t.Context(), cartTenant())
+
+	_, _, err := h.trackOrder(ctx, nil, TrackOrderIn{
+		OrderNumber: 684, Email: "guest@example.com",
+	})
+
+	var te *mcptool.ToolError
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, mcptool.CodeThrottled, te.Code)
+	assert.Equal(t, 30, te.RetryAfter)
 }

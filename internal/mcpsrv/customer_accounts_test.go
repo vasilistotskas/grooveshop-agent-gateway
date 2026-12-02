@@ -110,12 +110,20 @@ func TestAnAccountToolWithoutCustomerAccountsIsAnUnknownTool(t *testing.T) {
 }
 
 // An order that cannot be opened is not answered "sign in" by a store
-// that has no sign-in: Django answers 404 for it there.
+// that has no sign-in (Django answers 404 for it there), nor to a shopper
+// already signed in.
 func TestAnOrderThatCannotBeOpenedNamesNoSignInWithoutAccounts(t *testing.T) {
-	for _, byNumber := range []bool{false, true} {
-		assert.Contains(t, orderNotOpened(EveryFeature, byNumber), "sign in")
-		without := orderNotOpened(noAccounts(), byNumber)
-		assert.NotContains(t, without, "sign")
-		assert.Contains(t, without, "contact the store")
+	for _, key := range []orderKey{byUUID, byNumberAndEmail} {
+		assert.Contains(t, orderNotOpened(EveryFeature, key, false), "sign in")
+		for _, without := range []string{
+			orderNotOpened(noAccounts(), key, false),
+			orderNotOpened(EveryFeature, key, true),
+		} {
+			assert.NotContains(t, without, "sign")
+			assert.Contains(t, without, "contact the store")
+		}
 	}
+	own := orderNotOpened(EveryFeature, byOwnNumber, true)
+	assert.NotContains(t, own, "sign in")
+	assert.Contains(t, own, "the shopper's own orders")
 }
