@@ -480,8 +480,9 @@ func toolset(h *handlers) []tool {
 		toolOf(&mcp.Tool{
 			Name:        "track_order",
 			Annotations: mcptool.ReadOnly("Track an order"),
-			Description: "Track an existing order by its UUID (found in the " +
-				"confirmation email): fulfilment status, payment status and " +
+			Description: "Track an existing order by its number (in the " +
+				"order's emails) with the email it was placed with, or by " +
+				"its uuid: fulfilment status, payment status, totals and " +
 				"the carrier tracking link once shipped.",
 		}, h.trackOrder),
 

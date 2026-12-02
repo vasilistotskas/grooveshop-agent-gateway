@@ -204,6 +204,34 @@ func TestUCPOrderReadsBackWithTheSameTotals(t *testing.T) {
 		"a checkout and its order must agree")
 }
 
+// A shopper tracks an order by the number its emails give and the email
+// it was placed with; a wrong email reads as a number that names nothing.
+func TestTrackOrderByItsNumberAndEmail(t *testing.T) {
+	s := connect(t, "")
+	_, orderID := placeUCPOrder(t, s, productID(t, s), "GR")
+
+	byUUID := structured(t, call(t, s, "track_order", map[string]any{
+		"orderUuid": orderID,
+	}))
+	number := byUUID["orderNumber"]
+	require.NotZero(t, number)
+
+	byNumber := structured(t, call(t, s, "track_order", map[string]any{
+		"orderNumber": number, "email": "Real-Stack@example.test",
+	}))
+	assert.Equal(t, number, byNumber["orderNumber"])
+	assert.Equal(t, byUUID["grandTotal"], byNumber["grandTotal"])
+
+	wrong := errorText(t, call(t, s, "track_order", map[string]any{
+		"orderNumber": number, "email": "someone-else@example.test",
+	}))
+	assert.Contains(t, wrong, "no order can be opened")
+	assert.Equal(t, wrong, errorText(t, call(t, s, "track_order",
+		map[string]any{
+			"orderNumber": 999999999, "email": "real-stack@example.test",
+		})))
+}
+
 // ageOrder moves an order past what a guest's UUID opens.
 func ageOrder(t *testing.T, orderID string) {
 	t.Helper()

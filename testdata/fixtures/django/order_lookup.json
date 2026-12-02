@@ -1,0 +1,37 @@
+{
+  "id": 684,
+  "status": "PROCESSING",
+  "statusDisplay": "Σε επεξεργασία",
+  "paymentStatus": "PENDING",
+  "paymentStatusDisplay": "Εκκρεμεί",
+  "isPaid": false,
+  "createdAt": "2026-05-21T21:14:59.047689+03:00",
+  "items": [
+    {
+      "productName": "Ιταλικά Ζυμαρικά Classic",
+      "sku": "PST-369773",
+      "quantity": 1,
+      "totalPrice": 64.67
+    }
+  ],
+  "pricingBreakdown": {
+    "itemsSubtotal": 64.67,
+    "shippingCost": 0,
+    "paymentMethodFee": 4.5,
+    "extrasTotal": 4.5,
+    "discount": 5.0,
+    "loyaltyDiscount": 0,
+    "giftCardAmount": 0,
+    "grandTotal": 64.17,
+    "currency": "EUR",
+    "amountDue": 64.17,
+    "remainingAmount": 0.0
+  },
+  "trackingDetails": {
+    "trackingNumber": "9773216666",
+    "shippingCarrier": "acs",
+    "hasTracking": true,
+    "estimatedDelivery": null,
+    "trackingUrl": "https://webapp.acscourier.net/track-shipment/9773216666"
+  }
+}

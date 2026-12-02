@@ -33,7 +33,8 @@ func (c *Client) cartHeaders(cartID string) map[string]string {
 // the cart that answers is the one the shopper sees. Comparing it with
 // cartID would refuse their own cart whenever the model names a stale
 // guest id. Stock, order and payment calls use cartHeaders and never
-// carry the token: Django refuses it there.
+// carry the token: Django refuses it there. The one order call that
+// takes it is LookupOrder, which opens the token owner's own orders.
 func (c *Client) cartTarget(
 	ctx context.Context, cartID string,
 ) (headers map[string]string, named string, err error) {

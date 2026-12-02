@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -12,11 +13,17 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpsig"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
 
+// TrackOrderIn opens an order by its number with the email it was placed
+// with (a signed-in chat shopper needs no email for their own orders), or
+// by its uuid.
 type TrackOrderIn struct {
-	OrderUUID string `json:"orderUuid" jsonschema:"the order's UUID from the confirmation email or checkout success page"`
+	OrderNumber int64  `json:"orderNumber,omitempty" jsonschema:"the order number the shopper was given, in the order's emails and on their account page"`
+	Email       string `json:"email,omitempty" jsonschema:"the email the order was placed with; required with orderNumber unless the shopper is signed in"`
+	OrderUUID   string `json:"orderUuid,omitempty" jsonschema:"the order's uuid, when you have it from a checkout or a link in the order's emails; else use orderNumber"`
 }
 
 // TrackOrderItem is one order line as it was sold: the name and SKU it was
@@ -29,7 +36,7 @@ type TrackOrderItem struct {
 }
 
 type TrackOrderOut struct {
-	OrderUUID     string           `json:"orderUuid"`
+	OrderNumber   int64            `json:"orderNumber"`
 	Status        string           `json:"status"`
 	StatusDisplay string           `json:"statusDisplay"`
 	PaymentStatus string           `json:"paymentStatus"`
@@ -53,20 +60,61 @@ type TrackOrderTracking struct {
 	URL     string `json:"url"`
 }
 
-// orderNotOpened answers a uuid that opens no order. Django refuses a guest's
-// order once its uuid has expired, so the order may well exist; the same words
-// for an unknown uuid keep that from telling a caller which one it holds.
-// A store without customer accounts has no sign-in to send the shopper to.
-func orderNotOpened(f django.StoreFeatures) string {
-	if !f.CustomerAccounts {
-		return "no order can be opened with that id: it may be mistyped, " +
-			"or too old to open here; check it against the confirmation " +
-			"email, then have the shopper contact the store"
+// orderNotOpened answers an id that opens no order. Django refuses a guest's
+// order once it is too old to open by its uuid or email, so the order may
+// well exist; the same words for an unknown id or a wrong email keep that
+// from telling a caller which one it holds. A store without customer
+// accounts has no sign-in to send the shopper to.
+func orderNotOpened(f django.StoreFeatures, byNumber bool) string {
+	what := "that id"
+	if byNumber {
+		what = "that number and email"
 	}
-	return "no order can be opened with that id: it may be mistyped, or " +
-		"too old to open without signing in; check it against the " +
-		"confirmation email, then have the shopper sign in or contact " +
-		"the store"
+	if !f.CustomerAccounts {
+		return "no order can be opened with " + what + ": it may be " +
+			"mistyped, or too old to open here; check it against the " +
+			"order's emails, then have the shopper contact the store"
+	}
+	return "no order can be opened with " + what + ": it may be " +
+		"mistyped, or too old to open without signing in; check it " +
+		"against the order's emails, then have the shopper sign in or " +
+		"contact the store"
+}
+
+// openOrder reads the order in names, the one way its arguments allow:
+// by uuid, or by number with the email it was placed with. A signed-in
+// chat shopper's cart token opens their own orders by number alone.
+func (h *handlers) openOrder(
+	ctx context.Context, t *tenant.Tenant, in TrackOrderIn,
+) (*django.OrderTracking, error) {
+	lang := django.Language(ctx, t.TenantConfig)
+	switch {
+	case in.OrderUUID != "" && in.OrderNumber != 0:
+		return nil, invalidInput("give orderNumber or orderUuid, not both")
+	case in.OrderUUID != "":
+		o, err := h.deps.Django.OrderByUUID(ctx, t.Domain, lang, in.OrderUUID)
+		if err != nil {
+			return nil, upstreamErr(err, orderNotOpened(t.Features, false))
+		}
+		return o.Tracking(), nil
+	case in.OrderNumber < 0:
+		return nil, invalidInput(
+			"orderNumber is the positive number the shopper was given")
+	case in.OrderNumber == 0:
+		return nil, invalidInput("give orderNumber, with the email the " +
+			"order was placed with, or orderUuid")
+	}
+	email := strings.TrimSpace(in.Email)
+	if email == "" && !django.HasCartToken(ctx) {
+		return nil, invalidInput("ask the shopper for the email the order " +
+			"was placed with, then send it with orderNumber")
+	}
+	o, err := h.deps.Django.LookupOrder(
+		ctx, t.Domain, lang, in.OrderNumber, email)
+	if err != nil {
+		return nil, upstreamErr(err, orderNotOpened(t.Features, true))
+	}
+	return o, nil
 }
 
 func (h *handlers) trackOrder(
@@ -77,17 +125,12 @@ func (h *handlers) trackOrder(
 	if err != nil {
 		return nil, out, err
 	}
-	lang := django.Language(ctx, t.TenantConfig)
-	if in.OrderUUID == "" {
-		return nil, out, errors.New("orderUuid is required")
-	}
-
-	o, err := h.deps.Django.OrderByUUID(ctx, t.Domain, lang, in.OrderUUID)
+	o, err := h.openOrder(ctx, t, in)
 	if err != nil {
-		return nil, out, upstreamErr(err, orderNotOpened(t.Features))
+		return nil, out, err
 	}
 
-	out.OrderUUID = o.UUID
+	out.OrderNumber = o.ID
 	out.Status = o.Status
 	out.StatusDisplay = o.StatusDisplay
 	out.PaymentStatus = o.PaymentStatusDisplay
@@ -120,8 +163,8 @@ func (h *handlers) trackOrder(
 		trackNote = "Track it at " + out.Tracking.URL
 	}
 	return textResult(
-		"Order %s: %s, payment %s. Total %s %s. %s",
-		out.OrderUUID, out.StatusDisplay, out.PaymentStatus,
+		"Order #%d: %s, payment %s. Total %s %s. %s",
+		out.OrderNumber, out.StatusDisplay, out.PaymentStatus,
 		out.GrandTotal, out.Currency, trackNote,
 	), out, nil
 }

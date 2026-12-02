@@ -32,6 +32,20 @@ func systemPrompt(
 			"or guess codes, and if the store refuses one, say so with " +
 			"the store's reason, in the language of your reply."
 	}
+	// Tracking an order takes its number and the email it was placed
+	// with; a signed-in shopper's own orders open by number alone.
+	orders := "\n- To track an order, use track_order with the order " +
+		"number the shopper gives (it is in the order's emails) and the " +
+		"email the order was placed with: ask for both, never guess " +
+		"either. If no order opens, say so and ask them to check both."
+	if signedIn {
+		orders = "\n- To track an order, use track_order with the order " +
+			"number the shopper gives (it is in the order's emails): " +
+			"their own orders open by number alone. If no order opens, " +
+			"it may have been placed without signing in: ask for the " +
+			"email it was placed with and try again with it. Never guess " +
+			"a number or an email."
+	}
 	cartLine := "The shopper has no active cart yet; add_to_cart creates " +
 		"one — persist and reuse the returned cartId."
 	switch {
@@ -68,7 +82,9 @@ Buying flow:
 - Payment NEVER happens in chat: when the shopper is ready, call get_checkout_link and hand them the link — address, delivery and payment are completed on the store's own checkout pages.
 - For delivery questions, use get_shipping_options and find_pickup_points: they list the carriers and pickup networks this store offers for the destination. When find_pickup_points says a network needs the shopper's city and street, ask the shopper for them.
 
+Orders:%s
+
 %s`,
 		store, t.Domain, reviews, t.DefaultCurrency,
-		text.LanguageName(lang), lang, coupons, cartLine)
+		text.LanguageName(lang), lang, coupons, orders, cartLine)
 }

@@ -401,3 +401,40 @@ func (c *Client) OrderByUUID(
 	}
 	return &out, nil
 }
+
+// orderLookup is POST /order/lookup's body.
+type orderLookup struct {
+	OrderID int64  `json:"orderId"`
+	Email   string `json:"email,omitempty"`
+}
+
+// LookupOrder opens an order by its number, for a shopper tracking it:
+// with the email it was placed with, or, on a signed-in shopper's turn
+// (WithCartToken), their own order without it. Django answers every
+// number and email that open nothing with the same 404 (ErrNotFound), and
+// a refused cart token with 401 (ErrCartTokenRefused, recorded on the
+// token). It changes nothing, so it is retried like a read.
+func (c *Client) LookupOrder(
+	ctx context.Context, host, lang string, number int64, email string,
+) (*OrderTracking, error) {
+	headers := map[string]string{}
+	if tok, ok := cartTokenFrom(ctx); ok {
+		if tok.Refused() {
+			return nil, ErrCartTokenRefused
+		}
+		headers["X-Cart-Token"] = tok.value
+	}
+	var out OrderTracking
+	err := c.send(ctx, http.MethodPost, request{
+		path:     "/order/lookup",
+		host:     host,
+		language: lang,
+		headers:  headers,
+		body:     orderLookup{OrderID: number, Email: email},
+		out:      &out,
+	})
+	if err != nil {
+		return nil, cartRefusal(ctx, err)
+	}
+	return &out, nil
+}

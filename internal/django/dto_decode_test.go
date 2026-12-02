@@ -346,6 +346,30 @@ func TestDecodeAIBudget(t *testing.T) {
 	assert.False(t, unlimited.Exhausted)
 }
 
+// An order opened by its number decodes to what track_order shows, and
+// an order opened by its uuid gives the same shape.
+func TestDecodeOrderTracking(t *testing.T) {
+	o := decodeFixture[OrderTracking](t, "order_lookup.json")
+
+	assert.Equal(t, int64(684), o.ID)
+	assert.Equal(t, "PROCESSING", o.Status)
+	require.Len(t, o.Items, 1)
+	assert.Equal(t, "PST-369773", o.Items[0].SKU)
+	assert.Equal(t, "64.67", o.Items[0].TotalPrice.String())
+	assert.Equal(t, "64.17", o.PricingBreakdown.GrandTotal.String())
+	require.NotNil(t, o.TrackingDetails)
+	assert.True(t, o.TrackingDetails.HasTracking)
+
+	byUUID := decodeFixture[Order](t, "order_by_uuid.json")
+	tracked := byUUID.Tracking()
+	assert.Equal(t, o.ID, tracked.ID)
+	assert.Equal(t, o.StatusDisplay, tracked.StatusDisplay)
+	assert.Equal(t, o.PricingBreakdown, tracked.PricingBreakdown)
+	assert.Equal(t, o.TrackingDetails, tracked.TrackingDetails)
+	require.Len(t, tracked.Items, 1)
+	assert.Equal(t, o.Items[0].SKU, tracked.Items[0].SKU)
+}
+
 // Django's Product.category is SET_NULL: a product whose category was
 // deleted arrives with `"category":null` in the detail, every cart line and
 // every order line, and must decode as "no category", never as category 0.
