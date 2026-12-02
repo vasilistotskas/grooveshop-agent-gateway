@@ -15,6 +15,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
@@ -36,6 +37,9 @@ type Service struct {
 	ai      *ai.Client
 	log     *slog.Logger
 	metrics *obs.Metrics
+	// tools is where the bridge records the calls the tool server refuses
+	// for their arguments before a handler runs.
+	tools mcptool.Recorder
 }
 
 // New builds the chat service. Every model call uses the store's own
@@ -56,6 +60,8 @@ func New(
 		ai:      ai.New(cfg.AllowLocalWebhooks, opts...),
 		log:     log,
 		metrics: metrics,
+		tools: mcptool.Recorder{Server: mcptool.ServerChat, Log: log,
+			Metrics: metrics},
 	}
 }
 

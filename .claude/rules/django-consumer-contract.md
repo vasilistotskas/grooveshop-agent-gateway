@@ -71,7 +71,9 @@ contract files. The code wins over this page.
   to; a 401 there is `ErrCartTokenRefused`. The read-only shipping calls
   (`/shipping/options`, BOX NOW `lockers/nearest`) send it the same way
   (`shippingCartHeaders`), so a chat shopper's cart is judged for parcel
-  fit. Stock, order and payment calls never carry it.
+  fit. Stock and payment calls never carry it; of the order calls, only
+  the order lookup by number (`LookupOrder`, `POST /order/lookup`) does,
+  so a signed-in chat shopper's own orders open without an email.
   A call made while serving a request names that request's caller, as
   the storefront's SSR proxy does (`django.RelayCaller`, mounted in
   `server.New`): `CF-Connecting-IP` as `X-Real-IP`, `X-Forwarded-For`,

@@ -173,3 +173,16 @@ func TestSystemPromptTracksAnOrderByItsNumber(t *testing.T) {
 	assert.Contains(t, signedIn, "their own orders open by number alone")
 	assert.Contains(t, signedIn, "ask for the email it was placed with")
 }
+
+// The line before a tool call was written in English on a Greek message
+// ("I'll check the catalog again..."): the model reads it as a working
+// note, not as the reply (#246).
+func TestSystemPromptPutsTheLineBeforeAToolCallInTheReplysLanguage(
+	t *testing.T,
+) {
+	p := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, p, "Every word you write reaches the shopper, so all "+
+		"of it is in that language: the line before a tool call is part of "+
+		"the reply, not a working note, so write it in that language too, "+
+		"or write nothing before your tools.")
+}

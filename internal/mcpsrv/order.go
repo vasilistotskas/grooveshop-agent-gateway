@@ -22,7 +22,7 @@ import (
 // by its uuid.
 type TrackOrderIn struct {
 	OrderNumber int64  `json:"orderNumber,omitempty" jsonschema:"the order number the shopper was given, in the order's emails and on their account page"`
-	Email       string `json:"email,omitempty" jsonschema:"the email the order was placed with; required with orderNumber unless the shopper is signed in"`
+	Email       string `json:"email,omitempty" jsonschema:"the email the order was placed with; required with orderNumber, except in the store's own chat for a signed-in shopper's own orders"`
 	OrderUUID   string `json:"orderUuid,omitempty" jsonschema:"the order's uuid, when you have it from a checkout or a link in the order's emails; else use orderNumber"`
 }
 
@@ -60,17 +60,33 @@ type TrackOrderTracking struct {
 	URL     string `json:"url"`
 }
 
-// orderNotOpened answers an id that opens no order. Django refuses a guest's
+// orderKey is what a track_order call opened an order with.
+type orderKey int
+
+const (
+	byUUID orderKey = iota
+	byNumberAndEmail
+	// byOwnNumber is a signed-in chat shopper's number alone: their cart
+	// token is the proof, so there is no email to check.
+	byOwnNumber
+)
+
+// orderNotOpened answers a key that opens no order. Django refuses a guest's
 // order once it is too old to open by its uuid or email, so the order may
 // well exist; the same words for an unknown id or a wrong email keep that
-// from telling a caller which one it holds. A store without customer
-// accounts has no sign-in to send the shopper to.
-func orderNotOpened(f django.StoreFeatures, byNumber bool) string {
+// from telling a caller which one it holds. A signed-in shopper is never sent
+// to sign in, and a store without customer accounts has no sign-in at all.
+func orderNotOpened(f django.StoreFeatures, key orderKey, signedIn bool) string {
+	if key == byOwnNumber {
+		return "none of the shopper's own orders has that number: check it " +
+			"against the order's emails; an order placed as a guest opens " +
+			"with its number and the email it was placed with"
+	}
 	what := "that id"
-	if byNumber {
+	if key == byNumberAndEmail {
 		what = "that number and email"
 	}
-	if !f.CustomerAccounts {
+	if !f.CustomerAccounts || signedIn {
 		return "no order can be opened with " + what + ": it may be " +
 			"mistyped, or too old to open here; check it against the " +
 			"order's emails, then have the shopper contact the store"
@@ -94,7 +110,8 @@ func (h *handlers) openOrder(
 	case in.OrderUUID != "":
 		o, err := h.deps.Django.OrderByUUID(ctx, t.Domain, lang, in.OrderUUID)
 		if err != nil {
-			return nil, upstreamErr(err, orderNotOpened(t.Features, false))
+			return nil, upstreamErr(err,
+				orderNotOpened(t.Features, byUUID, django.HasCartToken(ctx)))
 		}
 		return o.Tracking(), nil
 	case in.OrderNumber < 0:
@@ -112,7 +129,12 @@ func (h *handlers) openOrder(
 	o, err := h.deps.Django.LookupOrder(
 		ctx, t.Domain, lang, in.OrderNumber, email)
 	if err != nil {
-		return nil, upstreamErr(err, orderNotOpened(t.Features, true))
+		key := byNumberAndEmail
+		if email == "" {
+			key = byOwnNumber
+		}
+		return nil, upstreamErr(err,
+			orderNotOpened(t.Features, key, django.HasCartToken(ctx)))
 	}
 	return o, nil
 }

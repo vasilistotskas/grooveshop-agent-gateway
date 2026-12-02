@@ -43,7 +43,7 @@ func (s *Service) runTurn(
 	ctx := r.Context()
 	lang := django.Language(ctx, t.TenantConfig)
 
-	br, err := newBridge(ctx, s.server)
+	br, err := newBridge(ctx, s.server, s.tools)
 	if err != nil {
 		return turnResult{}, fmt.Errorf("chat: bridge: %w", err)
 	}

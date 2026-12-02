@@ -34,7 +34,19 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
     gave is counted as `refused` (`mcptool.OutcomeRefused`), the log line
     keeps it.
   - An unknown tool, and arguments that fail the input schema, are
-    refused by the SDK before the handler, neither logged nor counted.
+    refused by the SDK before the handler, neither logged nor counted:
+    on /mcp and /mcp/admin an outside agent could flood the log with
+    them. The chat's and the editor's assistant's in-process bridge
+    (`modelloop.Bridge.Call`) is the exception, for its model's own
+    mistakes: `Recorder.Refused` logs a refused call at warn, "tool call
+    arguments refused", once, with `server`, the tool, the outcome
+    `invalid` and the one problem the validator reports, as its
+    keyword and the failing schema's path (a missing property, the
+    schema's own, named as the path's last segment; an unexpected one,
+    named by the model, always "…"; never the arguments or the values
+    the SDK's text quotes), and counts it as
+    `invalid`. It recognises the SDK's text (`validating "arguments": `),
+    which a handler's own failure never opens with.
   - A POST to /mcp or /mcp/admin is read once by `mcptool.ReadBody`
     (bounded as the SDK bounds it) before anything decodes it. A
     JSON-RPC batch is refused there with a 400 when the request's

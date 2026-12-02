@@ -9,6 +9,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcpsrv"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 )
 
@@ -37,19 +38,22 @@ const bridgeClient = "grooveshop-chat"
 // newBridge connects an MCP client to the shared server over in-memory
 // transports. ctx must carry the tenant — it becomes the server session's
 // base context, exactly like the HTTP transport path.
-func newBridge(ctx context.Context, server *mcp.Server) (*bridge, error) {
+func newBridge(
+	ctx context.Context, server *mcp.Server, rec mcptool.Recorder,
+) (*bridge, error) {
 	serverT, clientT := mcp.NewInMemoryTransports()
-	return connectBridge(ctx, server, serverT, clientT)
+	return connectBridge(ctx, server, rec, serverT, clientT)
 }
 
 // connectBridge connects server over serverT and the bridge's client over
 // clientT, with the turn's cart activity on the session's context.
 func connectBridge(
-	ctx context.Context, server *mcp.Server, serverT, clientT mcp.Transport,
+	ctx context.Context, server *mcp.Server, rec mcptool.Recorder,
+	serverT, clientT mcp.Transport,
 ) (*bridge, error) {
 	activity := &mcpsrv.CartActivity{}
 	ctx = mcpsrv.WithCartActivity(ctx, activity)
-	br, err := modelloop.ConnectOver(ctx, server, bridgeClient,
+	br, err := modelloop.ConnectOver(ctx, server, bridgeClient, rec,
 		serverT, clientT)
 	if err != nil {
 		return nil, err

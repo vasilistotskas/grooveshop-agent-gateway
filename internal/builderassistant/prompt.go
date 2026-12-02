@@ -53,7 +53,11 @@ How you work:
 			"ideas are.\n",
 			node)
 	}
-	fmt.Fprintf(&b, "\nReply to the person in %s (%s), briefly and "+
-		"practically.", text.LanguageName(locale), locale)
+	language := fmt.Sprintf("%s (%s)", text.LanguageName(locale), locale)
+	fmt.Fprintf(&b, "\nReply to the person in %s, briefly and "+
+		"practically. Every word you write reaches the person, so all of "+
+		"it is in %[1]s: the line before a tool call is part of the "+
+		"reply, not a working note, so write it in %[1]s too, or write "+
+		"nothing before your tools.", language)
 	return b.String()
 }

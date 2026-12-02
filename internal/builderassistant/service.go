@@ -27,6 +27,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
@@ -58,6 +59,9 @@ type Service struct {
 	ai     *ai.Client
 	log    *slog.Logger
 	usage  modelloop.Reporter
+	// tools is where the bridge records the calls the tool server refuses
+	// for their arguments before a handler runs.
+	tools mcptool.Recorder
 }
 
 // New builds the assistant. Every model call uses the store's own
@@ -74,6 +78,8 @@ func New(
 		log: log,
 		usage: modelloop.Reporter{Budget: budget, Log: log,
 			Metrics: metrics, Timeout: cfg.UpstreamTimeout},
+		tools: mcptool.Recorder{Server: mcptool.ServerBuilderAssistant,
+			Log: log, Metrics: metrics},
 	}
 }
 
@@ -269,7 +275,7 @@ func (s *Service) runTurn(
 	// The tools read the turn off the bridge's context, as the chat's
 	// read the store off it.
 	br, err := modelloop.Connect(adminmcp.WithEditorTurn(ctx, turn),
-		s.editor.Server(req.Mode), bridgeClient)
+		s.editor.Server(req.Mode), bridgeClient, s.tools)
 	if err != nil {
 		return ai.Usage{}, err
 	}

@@ -141,8 +141,9 @@ func TestUnauthorizedWithoutATokenIsNotARefusedToken(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrCartTokenRefused)
 }
 
-// Stock, order and payment calls never carry the token: Django refuses
-// it there, and only the cart routes may act on a signed-in cart.
+// Stock, checkout and payment calls never carry the token: Django refuses
+// it there, and only the cart routes may act on a signed-in cart. The one
+// order call that carries it, the lookup by number, is TestLookupOrder's.
 func TestCheckoutCallsNeverSendTheToken(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(

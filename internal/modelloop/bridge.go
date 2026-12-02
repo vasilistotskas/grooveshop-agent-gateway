@@ -9,6 +9,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 )
 
 // Bridge is one turn's in-process MCP client over a surface's tool
@@ -25,17 +27,23 @@ type Bridge struct {
 	// its own: a confused model, or one following text injected through
 	// a tool result, can still name one.
 	offered map[string]bool
+	// rec is where a call the SDK refuses for its arguments is logged and
+	// counted: it never reaches a tool's handler, which records the calls
+	// it runs.
+	rec mcptool.Recorder
 }
 
 // Connect connects an MCP client named client to server over in-memory
 // transports. ctx becomes the server session's base context, as on the
 // HTTP transport, so it must carry what the tools read from it (the
-// store).
+// store). rec is the surface's recorder, the one its server's tools
+// record with.
 func Connect(
 	ctx context.Context, server *mcp.Server, client string,
+	rec mcptool.Recorder,
 ) (*Bridge, error) {
 	serverT, clientT := mcp.NewInMemoryTransports()
-	return ConnectOver(ctx, server, client, serverT, clientT)
+	return ConnectOver(ctx, server, client, rec, serverT, clientT)
 }
 
 // ConnectOver connects server over serverT and the bridge's client,
@@ -43,7 +51,7 @@ func Connect(
 // the way out: a client that never connected would not end it.
 func ConnectOver(
 	ctx context.Context, server *mcp.Server, client string,
-	serverT, clientT mcp.Transport,
+	rec mcptool.Recorder, serverT, clientT mcp.Transport,
 ) (_ *Bridge, err error) {
 	ss, err := server.Connect(ctx, serverT, nil)
 	if err != nil {
@@ -61,7 +69,7 @@ func ConnectOver(
 	if err != nil {
 		return nil, err
 	}
-	return &Bridge{session: session}, nil
+	return &Bridge{session: session, rec: rec}, nil
 }
 
 // Close ends the bridge's session.
@@ -122,6 +130,10 @@ type Answer struct {
 // schema): those are the model's mistakes, and aborting would throw away
 // the prose the person has already seen. Only a dead request context is
 // an error.
+//
+// A call the SDK refuses for its arguments never reaches the tool's
+// handler, which would have logged and counted it, so it is logged and
+// counted here (mcptool.Recorder.Refused), once.
 func (b *Bridge) Call(
 	ctx context.Context, name string, input map[string]any,
 ) (Answer, error) {
@@ -155,6 +167,7 @@ func (b *Bridge) Call(
 	}
 	text := strings.Join(parts, "\n")
 	if res.IsError {
+		b.rec.Refused(ctx, name, text)
 		text = "ERROR: " + text
 	}
 	return Answer{Text: text, Structured: structured, Failed: res.IsError},

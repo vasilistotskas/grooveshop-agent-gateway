@@ -17,16 +17,23 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcpsrv"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
+
+// quietRecorder is the chat's tool recorder, logging nowhere.
+func quietRecorder() mcptool.Recorder {
+	return mcptool.Recorder{Server: mcptool.ServerChat,
+		Log: slog.New(slog.DiscardHandler)}
+}
 
 // offeredNames lists the tools the bridge offers the model for a store
 // with features, over the shared server that carries every tool.
 func offeredNames(t *testing.T, features django.StoreFeatures) []string {
 	t.Helper()
 	server := mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test"})
-	br, err := newBridge(t.Context(), server)
+	br, err := newBridge(t.Context(), server, quietRecorder())
 	require.NoError(t, err)
 	t.Cleanup(br.close)
 	tools, err := br.tools(t.Context(), features)
@@ -67,7 +74,7 @@ func TestBridgeReportsAPanickingToolAsAFailure(t *testing.T) {
 	server := mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test",
 		Log: slog.New(slog.DiscardHandler)})
 	ctx := tenant.NewContext(t.Context(), testTenant())
-	br, err := newBridge(ctx, server)
+	br, err := newBridge(ctx, server, quietRecorder())
 	require.NoError(t, err)
 	t.Cleanup(br.close)
 	_, err = br.tools(ctx, mcpsrv.EveryFeature)
@@ -108,7 +115,7 @@ func TestBridgeReportsAFailedCartToolAsAFailure(t *testing.T) {
 		Django: django.New(srv.URL+"/api/v1", "api.example.test", "secret",
 			5*time.Second, log, obs.NewMetrics()), Log: log})
 	ctx := tenant.NewContext(t.Context(), testTenant())
-	br, err := newBridge(ctx, server)
+	br, err := newBridge(ctx, server, quietRecorder())
 	require.NoError(t, err)
 	t.Cleanup(br.close)
 	_, err = br.tools(ctx, mcpsrv.EveryFeature)
@@ -147,7 +154,7 @@ func TestBridgeReportsARefusedCartToken(t *testing.T) {
 	require.NoError(t, err)
 	ctx := django.WithCartToken(
 		tenant.NewContext(t.Context(), testTenant()), tok)
-	br, err := newBridge(ctx, server)
+	br, err := newBridge(ctx, server, quietRecorder())
 	require.NoError(t, err)
 	t.Cleanup(br.close)
 	_, err = br.tools(ctx, mcpsrv.EveryFeature)
@@ -180,7 +187,7 @@ func TestBridgeClosesTheServerSessionWhenTheClientCannotConnect(
 ) {
 	server := mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test"})
 	serverT, _ := mcp.NewInMemoryTransports()
-	_, err := connectBridge(t.Context(), server, serverT,
+	_, err := connectBridge(t.Context(), server, quietRecorder(), serverT,
 		failingTransport{})
 	require.ErrorContains(t, err, "no connection")
 	assert.Empty(t, slices.Collect(server.Sessions()))
