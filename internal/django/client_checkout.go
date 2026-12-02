@@ -405,7 +405,7 @@ func (c *Client) OrderByUUID(
 // orderLookup is POST /order/lookup's body.
 type orderLookup struct {
 	OrderID int64  `json:"orderId"`
-	Email   string `json:"email,omitempty"`
+	Email   string `json:"email,omitempty" contract:"format=email"`
 }
 
 // LookupOrder opens an order by its number, for a shopper tracking it:

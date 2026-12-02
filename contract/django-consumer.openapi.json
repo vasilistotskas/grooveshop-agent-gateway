@@ -1751,6 +1751,7 @@
       "OrderLookupRequest": {
         "properties": {
           "email": {
+            "format": "email",
             "type": "string"
           },
           "orderId": {
