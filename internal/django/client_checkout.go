@@ -413,7 +413,9 @@ type orderLookup struct {
 // (WithCartToken), their own order without it. Django answers every
 // number and email that open nothing with the same 404 (ErrNotFound), and
 // a refused cart token with 401 (ErrCartTokenRefused, recorded on the
-// token). It changes nothing, so it is retried like a read.
+// token). It changes nothing, but it is a POST and is not retried: each try
+// spends the visitor's lookup budget (Django's order_lookup throttle), and a
+// failure reaches the model, which can ask again.
 func (c *Client) LookupOrder(
 	ctx context.Context, host, lang string, number int64, email string,
 ) (*OrderTracking, error) {
