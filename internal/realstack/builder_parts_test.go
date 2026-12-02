@@ -75,4 +75,9 @@ func TestAnAppEditsAHerosSecondButtonByName(t *testing.T) {
 		"page": heroPage, "revision": styled, "id": part, "disabled": true,
 	}))
 	assert.Greater(t, revisionOf(t, hidden), styled, "Django saved the hidden part")
+	page = getPage(t, s, heroPage)
+	assert.Equal(t, revisionOf(t, hidden), revisionOf(t, page))
+	second = partOf(sectionOf(page, hero), "secondaryButton")
+	require.NotNil(t, second, "a hidden part stays in the draft")
+	assert.Equal(t, true, second["disabled"], "Django holds the part hidden")
 }
