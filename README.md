@@ -91,6 +91,8 @@ docker build -t agent-gateway .                       # Production image
 
 CI also runs the tests with `-race`, which needs cgo; run it locally only if you have a C toolchain.
 
+CI also measures coverage over both test runs and fails below a floor (`COVERAGE_FLOOR` in `ci.yml`); the run's summary shows the total and its `coverage-report` artifact holds the HTML report. Locally: `go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/... && go tool cover -html=coverage.out`.
+
 ## Project layout
 
 ```text

@@ -17,6 +17,7 @@ Run the checks for `grooveshop-agent-gateway`. Target: `$target`
 | `integration` | `go test -tags integration ./internal/integration/...` |
 | `lint` | `golangci-lint run`, then `go mod tidy -diff` and `go tool govulncheck ./...` |
 | `build` | `go build ./...` |
+| `coverage` | CI's measure: `go test -coverpkg=./internal/... -coverprofile=coverage-unit.out ./internal/...` and the same with `-tags integration -coverprofile=coverage-integration.out ./internal/integration/...`, then `{ cat coverage-unit.out; tail -n +2 coverage-integration.out; } > coverage.out` and `go tool cover -func=coverage.out \| tail -1` (the total `ci.yml` holds to `COVERAGE_FLOOR`) |
 | `realstack` | `go test -tags realstack -count=1 -timeout 40m -v ./internal/realstack/...` (see below) |
 | `all` | lint → unit → integration → build, in that order, stopping at the first failure |
 

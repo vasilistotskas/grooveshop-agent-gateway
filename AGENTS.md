@@ -48,7 +48,12 @@ docker build -t agent-gateway .                  # Production image
 
 CI (`ci.yml`) runs three jobs in parallel, on purpose: lint (with the
 vulnerability and tidy checks), the unit and integration tests (with
-`-race`) and the build. `-race` requires
+`-race`) and the build. The test job merges both runs' coverage profiles,
+writes the total to the run summary, uploads a `coverage-report` artifact
+and fails below `COVERAGE_FLOOR` (`ci.yml`): a floor, raised as coverage
+grows, never lowered to make a run pass. Locally:
+`go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/...`
+then `go tool cover -html=coverage.out`. `-race` requires
 cgo; the local Go builds with `CGO_ENABLED=0` and has no C compiler, so
 `go test -race` fails at once with `-race requires cgo`. Run it in CI.
 
