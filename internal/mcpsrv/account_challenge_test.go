@@ -192,17 +192,21 @@ func TestCalledToolsReadsABodyAsTheSDKDoes(t *testing.T) {
 	}
 }
 
-// A batch whose calls share an id: the SDK runs the first only, and every
-// call is read here, so the challenge covers what the SDK runs.
+// A batch whose calls share an id: the SDK always runs the first, and runs
+// the second too unless the first is still in flight when it is read
+// (go-sdk internal/jsonrpc2: "request ID already in use"), so which ran
+// depends on timing. Every call is read here, so the challenge covers what
+// the SDK runs either way.
 func TestCalledToolsCoversABatchWithOneIDTwice(t *testing.T) {
 	body := `[` + toolCall("search_products") + `,` +
 		toolCall("my_orders") + `]`
 
 	ran := toolsTheSDKRuns(t, body)
 
-	assert.Equal(t, []string{"search_products"}, ran)
+	assert.Contains(t, ran, "search_products")
 	assert.Subset(t, calledTools([]byte(body)), ran)
-	assert.Contains(t, calledTools([]byte(body)), "my_orders")
+	assert.ElementsMatch(t, []string{"search_products", "my_orders"},
+		calledTools([]byte(body)))
 }
 
 // probeTools keeps the names toolsTheSDKRuns' server has a tool for.

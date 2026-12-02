@@ -95,6 +95,40 @@ func notOfferedErr(types []string) *mcptool.ToolError {
 	}
 }
 
+// refuseStaticPart refuses moving or removing the node id at loc when it
+// is a static part of its parent: the section draws it in its own place,
+// and Django refuses a section without it (static_child_missing).
+func (h *handlers) refuseStaticPart(
+	ctx context.Context, t *tenant.Tenant, p pages, loc *nodeLoc, id string,
+) error {
+	if loc.parent == nil {
+		return nil
+	}
+	cat, err := h.catalogue(ctx, t, p)
+	if err != nil {
+		return h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	_, parent, err := h.blockDef(ctx, t, p, cat, bareBlockType(loc.parent.Type))
+	if err != nil {
+		return err
+	}
+	slot := parent.staticSlot(loc.parentID, id)
+	if slot == "" {
+		return nil
+	}
+	return &mcptool.ToolError{
+		Code: mcptool.CodeInvalid,
+		Problems: []mcptool.Problem{{
+			Path: "/id",
+			Code: "static_part",
+			Message: fmt.Sprintf("%q is the %s part of its section: it can "+
+				"be hidden, never moved or removed", id, slot),
+		}},
+		Hint: "hide it with update_section and disabled: true, or move or " +
+			"remove its whole section; nothing was saved",
+	}
+}
+
 func (h *handlers) saveDraft(
 	ctx context.Context, t *tenant.Tenant, p pages, page string,
 	revision int64, draft *draftDoc, i18n draftI18n,
@@ -188,6 +222,9 @@ type OutlineNode struct {
 	Settings map[string]any                           `json:"settings"`
 	Texts    map[string]map[string]*mcptool.Untrusted `json:"texts"`
 	Blocks   []any                                    `json:"blocks"`
+	// Slot names the static part of its parent this block is: made with
+	// its section, it can be hidden, never removed or moved.
+	Slot string `json:"slot,omitempty" jsonschema:"this block is its section's fixed part in this slot (e.g. secondaryButton is the second button): change it with update_section and set_texts by its id, hide it with disabled, never remove or move it"`
 	// Unavailable marks a block this store does not offer (its feature is
 	// off, or the storefront no longer defines it), shown without its copy.
 	Unavailable bool `json:"unavailable,omitempty" jsonschema:"this store does not offer the block type (feature off or no longer defined); only remove_section can change it"`
@@ -413,6 +450,7 @@ type GetBlockOut struct {
 	LinkRefs      []string          `json:"linkRefs"`
 	Data          map[string]any    `json:"data,omitempty"`
 	DefaultPreset map[string]any    `json:"defaultPreset,omitempty"`
+	Parts         map[string]string `json:"parts,omitempty" jsonschema:"the block's fixed parts: slot name to the block type of the part in it; add_section makes them, and each can be hidden but never removed or moved"`
 }
 
 func (h *handlers) getBlock(
@@ -484,6 +522,7 @@ func (h *handlers) getBlock(
 		LinkRefs:      linkRefs,
 		Data:          b.Data,
 		DefaultPreset: defPreset,
+		Parts:         b.Static,
 	}, nil
 }
 
@@ -946,7 +985,7 @@ func (h *handlers) addSection(
 
 	used := collectNodeIDs(draft)
 	newID := uniqueNodeID(b.Type, used)
-	node, err := instantiateBlock(cat, b.Type, in.Settings, nil, used)
+	node, err := instantiateBlock(cat, b.Type, newID, in.Settings, nil, used)
 	if err != nil {
 		return nil, NodeWriteOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeInvalid,
@@ -967,7 +1006,7 @@ func (h *handlers) addSection(
 
 	var childIDs []string
 	if in.Blocks != nil {
-		ids, probs := startBlocks(cat, b, node, in.Blocks, used, i18n)
+		ids, probs := startBlocks(cat, b, newID, node, in.Blocks, used, i18n)
 		if len(probs) > 0 {
 			return nil, NodeWriteOut{}, &mcptool.ToolError{
 				Code:     mcptool.CodeInvalid,
@@ -1182,6 +1221,9 @@ func (h *handlers) moveSection(
 			Hint: "section not found; call get_page to see current ids",
 		}
 	}
+	if err := h.refuseStaticPart(ctx, t, p, loc, in.ID); err != nil {
+		return nil, NodeWriteOut{}, err
+	}
 	order := *loc.order
 	from := slices.Index(order, in.ID)
 	if from < 0 {
@@ -1254,6 +1296,10 @@ func (h *handlers) removeSection(
 			Code: mcptool.CodeNotFound,
 			Hint: "section not found; call get_page to see current ids",
 		}
+	}
+
+	if err := h.refuseStaticPart(ctx, t, p, loc, in.ID); err != nil {
+		return nil, RemoveSectionOut{}, err
 	}
 
 	removedIDs := collectSubtreeIDs(in.ID, loc.node)
@@ -1340,19 +1386,26 @@ func applyTexts(
 }
 
 // startBlocks replaces node's preset children with blocks, each built from
-// its own default preset with the caller's settings and texts. It answers
-// the new children's ids in the order of blocks, or what is wrong with
-// blocks, each problem named by its place there (/blocks/<i>).
+// its own default preset with the caller's settings and texts, and keeps
+// its static parts, which count towards its limit. It answers the new
+// children's ids in the order of blocks, or what is wrong with blocks,
+// each problem named by its place there (/blocks/<i>).
 func startBlocks(
-	cat *parsedCatalogue, parent *catalogueBlock, node *draftNode,
-	blocks []AddBlockIn, used map[string]struct{}, i18n draftI18n,
+	cat *parsedCatalogue, parent *catalogueBlock, nodeID string,
+	node *draftNode, blocks []AddBlockIn, used map[string]struct{},
+	i18n draftI18n,
 ) ([]string, []mcptool.Problem) {
 	var probs []mcptool.Problem
-	if limit := childLimit(cat, parent); limit > 0 && len(blocks) > limit {
+	if limit := childLimit(cat, parent); limit > 0 &&
+		len(blocks)+len(parent.Static) > limit {
+		msg := fmt.Sprintf("%s holds at most %d blocks", parent.Type, limit)
+		if len(parent.Static) > 0 {
+			msg += fmt.Sprintf(", %d of them its fixed parts", len(parent.Static))
+		}
 		probs = append(probs, mcptool.Problem{
 			Path:    "/blocks",
 			Code:    "too_many_blocks",
-			Message: fmt.Sprintf("%s holds at most %d blocks", parent.Type, limit),
+			Message: msg,
 		})
 	}
 	for i, in := range blocks {
@@ -1379,16 +1432,21 @@ func startBlocks(
 		return nil, probs
 	}
 
-	node.Blocks = make(map[string]*draftNode, len(blocks))
-	node.BlockOrder = make([]string, 0, len(blocks))
+	parts := slices.DeleteFunc(slices.Clone(node.BlockOrder), func(cid string) bool {
+		return parent.staticSlot(nodeID, cid) == ""
+	})
+	kept := node.Blocks
+	node.Blocks = make(map[string]*draftNode, len(blocks)+len(parts))
+	node.BlockOrder = make([]string, 0, len(blocks)+len(parts))
+	ids := make([]string, 0, len(blocks))
 	for i, in := range blocks {
-		child, err := instantiateBlock(cat, in.Type, in.Settings, nil, used)
+		cid := uniqueNodeID(in.Type, used)
+		child, err := instantiateBlock(cat, in.Type, cid, in.Settings, nil, used)
 		if err != nil {
 			return nil, []mcptool.Problem{{
 				Path: "/blocks/" + strconv.Itoa(i), Code: "invalid", Message: err.Error(),
 			}}
 		}
-		cid := uniqueNodeID(in.Type, used)
 		cb := cat.byType[in.Type]
 		if tprobs := applyTexts(cid, child.Settings, i18n, in.Texts,
 			cb.Translatable, cat.languages.Base, cat.languages.Overlays); len(tprobs) > 0 {
@@ -1400,11 +1458,16 @@ func startBlocks(
 		}
 		node.Blocks[cid] = child
 		node.BlockOrder = append(node.BlockOrder, cid)
+		ids = append(ids, cid)
 	}
 	if len(probs) > 0 {
 		return nil, probs
 	}
-	return node.BlockOrder, nil
+	for _, pid := range parts {
+		node.Blocks[pid] = kept[pid]
+		node.BlockOrder = append(node.BlockOrder, pid)
+	}
+	return ids, nil
 }
 
 // validateOverlayTexts checks every non-base language edited in texts: that

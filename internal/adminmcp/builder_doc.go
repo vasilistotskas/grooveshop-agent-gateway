@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"math/big"
 	"slices"
@@ -13,6 +14,26 @@ import (
 )
 
 const documentNodeID = "@document"
+
+// maxNodeIDLength is the longest a node id may be: Django's
+// validation.NODE_ID and the storefront's BUILDER_NODE_ID_MAX_LENGTH.
+const maxNodeIDLength = 64
+
+// staticPartID is the id of the static part in slot of the node parentID.
+// Derived, never chosen, as the storefront's staticChildId and Django's
+// storefront.static_child_id derive it: "<parentID>-<slot>" while that
+// fits a node id, else the parent id's 64-bit FNV-1a hash as 16 hex
+// digits, then "_<slot>". A node id is ASCII, so hashing its bytes is
+// hashing its characters, as both of them do.
+func staticPartID(parentID, slot string) string {
+	plain := parentID + "-" + slot
+	if len(plain) <= maxNodeIDLength {
+		return plain
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(parentID))
+	return fmt.Sprintf("%016x_%s", h.Sum64(), slot)
+}
 
 // draftDoc is the in-memory working copy of a builder document's draft JSON.
 type draftDoc struct {
@@ -116,6 +137,7 @@ func collectSubtreeIDs(id string, n *draftNode) []string {
 type nodeLoc struct {
 	node     *draftNode
 	parent   *draftNode // nil for top-level sections
+	parentID string     // "" for top-level sections
 	order    *[]string
 	siblings map[string]*draftNode
 }
@@ -129,8 +151,8 @@ func findNode(doc *draftDoc, target string) (*nodeLoc, bool) {
 			siblings: doc.Sections,
 		}, true
 	}
-	var walk func(parent *draftNode) (*nodeLoc, bool)
-	walk = func(parent *draftNode) (*nodeLoc, bool) {
+	var walk func(parentID string, parent *draftNode) (*nodeLoc, bool)
+	walk = func(parentID string, parent *draftNode) (*nodeLoc, bool) {
 		if parent == nil {
 			return nil, false
 		}
@@ -138,19 +160,20 @@ func findNode(doc *draftDoc, target string) (*nodeLoc, bool) {
 			return &nodeLoc{
 				node:     n,
 				parent:   parent,
+				parentID: parentID,
 				order:    &parent.BlockOrder,
 				siblings: parent.Blocks,
 			}, true
 		}
-		for _, child := range parent.Blocks {
-			if loc, ok := walk(child); ok {
+		for id, child := range parent.Blocks {
+			if loc, ok := walk(id, child); ok {
 				return loc, true
 			}
 		}
 		return nil, false
 	}
-	for _, sec := range doc.Sections {
-		if loc, ok := walk(sec); ok {
+	for id, sec := range doc.Sections {
+		if loc, ok := walk(id, sec); ok {
 			return loc, true
 		}
 	}
@@ -404,6 +427,7 @@ func buildOutlineNode(
 	for _, cid := range n.BlockOrder {
 		if child, ok := n.Blocks[cid]; ok {
 			built, missing := buildOutlineNode(cid, child, i18n, cat, defaultLang)
+			built.Slot = b.staticSlot(id, cid)
 			unknown = append(unknown, missing...)
 			children = append(children, built)
 		}
@@ -418,10 +442,12 @@ func buildOutlineNode(
 	}, unknown
 }
 
-// instantiateBlock creates a draftNode for blockType starting from its
-// default preset (including child blocks), generating unique IDs across used.
+// instantiateBlock creates the draftNode id of blockType starting from its
+// default preset (including child blocks, under unique ids across used),
+// with each of its static parts from its own block's default preset under
+// its derived id (staticPartID), as the storefront's editor builds one.
 func instantiateBlock(
-	cat *parsedCatalogue, blockType string,
+	cat *parsedCatalogue, blockType, id string,
 	overrideSettings map[string]any, overrideBlocks []cataloguePresetBlock,
 	used map[string]struct{},
 ) (*draftNode, error) {
@@ -447,18 +473,29 @@ func instantiateBlock(
 		Type:     fmt.Sprintf("%s@%d", b.Type, b.Version),
 		Settings: settings,
 	}
-	if len(blocksToBuild) > 0 {
-		node.Blocks = make(map[string]*draftNode, len(blocksToBuild))
-		node.BlockOrder = make([]string, 0, len(blocksToBuild))
-		for _, pb := range blocksToBuild {
-			child, err := instantiateBlock(cat, pb.Type, pb.Settings, pb.Blocks, used)
-			if err != nil {
-				return nil, err
-			}
-			cid := uniqueNodeID(pb.Type, used)
-			node.Blocks[cid] = child
-			node.BlockOrder = append(node.BlockOrder, cid)
+	add := func(cid string, child *draftNode) {
+		if node.Blocks == nil {
+			node.Blocks = map[string]*draftNode{}
 		}
+		node.Blocks[cid] = child
+		node.BlockOrder = append(node.BlockOrder, cid)
+	}
+	for _, pb := range blocksToBuild {
+		cid := uniqueNodeID(pb.Type, used)
+		child, err := instantiateBlock(cat, pb.Type, cid, pb.Settings, pb.Blocks, used)
+		if err != nil {
+			return nil, err
+		}
+		add(cid, child)
+	}
+	for _, slot := range slices.Sorted(maps.Keys(b.Static)) {
+		pid := staticPartID(id, slot)
+		used[pid] = struct{}{}
+		part, err := instantiateBlock(cat, b.Static[slot], pid, nil, nil, used)
+		if err != nil {
+			return nil, err
+		}
+		add(pid, part)
 	}
 	return node, nil
 }

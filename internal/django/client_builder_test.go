@@ -50,7 +50,7 @@ func TestDecodeBuilderVersions(t *testing.T) {
 func TestDecodeBuilderCatalogue(t *testing.T) {
 	cat := decodeFixture[BuilderCatalogue](t, "builder_catalogue.json")
 	assert.NotEmpty(t, cat.Catalogue.Hash)
-	assert.Len(t, cat.Catalogue.Blocks, 3)
+	assert.Len(t, cat.Catalogue.Blocks, 5)
 	assert.NotEmpty(t, cat.Catalogue.DocumentKinds)
 	assert.Contains(t, cat.Catalogue.Templates, "home")
 	assert.Equal(t, 40, cat.Limits.MaxSectionsPerDocument)
