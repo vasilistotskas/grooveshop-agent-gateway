@@ -353,11 +353,12 @@ func refusedProblems(path, rest string) []Problem {
 const maxLoggedProblems = 10
 
 // loggedSegment is a path segment a log line may name: an identifier
-// (a node id, a settings key, a language, an index), never free text. A
-// path can hold a key the model wrote (a texts pointer, a settings key the
-// schema does not know), and a segment that is not an identifier is
-// logged as "…".
-var loggedSegment = regexp.MustCompile(`^[A-Za-z0-9_.:@-]{1,64}$`)
+// (a node id, a settings key, a language, an index, a page id such as
+// "page:about"), never free text. A path can hold a key the model wrote (a
+// texts pointer, a settings key the schema does not know, an unexpected
+// property), and a segment that is not an identifier is logged as "…". No
+// identifier holds "@" or ".", so an email address is never one.
+var loggedSegment = regexp.MustCompile(`^[A-Za-z0-9_:-]{1,64}$`)
 
 // problemsAttr names a refusal's problems in its log line, each as its
 // code, its page when it names one, and its path ("unknown_locale

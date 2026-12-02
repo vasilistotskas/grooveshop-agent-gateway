@@ -392,6 +392,9 @@ func TestRefusedLogsAndCountsAnSDKRefusal(t *testing.T) {
 		"an unexpected property that is prose": {
 			map[string]any{"page": "p", prose: argumentValue},
 			[]string{"additionalProperties root/…"}},
+		"an unexpected property that is an email address": {
+			map[string]any{"page": "p", "alice@example.com": argumentValue},
+			[]string{"additionalProperties root/…"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := refusedText(t, c.arguments)
@@ -414,6 +417,7 @@ func TestRefusedLogsAndCountsAnSDKRefusal(t *testing.T) {
 			assert.Equal(t, c.problems, anyStrings(lines[0]["problems"]))
 			assert.NotContains(t, raw, argumentValue)
 			assert.NotContains(t, raw, prose)
+			assert.NotContains(t, raw, "alice@example.com")
 			assert.Equal(t, map[string]float64{
 				"builder_assistant add_lines invalid": 1,
 			}, toolCalls(t, metrics))
