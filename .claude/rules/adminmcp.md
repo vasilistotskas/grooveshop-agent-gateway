@@ -92,7 +92,10 @@ Loads when working on the staff server. It must not import
     `move_section` / `remove_section` refuse it, problem `static_part` at
     `/id`, before any save (`refuseStaticPart`; Django would answer
     `static_child_missing` to a removal); moving or removing its section
-    carries it. The editor's prompt says the same.
+    carries it. A child of a block the store does not offer may be such a
+    part, which the catalogue then no longer names, so moving or removing
+    it alone is refused too, problem `parent_not_offered`, naming the
+    parent that can go as a whole. The editor's prompt says the same.
   - **A block the store does not offer** (its feature off, so Django's
     catalogue leaves it out): after one refetch, `get_page` shows it opaque
     (`unavailable`, none of its copy) and every write on it is refused

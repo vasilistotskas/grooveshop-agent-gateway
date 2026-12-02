@@ -61,6 +61,23 @@ func (h *handlers) blockDef(
 	ctx context.Context, t *tenant.Tenant, p pages,
 	seen *parsedCatalogue, bare string,
 ) (*parsedCatalogue, *catalogueBlock, error) {
+	cat, b, err := h.offeredBlock(ctx, t, p, seen, bare)
+	if err != nil {
+		return nil, nil, err
+	}
+	if b == nil {
+		return nil, nil, notOfferedErr([]string{bare})
+	}
+	return cat, b, nil
+}
+
+// offeredBlock is the catalogue entry of the block type bare, read again
+// when seen does not hold it (a feature switched on since); nil when the
+// store does not offer it.
+func (h *handlers) offeredBlock(
+	ctx context.Context, t *tenant.Tenant, p pages,
+	seen *parsedCatalogue, bare string,
+) (*parsedCatalogue, *catalogueBlock, error) {
 	if b := seen.byType[bare]; b != nil {
 		return seen, b, nil
 	}
@@ -68,10 +85,7 @@ func (h *handlers) blockDef(
 	if err != nil {
 		return nil, nil, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	if b := cat.byType[bare]; b != nil {
-		return cat, b, nil
-	}
-	return nil, nil, notOfferedErr([]string{bare})
+	return cat, cat.byType[bare], nil
 }
 
 // notOfferedErr refuses a write on a block the store does not offer (its
@@ -97,7 +111,9 @@ func notOfferedErr(types []string) *mcptool.ToolError {
 
 // refuseStaticPart refuses moving or removing the node id at loc when it
 // is a static part of its parent: the section draws it in its own place,
-// and Django refuses a section without it (static_child_missing).
+// and Django refuses a section without it (static_child_missing). Under a
+// parent the store does not offer, whose parts the catalogue no longer
+// names, any child is refused, pointing at the parent, which can go.
 func (h *handlers) refuseStaticPart(
 	ctx context.Context, t *tenant.Tenant, p pages, loc *nodeLoc, id string,
 ) error {
@@ -108,9 +124,24 @@ func (h *handlers) refuseStaticPart(
 	if err != nil {
 		return h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	_, parent, err := h.blockDef(ctx, t, p, cat, bareBlockType(loc.parent.Type))
+	parentType := bareBlockType(loc.parent.Type)
+	_, parent, err := h.offeredBlock(ctx, t, p, cat, parentType)
 	if err != nil {
 		return err
+	}
+	if parent == nil {
+		return &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path: "/id",
+				Code: "parent_not_offered",
+				Message: fmt.Sprintf("%q is inside %q, a %q block this "+
+					"store does not offer", id, loc.parentID, parentType),
+			}},
+			Hint: fmt.Sprintf("remove or move %q as a whole, or ask the "+
+				"person to switch its feature on; nothing was saved",
+				loc.parentID),
+		}
 	}
 	slot := parent.staticSlot(loc.parentID, id)
 	if slot == "" {
