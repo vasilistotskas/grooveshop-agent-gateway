@@ -386,9 +386,12 @@ func TestRefusedLogsAndCountsAnSDKRefusal(t *testing.T) {
 			map[string]any{"page": "p",
 				"tags": map[string]any{prose: 1}},
 			[]string{"type /properties/tags/additionalProperties"}},
-		"an unexpected property": {
+		"an unexpected property, named by the model": {
 			map[string]any{"page": "p", "text": argumentValue},
-			[]string{"additionalProperties root/text"}},
+			[]string{"additionalProperties root/…"}},
+		"an unexpected property shaped like an identifier": {
+			map[string]any{"page": "p", "6912345678": argumentValue},
+			[]string{"additionalProperties root/…"}},
 		"an unexpected property that is prose": {
 			map[string]any{"page": "p", prose: argumentValue},
 			[]string{"additionalProperties root/…"}},
@@ -418,6 +421,7 @@ func TestRefusedLogsAndCountsAnSDKRefusal(t *testing.T) {
 			assert.NotContains(t, raw, argumentValue)
 			assert.NotContains(t, raw, prose)
 			assert.NotContains(t, raw, "alice@example.com")
+			assert.NotContains(t, raw, "6912345678")
 			assert.Equal(t, map[string]float64{
 				"builder_assistant add_lines invalid": 1,
 			}, toolCalls(t, metrics))

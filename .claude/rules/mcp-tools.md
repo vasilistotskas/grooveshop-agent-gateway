@@ -41,9 +41,10 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
     mistakes: `Recorder.Refused` logs a refused call at warn, "tool call
     arguments refused", once, with `server`, the tool, the outcome
     `invalid` and the one problem the validator reports, as its
-    keyword and the failing schema's path (a missing or unexpected
-    property as the path's last segment, an identifier or "…"; never the
-    arguments or the values the SDK's text quotes), and counts it as
+    keyword and the failing schema's path (a missing property, the
+    schema's own, named as the path's last segment; an unexpected one,
+    named by the model, always "…"; never the arguments or the values
+    the SDK's text quotes), and counts it as
     `invalid`. It recognises the SDK's text (`validating "arguments": `),
     which a handler's own failure never opens with.
   - A POST to /mcp or /mcp/admin is read once by `mcptool.ReadBody`

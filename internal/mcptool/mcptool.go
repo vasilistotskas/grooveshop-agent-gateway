@@ -290,9 +290,10 @@ var quoted = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 // The log line is a warning, "tool call arguments refused", with
 // KeyServer, the tool, the outcome CodeInvalid and the one problem the
 // validator reports, as a refusal's problems are logged (problemsAttr):
-// its keyword and the schema's path, where a missing or an unexpected
-// property joins the path as its last segment. Never the arguments or
-// their values, which the validator quotes in the text.
+// its keyword and the schema's path, where a missing property joins the
+// path as its last segment by name and an unexpected one as "…"
+// (refusedProblems). Never the arguments or their values, which the
+// validator quotes in the text.
 func (r Recorder) Refused(ctx context.Context, tool, text string) bool {
 	rest, ok := strings.CutPrefix(text, sdkRefusal)
 	if !ok {
@@ -323,8 +324,10 @@ var keywordName = regexp.MustCompile(`^[A-Za-z]+$`)
 
 // refusedProblems is what a validator's refusal, less its schema path
 // (rest), says: the failing keyword at path. For the two that name
-// properties, required (the schema's own) and additionalProperties (the
-// model's), each property is a problem of its own, at path and its name.
+// properties, each property is a problem of its own, at path and its name:
+// required's are the schema's own, named; additionalProperties' are names
+// the model made up, which can carry anything (a customer's phone number is
+// all digits), so each is "…" whatever its shape.
 func refusedProblems(path, rest string) []Problem {
 	keyword, _, _ := strings.Cut(rest, ":")
 	switch {
@@ -339,7 +342,7 @@ func refusedProblems(path, rest string) []Problem {
 	var problems []Problem
 	for _, q := range quoted.FindAllString(rest, -1) {
 		name, err := strconv.Unquote(q)
-		if err != nil {
+		if err != nil || keyword == "additionalProperties" {
 			name = "…"
 		}
 		problems = append(problems,
@@ -355,9 +358,9 @@ const maxLoggedProblems = 10
 // loggedSegment is a path segment a log line may name: an identifier
 // (a node id, a settings key, a language, an index, a page id such as
 // "page:about"), never free text. A path can hold a key the model wrote (a
-// texts pointer, a settings key the schema does not know, an unexpected
-// property), and a segment that is not an identifier is logged as "…". No
-// identifier holds "@" or ".", so an email address is never one.
+// texts pointer, a settings key the schema does not know), and a segment
+// that is not an identifier is logged as "…". No identifier holds "@" or
+// ".", so an email address is never one.
 var loggedSegment = regexp.MustCompile(`^[A-Za-z0-9_:-]{1,64}$`)
 
 // problemsAttr names a refusal's problems in its log line, each as its
