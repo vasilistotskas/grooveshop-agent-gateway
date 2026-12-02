@@ -138,9 +138,9 @@ func (h *handlers) refuseStaticPart(
 				Message: fmt.Sprintf("%q is inside %q, a %q block this "+
 					"store does not offer", id, loc.parentID, parentType),
 			}},
-			Hint: fmt.Sprintf("remove or move %q as a whole, or ask the "+
-				"person to switch its feature on; nothing was saved",
-				loc.parentID),
+			Hint: fmt.Sprintf("remove %q as a whole with remove_section, "+
+				"or ask the person to switch its feature on; nothing was "+
+				"saved", loc.parentID),
 		}
 	}
 	slot := parent.staticSlot(loc.parentID, id)
