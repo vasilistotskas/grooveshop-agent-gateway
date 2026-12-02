@@ -339,7 +339,7 @@ func TestAChildOfABlockNotOfferedPointsAtItsParent(t *testing.T) {
 		assert.Contains(t, e.Problems[0].Message, "gone_1", c.tool)
 		assert.Contains(t, e.Hint, "gone_1", c.tool)
 		assert.Contains(t, e.Hint, "remove_section", c.tool)
-		assert.NotContains(t, e.Hint, "move_section", c.tool+": the parent cannot be moved")
+		assert.NotRegexp(t, `\bmove_section`, e.Hint, c.tool+": the parent cannot be moved")
 	}
 	assert.Zero(t, f.putCalls.Load())
 
