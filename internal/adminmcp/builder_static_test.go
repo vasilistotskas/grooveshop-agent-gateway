@@ -300,3 +300,51 @@ func TestAStaticPartIsHiddenNeverMovedOrRemoved(t *testing.T) {
 		assert.True(t, saved.Sections["show_1"].Blocks["show_1-primaryButton"].Disabled)
 	})
 }
+
+// A child of a block the store no longer offers may be one of its parts,
+// which the catalogue no longer names: moving or removing it alone is
+// refused, naming the parent, and the parent itself can still go.
+func TestAChildOfABlockNotOfferedPointsAtItsParent(t *testing.T) {
+	f := newBuilderFake(t)
+	f.docBody = []byte(`{
+		"key":"page:about","kind":"page","draftRevision":7,
+		"updatedAt":"2026-12-02T10:00:00Z","updatedBy":null,
+		"publishedVersion":null,"hasUnpublishedChanges":true,
+		"draft":{
+			"sections":{"gone_1":{"type":"gone_block@1","settings":{},
+				"blocks":{"faq_item_x":{"type":"faq_item@1","settings":{}}},
+				"blockOrder":["faq_item_x"]}},
+			"order":["gone_1"]
+		},
+		"i18n":{},
+		"draftCatalogueHash":"abc123"
+	}`)
+	session := connect(t, stack(f.serve(t), acme()))
+	args := map[string]any{"page": "page:about", "revision": 7}
+
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"remove_section", map[string]any{"id": "faq_item_x"}},
+		{"move_section", map[string]any{"id": "faq_item_x", "to": 0}},
+	} {
+		maps.Copy(c.args, args)
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: c.tool, Arguments: c.args})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		require.Len(t, e.Problems, 1, c.tool)
+		assert.Equal(t, "parent_not_offered", e.Problems[0].Code, c.tool)
+		assert.Contains(t, e.Problems[0].Message, "gone_1", c.tool)
+		assert.Contains(t, e.Hint, "gone_1", c.tool)
+		assert.Contains(t, e.Hint, "remove_section", c.tool)
+		assert.NotRegexp(t, `\bmove_section`, e.Hint, c.tool+": the parent cannot be moved")
+	}
+	assert.Zero(t, f.putCalls.Load())
+
+	callOK(t, session, "remove_section", map[string]any{
+		"page": "page:about", "revision": 7, "id": "gone_1"})
+	draft, _ := lastPut(t, f)
+	assert.Empty(t, draft.Order)
+}
