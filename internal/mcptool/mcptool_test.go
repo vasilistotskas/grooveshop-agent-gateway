@@ -333,3 +333,116 @@ func TestARefusalLogsItsProblemsCodesAndPaths(t *testing.T) {
 	assert.NotContains(t, raw, "secret words")
 	assert.NotContains(t, raw, argumentValue)
 }
+
+type lineIn struct {
+	Name string `json:"name"`
+	Qty  int    `json:"qty"`
+}
+
+type refusedIn struct {
+	Page  string            `json:"page"`
+	Lines []lineIn          `json:"lines,omitempty"`
+	Tags  map[string]string `json:"tags,omitempty"`
+}
+
+// refusedText is the text the SDK answers a call to a tool taking
+// refusedIn with, for arguments.
+func refusedText(t *testing.T, arguments map[string]any) string {
+	t.Helper()
+	session := serve(t, func(srv *mcp.Server) {
+		Add(srv, Recorder{Server: ServerChat,
+			Log: slog.New(slog.DiscardHandler)},
+			&mcp.Tool{Name: "add_lines", Annotations: ReadOnly("Add lines")},
+			func(context.Context, *mcp.CallToolRequest, refusedIn,
+			) (*mcp.CallToolResult, secretOut, error) {
+				return nil, secretOut{}, nil
+			})
+	})
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "add_lines", Arguments: arguments})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	return res.Content[0].(*mcp.TextContent).Text
+}
+
+// A call the SDK refuses for its arguments logs one warning with the
+// validator's keyword and the schema's path (a missing or an unexpected
+// property as the path's last segment, a key that is not an identifier as
+// "…"), and never a value the validator quoted; and it is counted as
+// invalid. The text is the SDK's own, so the test breaks when it changes.
+func TestRefusedLogsAndCountsAnSDKRefusal(t *testing.T) {
+	prose := "Καλώς ήρθατε στις εκπτώσεις"
+	for name, c := range map[string]struct {
+		arguments map[string]any
+		problems  []string
+	}{
+		"a missing property": {map[string]any{},
+			[]string{"required root/page"}},
+		"a value of the wrong type": {
+			map[string]any{"page": argumentValue, "lines": []any{
+				map[string]any{"name": "n", "qty": argumentValue}}},
+			[]string{"type /properties/lines/items/properties/qty"}},
+		"a value of the wrong type in a map": {
+			map[string]any{"page": "p",
+				"tags": map[string]any{prose: 1}},
+			[]string{"type /properties/tags/additionalProperties"}},
+		"an unexpected property": {
+			map[string]any{"page": "p", "text": argumentValue},
+			[]string{"additionalProperties root/text"}},
+		"an unexpected property that is prose": {
+			map[string]any{"page": "p", prose: argumentValue},
+			[]string{"additionalProperties root/…"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := refusedText(t, c.arguments)
+			out := &output{}
+			metrics := obs.NewMetrics()
+			rec := Recorder{Server: ServerBuilderAssistant,
+				Log: slog.New(slog.NewJSONHandler(out, nil)), Metrics: metrics}
+
+			require.True(t, rec.Refused(t.Context(), "add_lines", text))
+
+			raw, lines := out.lines(t)
+			require.Len(t, lines, 1)
+			assert.Equal(t, []string{"level", "msg", "outcome", "problems",
+				"server", "time", "tool"}, slices.Sorted(maps.Keys(lines[0])))
+			assert.Equal(t, "WARN", lines[0]["level"])
+			assert.Equal(t, "tool call arguments refused", lines[0]["msg"])
+			assert.Equal(t, ServerBuilderAssistant, lines[0]["server"])
+			assert.Equal(t, "add_lines", lines[0]["tool"])
+			assert.Equal(t, CodeInvalid, lines[0]["outcome"])
+			assert.Equal(t, c.problems, anyStrings(lines[0]["problems"]))
+			assert.NotContains(t, raw, argumentValue)
+			assert.NotContains(t, raw, prose)
+			assert.Equal(t, map[string]float64{
+				"builder_assistant add_lines invalid": 1,
+			}, toolCalls(t, metrics))
+		})
+	}
+}
+
+// What is not the SDK's refusal of arguments, a handler's own failure
+// included, is left to the handler's own line: nothing is logged or
+// counted twice.
+func TestRefusedLeavesAHandlersFailureAlone(t *testing.T) {
+	out := &output{}
+	metrics := obs.NewMetrics()
+	rec := Recorder{Server: ServerChat,
+		Log: slog.New(slog.NewJSONHandler(out, nil)), Metrics: metrics}
+	failure := (&ToolError{Code: CodeInvalid, Hint: "fix it"}).Error()
+
+	assert.False(t, rec.Refused(t.Context(), "add_lines", failure))
+	assert.False(t, rec.Refused(t.Context(), "add_lines", ""))
+
+	assert.Empty(t, out.buf.String())
+	assert.Empty(t, toolCalls(t, metrics))
+}
+
+// anyStrings is a decoded JSON array of strings.
+func anyStrings(v any) []string {
+	var out []string
+	for _, s := range v.([]any) {
+		out = append(out, s.(string))
+	}
+	return out
+}

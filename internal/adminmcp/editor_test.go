@@ -37,7 +37,9 @@ func editorBridge(
 	t.Helper()
 	ed := NewEditor(Deps{Django: dj, Log: quietLog(), Version: "test"})
 	ctx := tenant.NewContext(WithEditorTurn(t.Context(), turn), acme())
-	br, err := modelloop.Connect(ctx, ed.Server(mode), "test")
+	br, err := modelloop.Connect(ctx, ed.Server(mode), "test",
+		mcptool.Recorder{Server: mcptool.ServerBuilderAssistant,
+			Log: quietLog()})
 	require.NoError(t, err)
 	t.Cleanup(br.Close)
 	tools, err := br.Tools(ctx, func(string) bool { return true })

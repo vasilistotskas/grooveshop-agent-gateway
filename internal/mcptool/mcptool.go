@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -200,7 +201,9 @@ type Recorder struct {
 // gateway_tool_calls_total by server, tool and outcome, a store's own
 // code as OutcomeRefused. A call the SDK refuses before the handler, an
 // unknown tool or arguments that fail the input schema, is neither
-// logged nor counted.
+// logged nor counted here: on /mcp and /mcp/admin an outside agent could
+// flood the log with them. The chat's and the editor's assistant's own
+// bridge reports one it sees (Recorder.Refused).
 //
 // The SDK runs a handler on a goroutine of its own, which no recover
 // covers, so a panic would end the process. It is recovered here
@@ -265,6 +268,84 @@ func Add[In, Out any](
 		}
 		return res, out, err
 	})
+}
+
+// sdkRefusal opens the text of a call the SDK refused for its arguments
+// (mcp.AddTool: validating "arguments": ...). A handler's own failure is
+// a ToolError's JSON or its error's text, which never opens with it.
+const sdkRefusal = `validating "arguments": `
+
+// schemaStep is one step of the schema path the SDK's refusal names, the
+// failing schema's location: "validating /properties/items/items: ".
+var schemaStep = regexp.MustCompile(`^validating (\S+): `)
+
+// quoted is one %q-quoted name in a refusal's text.
+var quoted = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// Refused logs and counts a call the SDK refused for its arguments, from
+// the text it answered, and reports whether text was one. The chat's and
+// the editor's assistant's bridge calls it for each call it makes: an
+// outside agent's refused call on /mcp stays unlogged (Add).
+//
+// The log line is a warning, "tool call arguments refused", with
+// KeyServer, the tool, the outcome CodeInvalid and the one problem the
+// validator reports, as a refusal's problems are logged (problemsAttr):
+// its keyword and the schema's path, where a missing or an unexpected
+// property joins the path as its last segment. Never the arguments or
+// their values, which the validator quotes in the text.
+func (r Recorder) Refused(ctx context.Context, tool, text string) bool {
+	rest, ok := strings.CutPrefix(text, sdkRefusal)
+	if !ok {
+		return false
+	}
+	path := ""
+	for {
+		step := schemaStep.FindStringSubmatch(rest)
+		if step == nil {
+			break
+		}
+		path, rest = step[1], rest[len(step[0]):]
+	}
+	r.Log.LogAttrs(ctx, slog.LevelWarn, "tool call arguments refused",
+		slog.String(KeyServer, r.Server),
+		slog.String("tool", tool),
+		slog.String("outcome", CodeInvalid),
+		problemsAttr(refusedProblems(path, rest)))
+	if r.Metrics != nil {
+		r.Metrics.ToolCalls.WithLabelValues(
+			r.Server, tool, counted(CodeInvalid)).Inc()
+	}
+	return true
+}
+
+// keywordName is a JSON Schema keyword as the validator names a refusal's.
+var keywordName = regexp.MustCompile(`^[A-Za-z]+$`)
+
+// refusedProblems is what a validator's refusal, less its schema path
+// (rest), says: the failing keyword at path. For the two that name
+// properties, required (the schema's own) and additionalProperties (the
+// model's), each property is a problem of its own, at path and its name.
+func refusedProblems(path, rest string) []Problem {
+	keyword, _, _ := strings.Cut(rest, ":")
+	switch {
+	case strings.HasPrefix(rest, "unexpected additional properties "):
+		keyword = "additionalProperties"
+	case !keywordName.MatchString(keyword):
+		keyword = "other"
+	}
+	if keyword != "required" && keyword != "additionalProperties" {
+		return []Problem{{Path: path, Code: keyword}}
+	}
+	var problems []Problem
+	for _, q := range quoted.FindAllString(rest, -1) {
+		name, err := strconv.Unquote(q)
+		if err != nil {
+			name = "…"
+		}
+		problems = append(problems,
+			Problem{Path: path + "/" + name, Code: keyword})
+	}
+	return problems
 }
 
 // maxLoggedProblems bounds how many of a refusal's problems its log line
