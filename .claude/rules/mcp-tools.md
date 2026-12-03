@@ -195,8 +195,11 @@ itself), `TestChatServerListsNoToolThatNeedsMeta`.
 
 Agent discovery is the gateway's alone: `/.well-known/ard.json` and
 `/.well-known/ai-catalog.json` are both cut from one entry
-(`mcpsrv.storeEntry`), so they cannot drift from each other or from
-the Server Card. `identifier` is `urn:air:<primary domain in
+(`mcpsrv.storeEntry`), so they cannot drift from each other. The
+Server Card is built apart (`ServerCardHandler`) and lists no tools;
+the entry takes its name, title and description from the same identity
+(`mcpsrv.IdentityFor`), and `TestARDEntryNamesWhatTheServerCardReports`
+holds the two to it. `identifier` is `urn:air:<primary domain in
 ASCII>:mcp:store`, and the entry and the Server Card's endpoint name
 the primary domain too, because a client refuses to link an account on
 a host other than the resource the OAuth metadata names; `capabilities` come from the same `toolset` that

@@ -169,14 +169,15 @@ one for an area before changing it, and always from elsewhere.
 - **Links into the storefront** are built in `internal/storefront`, never
   with a `"https://" + domain + path` literal
   (`.claude/rules/storefront-links.md`).
-- Redis keys: `ag:{schema}:…`. Each family carries a version, bumped
-  when its shape or the way pods write it changes, and its rules live
-  with its code: the tenant cache `ag:tenant:<version>:{host}`
-  (`.claude/rules/tenant.md`, "Cache key version"), a checkout session
-  `ag:{schema}:cs:<version>:{id}` (`.claude/rules/checkout.md`,
-  "Session key version"). A store's UCP signing key is
-  `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed (see
-  `.claude/rules/ucp.md`): no Redis key holds a secret in clear.
+- Redis keys: `ag:{schema}:…`. A family whose records a pod of
+  another release could misread carries a version in its key, bumped
+  when its shape or the way pods write it changes; the rule for its
+  code says which and why, as for the tenant cache
+  `ag:tenant:<version>:{host}` (`.claude/rules/tenant.md`, "Cache key
+  version") and a checkout session `ag:{schema}:cs:<version>:{id}`
+  (`.claude/rules/checkout.md`, "Session key version"). A store's UCP
+  signing key is `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed
+  (see `.claude/rules/ucp.md`): no Redis key holds a secret in clear.
   The gateway's Redis is its own instance, `redis-gateway` (database 0),
   shared with no other service, with `maxmemory-policy noeviction` and AOF persistence (the
   infrastructure repository's manifests): a record without a TTL (the
@@ -247,10 +248,11 @@ not serve. The rule and how to split a change are in
   page in `locale` (absent: the build default);
   `.well-known/oauth-protected-resource[/mcp]` names the Django API as
   the OAuth authorization server (allauth.idp: auth-code + PKCE + DCR).
-- Agent discovery (`/.well-known/ard.json`,
-  `/.well-known/ai-catalog.json`, the Server Card) is the gateway's
-  alone, all cut from one entry (`mcpsrv.storeEntry`):
-  `.claude/rules/mcp-tools.md`, "Agent discovery".
+- Agent discovery is the gateway's alone: `/.well-known/ard.json` and
+  `/.well-known/ai-catalog.json` are cut from one entry
+  (`mcpsrv.storeEntry`), which names the store as the Server Card does
+  (`mcpsrv.IdentityFor`): `.claude/rules/mcp-tools.md`, "Agent
+  discovery".
 - Nuxt chat widget (`app/composables/useShopChat.ts`) reads the `/chat`
   SSE events; the request, events, locale, `turnId`, `cartToken`,
   `attribution` and `products` rules are in
