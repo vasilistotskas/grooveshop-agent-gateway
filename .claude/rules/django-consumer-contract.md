@@ -138,3 +138,16 @@ release that drops, loosens or retypes one of those properties.
     /c/django-consumer.openapi.json \
     https://raw.githubusercontent.com/vasilistotskas/grooveshop-django-api/<tag>/schema.yml
   ```
+
+## How to add a Django call
+
+Each step names the guard that fails when it is skipped.
+
+**A Django call** (`internal/django`): a `Client` method through
+`c.get` or `c.send`, a minimal camelCase DTO decoding money as
+`json.Number`, a recorded response under `testdata/fixtures/django/`
+with its decode test, the call in the contract's registry, and the
+contract regenerated (`go test ./internal/django -run
+TestDjangoConsumerContract -update`). Guards:
+`TestDjangoContractCoversEveryCall`, `TestDjangoConsumerContract`, the
+API contract workflow.

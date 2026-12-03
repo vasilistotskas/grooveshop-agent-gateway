@@ -173,3 +173,27 @@ Loads when working on the staff server. It must not import
   Django write route (`TestNoEditorToolReachesADjangoWriteRoute`,
   `TestTheEditorWritesOnlyInsideTheSelection`). A 404 there is not
   checked against `/agent/staff/me`: the editor has no access switch.
+
+## How to add a staff tool
+
+Each step names the guard that fails when it is skipped.
+
+**A staff tool** (`internal/adminmcp/server.go`): `mcptool.Add` with
+`mcptool.ReadOnly`, called through `handlers.call` with its read scope
+(refused before Django is asked), against a route under
+`/api/v1/agent/staff/*` or `/api/v1/builder/*`; customer-written text,
+page copy, link labels and media alt text come back `mcptool.Untrusted`.
+**A draft-writing builder tool** (approved by the owner, 2026-11-26):
+`mcptool.Adds` or `mcptool.Changes`, gated on `ScopeBuilderWrite`,
+validating against the store's `GET /builder/catalogue` schema before
+sending `If-Match` with the caller's revision (never retrying 409, never
+calling a publish/schedule/delete route). Any other write tool needs the
+owner's approval first. Guards: `TestEveryToolReadsOrWritesADraft`,
+`TestNoToolReachesARouteThatPublishes`,
+`TestEveryWriteSendsTheRevisionItWasGiven`,
+`TestARevisionConflictIsReportedAndNotRetried`,
+`TestSettingsAreCheckedAgainstTheBlockSchemaFirst`,
+`TestAScopeNotGrantedIsRefusedWithoutAskingTheStore`,
+`TestCustomerTextComesBackMarkedUntrusted`,
+`TestBuilderTextComesBackMarkedUntrusted`, the admin
+`TestToolOutputsListNothingAsEmptyArrays`.

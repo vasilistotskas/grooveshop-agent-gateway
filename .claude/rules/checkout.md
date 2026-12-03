@@ -577,3 +577,23 @@ Loads when working on a checkout session on either surface, its completion, its 
     and leaves nothing stored. Both say an order may exist and to
     check with the shopper before starting another checkout or cart:
     never only "start a new one".
+
+## Session key version
+
+A checkout session is `ag:{schema}:cs:v8:{id}`, its lock that plus
+`:lock`, the order it placed that plus `:order`. The version is of how
+sessions are written, not only of their shape: bump it whenever an older pod writing the key its own way could
+undo what a newer one relies on (v1 pods wrote sessions unconditionally;
+v2 pods saved one without keeping its cart's record alive; v3 pods
+know nothing of the platform that signed a session's creation, and
+their save drops it; v4 pods know nothing of the expiry a session
+published, and their save drops it; v5 pods know nothing of the total
+a session showed, which its order is placed at; v6 pods send an order
+without its checkout's id, so a resume of their session would order
+again; v7 pods know nothing of the cart digest a session showed, a
+delivery's address line 2 or a pickup point without an address, and
+their save drops them),
+so the two never share a session; a session under an older key is not
+found. `TestSessionKeyIsVersioned` pins it. The session that holds a
+cart is named in `ag:{schema}:checkoutcart:{cartId}` (`cartKey`), a
+family of its own: every key under `cs:` belongs to one session.
