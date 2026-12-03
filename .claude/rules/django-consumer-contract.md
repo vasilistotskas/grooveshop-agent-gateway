@@ -150,4 +150,4 @@ with its decode test, the call in the contract's registry, and the
 contract regenerated (`go test ./internal/django -run
 TestDjangoConsumerContract -update`). Guards:
 `TestDjangoContractCoversEveryCall`, `TestDjangoConsumerContract`, the
-API contract workflow. `.claude/rules/django-consumer-contract.md`.
+API contract workflow.

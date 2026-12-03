@@ -581,8 +581,8 @@ Loads when working on a checkout session on either surface, its completion, its 
 ## Session key version
 
 A checkout session is `ag:{schema}:cs:v8:{id}`, its lock that plus
-`:lock`, the order it placed that plus `:order`. The version is of how sessions are written, not only of their
-shape: bump it whenever an older pod writing the key its own way could
+`:lock`, the order it placed that plus `:order`. The version is of how
+sessions are written, not only of their shape: bump it whenever an older pod writing the key its own way could
 undo what a newer one relies on (v1 pods wrote sessions unconditionally;
 v2 pods saved one without keeping its cart's record alive; v3 pods
 know nothing of the platform that signed a session's creation, and

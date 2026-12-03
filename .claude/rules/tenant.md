@@ -82,7 +82,7 @@ Loads when working on the resolver, its caches or the tenant middleware. The cod
 
 ## Cache key version
 
-The tenant cache `ag:tenant:<version>:{host}`,
+The tenant cache `ag:tenant:<version>:{host}` is
 versioned with the cached `TenantConfig` shape: bump `redisKeyVersion`
 (`internal/tenant/resolver.go`) when a field is added, or entries an
 older pod wrote decode it as its zero value.
@@ -106,4 +106,4 @@ regenerated, then `redisKeyVersion` bumped with the golden in
 the gateway's authenticated call is `contract:"undocumented"` and is
 cleared from the shared Redis entry. Guards:
 `TestCachedShapeMatchesKeyVersion`,
-`TestPublicConfigClearsEveryUndocumentedField`. `.claude/rules/tenant.md`.
+`TestPublicConfigClearsEveryUndocumentedField`.

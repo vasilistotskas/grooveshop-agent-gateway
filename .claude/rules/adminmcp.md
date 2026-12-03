@@ -196,4 +196,4 @@ owner's approval first. Guards: `TestEveryToolReadsOrWritesADraft`,
 `TestAScopeNotGrantedIsRefusedWithoutAskingTheStore`,
 `TestCustomerTextComesBackMarkedUntrusted`,
 `TestBuilderTextComesBackMarkedUntrusted`, the admin
-`TestToolOutputsListNothingAsEmptyArrays`. `.claude/rules/adminmcp.md`.
+`TestToolOutputsListNothingAsEmptyArrays`.

@@ -189,7 +189,7 @@ registers it, and its output lists nothing as `[]`. Guards:
 `TestToolOutputsListNothingAsEmptyArrays`,
 `TestARDCapabilitiesAreTheRegisteredTools` (discovery advertises it by
 itself), `TestChatServerListsNoToolThatNeedsMeta`.
-`.claude/rules/store-features.md`, `.claude/rules/mcp-tools.md`.
+`.claude/rules/store-features.md`.
 
 ## Agent discovery
 
