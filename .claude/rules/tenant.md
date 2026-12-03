@@ -79,3 +79,31 @@ Loads when working on the resolver, its caches or the tenant middleware. The cod
   - **Stale config.** A stale config carries no credentials and still
     has no age bound. A stale answer never replaces an entry another
     flight made live meanwhile.
+
+## Cache key version
+
+The tenant cache `ag:tenant:<version>:{host}`,
+versioned with the cached `TenantConfig` shape: bump `redisKeyVersion`
+(`internal/tenant/resolver.go`) when a field is added, or entries an
+older pod wrote decode it as its zero value.
+`TestCachedShapeMatchesKeyVersion` pins the shape (a golden in
+`internal/tenant/cacheguard_test.go`) to that version: a changed shape
+fails until the golden is updated, which prompts the bump, and the
+golden's diff shows a shape change in review. A field Django leaves out
+of its schema (`contract:"undocumented"`) is one it sends only to the
+gateway's authenticated call, and none of those is written to the shared
+Redis entry: `publicConfig` clears each, and
+`TestPublicConfigClearsEveryUndocumentedField` finds them by reflection.
+
+## How to add a per-tenant config field
+
+Each step names the guard that fails when it is skipped.
+
+**A per-tenant config field** (`django.TenantConfig`, from
+`tenant/resolve`, never env): the field and its fixture, the contract
+regenerated, then `redisKeyVersion` bumped with the golden in
+`internal/tenant/cacheguard_test.go`. A credential Django sends only to
+the gateway's authenticated call is `contract:"undocumented"` and is
+cleared from the shared Redis entry. Guards:
+`TestCachedShapeMatchesKeyVersion`,
+`TestPublicConfigClearsEveryUndocumentedField`. `.claude/rules/tenant.md`.

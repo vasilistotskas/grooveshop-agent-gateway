@@ -125,8 +125,9 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/integration`, `internal/realstack` | Docker-backed tests; the gateway image against a real Django | |
 | `testdata/fixtures/django/` | Recorded upstream responses for the DTO decode tests. They are hand-recorded, so they prove decoding, not that Django still sends a field: that is the consumer contract's job (below) | `django-consumer-contract.md` |
 
-Rules live in `.claude/rules/` and load when a file their `paths:` names
-is read; read the one for an area before changing it from elsewhere.
+Rules live in `.claude/rules/`. Claude Code loads one when a file its
+`paths:` names is read; other agents do not load them at all. Read the
+one for an area before changing it, and always from elsewhere.
 
 ## Conventions
 
@@ -168,38 +169,14 @@ is read; read the one for an area before changing it from elsewhere.
 - **Links into the storefront** are built in `internal/storefront`, never
   with a `"https://" + domain + path` literal
   (`.claude/rules/storefront-links.md`).
-- Redis keys: `ag:{schema}:…`; tenant cache `ag:tenant:<version>:{host}`,
-  versioned with the cached `TenantConfig` shape: bump `redisKeyVersion`
-  (`internal/tenant/resolver.go`) when a field is added, or entries an
-  older pod wrote decode it as its zero value.
-  `TestCachedShapeMatchesKeyVersion` pins the shape (a golden in
-  `internal/tenant/cacheguard_test.go`) to that version: a changed shape
-  fails until the golden is updated, which prompts the bump, and the
-  golden's diff shows a shape change in review. A field Django leaves out
-  of its schema (`contract:"undocumented"`) is one it sends only to the
-  gateway's authenticated call, and none of those is written to the shared
-  Redis entry: `publicConfig` clears each, and
-  `TestPublicConfigClearsEveryUndocumentedField` finds them by reflection.
-  A checkout session is `ag:{schema}:cs:v8:{id}`, its lock that plus
-  `:lock`, the order it placed that plus `:order`. The version is of how sessions are written, not only of their
-  shape: bump it whenever an older pod writing the key its own way could
-  undo what a newer one relies on (v1 pods wrote sessions unconditionally;
-  v2 pods saved one without keeping its cart's record alive; v3 pods
-  know nothing of the platform that signed a session's creation, and
-  their save drops it; v4 pods know nothing of the expiry a session
-  published, and their save drops it; v5 pods know nothing of the total
-  a session showed, which its order is placed at; v6 pods send an order
-  without its checkout's id, so a resume of their session would order
-  again; v7 pods know nothing of the cart digest a session showed, a
-  delivery's address line 2 or a pickup point without an address, and
-  their save drops them),
-  so the two never share a session; a session under an older key is not
-  found. `TestSessionKeyIsVersioned` pins it. The session that holds a
-  cart is named in `ag:{schema}:checkoutcart:{cartId}` (`cartKey`), a
-  family of its own: every key under `cs:` belongs to one session.
-  A store's UCP signing key is `ag:{schema}:ucp:signing_key:es256:aes256gcm`,
-  sealed (see `.claude/rules/ucp.md`): no Redis key holds a secret in
-  clear.
+- Redis keys: `ag:{schema}:…`. Each family carries a version, bumped
+  when its shape or the way pods write it changes, and its rules live
+  with its code: the tenant cache `ag:tenant:<version>:{host}`
+  (`.claude/rules/tenant.md`, "Cache key version"), a checkout session
+  `ag:{schema}:cs:<version>:{id}` (`.claude/rules/checkout.md`,
+  "Session key version"). A store's UCP signing key is
+  `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed (see
+  `.claude/rules/ucp.md`): no Redis key holds a secret in clear.
   The gateway's Redis is its own instance, `redis-gateway` (database 0),
   shared with no other service, with `maxmemory-policy noeviction` and AOF persistence (the
   infrastructure repository's manifests): a record without a TTL (the
@@ -225,54 +202,18 @@ is read; read the one for an area before changing it from elsewhere.
 
 ## How to add
 
-Each step names the guard that fails when it is skipped.
+Each recipe lives in the rule for its area and names the guard that
+fails when a step is skipped:
 
-- **A tool gated on a store feature** (`internal/mcpsrv/server.go`): a
-  `tool` in the toolset, wrapped in `onlyWith(<feature>On, …)`, with its
-  surface trait (`chatOnly`, `mcpOnly`, `account`) and an annotation from
-  `mcptool` (`ReadOnly`, `Adds`, `Replaces`, `Changes`); `mcptool.Add`
-  registers it, and its output lists nothing as `[]`. Guards:
-  `TestEveryToolIsAnnotatedAndTheListCacheable`,
-  `TestStoreIsServedOnlyTheToolsOfItsFeatures`,
-  `TestToolOutputsListNothingAsEmptyArrays`,
-  `TestARDCapabilitiesAreTheRegisteredTools` (discovery advertises it by
-  itself), `TestChatServerListsNoToolThatNeedsMeta`.
-  `.claude/rules/store-features.md`, `.claude/rules/mcp-tools.md`.
-- **A Django call** (`internal/django`): a `Client` method through
-  `c.get` or `c.send`, a minimal camelCase DTO decoding money as
-  `json.Number`, a recorded response under `testdata/fixtures/django/`
-  with its decode test, the call in the contract's registry, and the
-  contract regenerated (`go test ./internal/django -run
-  TestDjangoConsumerContract -update`). Guards:
-  `TestDjangoContractCoversEveryCall`, `TestDjangoConsumerContract`, the
-  API contract workflow. `.claude/rules/django-consumer-contract.md`.
-- **A per-tenant config field** (`django.TenantConfig`, from
-  `tenant/resolve`, never env): the field and its fixture, the contract
-  regenerated, then `redisKeyVersion` bumped with the golden in
-  `internal/tenant/cacheguard_test.go`. A credential Django sends only to
-  the gateway's authenticated call is `contract:"undocumented"` and is
-  cleared from the shared Redis entry. Guards:
-  `TestCachedShapeMatchesKeyVersion`,
-  `TestPublicConfigClearsEveryUndocumentedField`. `.claude/rules/tenant.md`.
-- **A staff tool** (`internal/adminmcp/server.go`): `mcptool.Add` with
-  `mcptool.ReadOnly`, called through `handlers.call` with its read scope
-  (refused before Django is asked), against a route under
-  `/api/v1/agent/staff/*` or `/api/v1/builder/*`; customer-written text,
-  page copy, link labels and media alt text come back `mcptool.Untrusted`.
-  **A draft-writing builder tool** (approved by the owner, 2026-11-26):
-  `mcptool.Adds` or `mcptool.Changes`, gated on `ScopeBuilderWrite`,
-  validating against the store's `GET /builder/catalogue` schema before
-  sending `If-Match` with the caller's revision (never retrying 409, never
-  calling a publish/schedule/delete route). Any other write tool needs the
-  owner's approval first. Guards: `TestEveryToolReadsOrWritesADraft`,
-  `TestNoToolReachesARouteThatPublishes`,
-  `TestEveryWriteSendsTheRevisionItWasGiven`,
-  `TestARevisionConflictIsReportedAndNotRetried`,
-  `TestSettingsAreCheckedAgainstTheBlockSchemaFirst`,
-  `TestAScopeNotGrantedIsRefusedWithoutAskingTheStore`,
-  `TestCustomerTextComesBackMarkedUntrusted`,
-  `TestBuilderTextComesBackMarkedUntrusted`, the admin
-  `TestToolOutputsListNothingAsEmptyArrays`. `.claude/rules/adminmcp.md`.
+- A tool gated on a store feature: `.claude/rules/mcp-tools.md`, "How to
+  add a tool".
+- A Django call: `.claude/rules/django-consumer-contract.md`, "How to add
+  a Django call".
+- A per-tenant config field: `.claude/rules/tenant.md`, "How to add a
+  per-tenant config field".
+- A staff tool or a draft-writing builder tool:
+  `.claude/rules/adminmcp.md`, "How to add a staff tool". Any other
+  write tool needs the owner's approval first.
 
 ## Django consumer contract
 
@@ -306,18 +247,10 @@ not serve. The rule and how to split a change are in
   page in `locale` (absent: the build default);
   `.well-known/oauth-protected-resource[/mcp]` names the Django API as
   the OAuth authorization server (allauth.idp: auth-code + PKCE + DCR).
-- Agent discovery is the gateway's alone: `/.well-known/ard.json` and
-  `/.well-known/ai-catalog.json` are both cut from one entry
-  (`mcpsrv.storeEntry`), so they cannot drift from each other or from
-  the Server Card. `identifier` is `urn:air:<primary domain in
-  ASCII>:mcp:store`, and the entry and the Server Card's endpoint name
-  the primary domain too, because a client refuses to link an account on
-  a host other than the resource the OAuth metadata names; `capabilities` come from the same `toolset` that
-  `NewServer` registers for the store's features (`toolNamesFor`), so a
-  new tool is advertised automatically and a switched-off one is not;
-  `representativeQueries` sit beside the tool definitions. Both share
-  `/mcp`'s agent-commerce gate (a store without it gets the same 404),
-  and the Server Card's CORS, ETag and cache headers.
+- Agent discovery (`/.well-known/ard.json`,
+  `/.well-known/ai-catalog.json`, the Server Card) is the gateway's
+  alone, all cut from one entry (`mcpsrv.storeEntry`):
+  `.claude/rules/mcp-tools.md`, "Agent discovery".
 - Nuxt chat widget (`app/composables/useShopChat.ts`) reads the `/chat`
   SSE events; the request, events, locale, `turnId`, `cartToken`,
   `attribution` and `products` rules are in

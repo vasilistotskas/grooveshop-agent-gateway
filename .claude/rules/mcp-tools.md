@@ -174,3 +174,34 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   shared one or the caller's share) is its retryable `-32000`, with
   `retry_after` the seconds until that budget has a token again
   (`ucp.DiscoveryRetryAfter`, `mcpsrv.negotiate`).
+
+## How to add a tool
+
+Each step names the guard that fails when it is skipped.
+
+**A tool gated on a store feature** (`internal/mcpsrv/server.go`): a
+`tool` in the toolset, wrapped in `onlyWith(<feature>On, …)`, with its
+surface trait (`chatOnly`, `mcpOnly`, `account`) and an annotation from
+`mcptool` (`ReadOnly`, `Adds`, `Replaces`, `Changes`); `mcptool.Add`
+registers it, and its output lists nothing as `[]`. Guards:
+`TestEveryToolIsAnnotatedAndTheListCacheable`,
+`TestStoreIsServedOnlyTheToolsOfItsFeatures`,
+`TestToolOutputsListNothingAsEmptyArrays`,
+`TestARDCapabilitiesAreTheRegisteredTools` (discovery advertises it by
+itself), `TestChatServerListsNoToolThatNeedsMeta`.
+`.claude/rules/store-features.md`, `.claude/rules/mcp-tools.md`.
+
+## Agent discovery
+
+Agent discovery is the gateway's alone: `/.well-known/ard.json` and
+`/.well-known/ai-catalog.json` are both cut from one entry
+(`mcpsrv.storeEntry`), so they cannot drift from each other or from
+the Server Card. `identifier` is `urn:air:<primary domain in
+ASCII>:mcp:store`, and the entry and the Server Card's endpoint name
+the primary domain too, because a client refuses to link an account on
+a host other than the resource the OAuth metadata names; `capabilities` come from the same `toolset` that
+`NewServer` registers for the store's features (`toolNamesFor`), so a
+new tool is advertised automatically and a switched-off one is not;
+`representativeQueries` sit beside the tool definitions. Both share
+`/mcp`'s agent-commerce gate (a store without it gets the same 404),
+and the Server Card's CORS, ETag and cache headers.
