@@ -86,7 +86,7 @@ func RequireLinkedAccount(next http.Handler) http.Handler {
 }
 
 // sdkMaxDepth is the nesting the MCP SDK reads a JSON body to:
-// defaultMaxDepth in go-sdk v1.8.0 internal/json/json.go, which its
+// defaultMaxDepth in go-sdk's internal/json/json.go, which its
 // Unmarshal checks (checkMaxDepth) before it decodes anything.
 // TestTheChallengeReaderAppliesTheSDKsNestingBound keeps the two equal.
 const sdkMaxDepth = 1000
