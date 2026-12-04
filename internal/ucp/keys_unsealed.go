@@ -153,8 +153,7 @@ func (k *Keys) SealUnsealed(
 ) (SealReport, error) {
 	report := SealReport{Conflicts: map[string]string{}}
 	iter := k.rdb.Scan(ctx, 0, "ag:*"+unsealedKeySuffix, 1000).Iterator()
-	for iter.Next(ctx) {
-		name := iter.Val()
+	for name := range iter.Vals(ctx) {
 		schema := strings.TrimSuffix(strings.TrimPrefix(name, "ag:"),
 			unsealedKeySuffix)
 		if schema == "" {
