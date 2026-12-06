@@ -2462,7 +2462,8 @@ func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
 		e := toolError(t, res)
 		assert.Equal(t, mcptool.CodeInvalid, e.Code)
 		assert.Equal(t, "q cannot contain an email address or phone number.", e.Detail)
-		assert.Contains(t, e.Hint, `"q"`)
+		assert.Contains(t, e.Hint, `"query"`)
+		assert.NotContains(t, e.Hint, `"q"`)
 	})
 
 	t.Run("404 on review_summary reports product not found", func(t *testing.T) {

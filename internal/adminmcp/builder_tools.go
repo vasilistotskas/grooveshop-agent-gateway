@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -716,6 +717,22 @@ func (h *handlers) getBrandGuide(
 	}, nil
 }
 
+// brainToolParams maps the query parameters Django's brain routes name in a
+// refusal to the tool arguments that set them, so the hint names an
+// argument the model can correct.
+var brainToolParams = map[string]string{"q": "query"}
+
+// asToolParam renames the refused parameter of Django's error to the tool
+// argument names maps it to; other errors and names pass unchanged.
+func asToolParam(err error, names map[string]string) error {
+	if apiErr, ok := errors.AsType[*django.APIError](err); ok {
+		if name, ok := names[apiErr.Param]; ok {
+			apiErr.Param = name
+		}
+	}
+	return err
+}
+
 type SearchStoreIn struct {
 	Query string   `json:"query" jsonschema:"text to search in the store's products, blog posts, pages and content pages (at most 200 characters)"`
 	Kinds []string `json:"kinds,omitempty" jsonschema:"optional filter: product, blogPost, page, contentPage"`
@@ -751,8 +768,8 @@ func (h *handlers) searchStore(
 	res, err := p.BuilderBrainSearch(
 		ctx, in.Query, strings.Join(in.Kinds, ","), lang, in.Limit)
 	if err != nil {
-		return nil, SearchStoreOut{}, h.upstreamErr(ctx, err,
-			"store search not available")
+		return nil, SearchStoreOut{}, h.upstreamErr(ctx,
+			asToolParam(err, brainToolParams), "store search not available")
 	}
 	kinds := append(make([]string, 0, len(res.Kinds)), res.Kinds...)
 	results := make([]SearchStoreHitOut, 0, len(res.Results))
@@ -808,7 +825,8 @@ func (h *handlers) reviewSummary(
 	}
 	res, err := p.BuilderBrainReviews(ctx, in.Product, in.Query, in.Locale)
 	if err != nil {
-		return nil, ReviewSummaryOut{}, h.upstreamErr(ctx, err,
+		return nil, ReviewSummaryOut{}, h.upstreamErr(ctx,
+			asToolParam(err, brainToolParams),
 			"product not found or not visible in the store")
 	}
 	dist := res.Distribution
