@@ -325,7 +325,7 @@ var djangoContract = []contractCall{
 		out: reflect.TypeFor[BuilderBrandGuide](),
 		names: map[string]string{
 			"BuilderBrandGuide":         "BrandGuide",
-			"BuilderBrandGuideLanguage": "BrandGuideLanguage",
+			"BuilderBrandGuideLanguage": "BrandGuideLanguageEntry",
 		},
 	},
 	{

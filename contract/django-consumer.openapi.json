@@ -315,7 +315,7 @@
           },
           "languages": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/BrandGuideLanguage"
+              "$ref": "#/components/schemas/BrandGuideLanguageEntry"
             },
             "type": "object"
           },
@@ -344,7 +344,7 @@
         ],
         "type": "object"
       },
-      "BrandGuideLanguage": {
+      "BrandGuideLanguageEntry": {
         "properties": {
           "about": {
             "type": "string"
