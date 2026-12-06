@@ -483,13 +483,12 @@ func (c *Client) BuilderStaffSession(
 }
 
 // BuilderBrandGuideLanguage is one language's writing guidance from
-// GET /builder/brand-guide. Django's schema leaves each property optional
-// (defaulting to empty), and readers treat the zero value as not set.
+// GET /builder/brand-guide; readers treat the zero value as not set.
 type BuilderBrandGuideLanguage struct {
-	About    string   `json:"about" contract:"optional"`
-	Tone     string   `json:"tone" contract:"optional"`
-	Avoid    string   `json:"avoid" contract:"optional"`
-	Examples []string `json:"examples" contract:"optional"`
+	About    string   `json:"about"`
+	Tone     string   `json:"tone"`
+	Avoid    string   `json:"avoid"`
+	Examples []string `json:"examples"`
 }
 
 // BuilderBrandGuide is the store's brand guide from GET /builder/brand-guide.

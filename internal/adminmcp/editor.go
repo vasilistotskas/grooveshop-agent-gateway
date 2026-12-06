@@ -42,7 +42,7 @@ const maxIdeas = 3
 var (
 	editorReads = []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media", "get_brand_guide",
+		"find_media",
 	}
 	editorWrites = []string{
 		"add_section", "update_section", "move_section", "remove_section",
@@ -271,6 +271,13 @@ func (editorSurface) accessGated() bool { return false }
 
 // draftView: the editor shows its own canvas; its server serves no view.
 func (editorSurface) draftView() mcp.Meta { return nil }
+
+// brandGuideCue: the editor's assistant already receives the brand guide in
+// its system prompt and is not offered get_brand_guide.
+func (editorSurface) brandGuideCue() string {
+	return "follow the STORE BRAND GUIDE in the instructions for the " +
+		"store's voice and protected terms"
+}
 
 // editorPages are the assistant's: the catalogue, link targets and media
 // come from the store with the editor's session, and the edited document

@@ -121,6 +121,11 @@ type surface interface {
 	// client runs MCP Apps; one that does not ignores it); nil on a
 	// surface that serves no view, the editor's.
 	draftView() mcp.Meta
+	// brandGuideCue tells the model where to get the store's brand guide
+	// in shared tool descriptions: /mcp/admin tells it to call
+	// get_brand_guide; the editor's assistant already has the STORE BRAND
+	// GUIDE in its instructions.
+	brandGuideCue() string
 }
 
 // adminSurface is /mcp/admin: the AI app's bearer, verified by
@@ -144,3 +149,8 @@ func (adminSurface) accessGated() bool { return true }
 // draftView: an AI app on /mcp/admin may be an MCP Apps host
 // (draft_view.go).
 func (adminSurface) draftView() mcp.Meta { return draftViewTool }
+
+func (adminSurface) brandGuideCue() string {
+	return "call get_brand_guide first to follow the store's voice and " +
+		"protected terms"
+}
