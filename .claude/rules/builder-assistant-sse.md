@@ -147,8 +147,8 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   call ended (`modelloop.Unanswered`).
 - The tools are `/mcp/admin`'s page tools on the turn's copy
   (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
-  `list_blocks`, `get_block`, `find_link_targets`, `find_media`,
-  `get_brand_guide`, and in `change` mode the draft writes (`add_section` holds each list to the
+  `list_blocks`, `get_block`, `find_link_targets`, `find_media` (the brand
+  guide comes in the system prompt, not as a tool), and in `change` mode the draft writes (`add_section` holds each list to the
   catalogue's limits: a block's `maxBlocks`, the store's
   `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode
   `offer_ideas`, whose every text comes in every language the store
@@ -168,8 +168,8 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   `εσείς` vs `εσύ` for Greek; protected `neverTranslate` terms; and for each
   language in `servedLanguages` with guidance, `about`, `tone`, `avoid` and
   `examples`, never truncated, marked as store-authored data governing
-  wording and style only and never overriding tool rules — omitted entirely
-  when `revision` is 0 or nothing is filled in served languages); every
+  wording and style only and never overriding tool rules — omitted only
+  when `revision` is 0); every
   store text in the base
   and each language the store serves (`get_page`'s `languages`), the others
   (`optionalLanguages`) left out unless asked for; only what was asked,

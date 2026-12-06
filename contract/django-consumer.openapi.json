@@ -362,6 +362,12 @@
             "type": "string"
           }
         },
+        "required": [
+          "about",
+          "avoid",
+          "examples",
+          "tone"
+        ],
         "type": "object"
       },
       "BuilderCatalogue": {

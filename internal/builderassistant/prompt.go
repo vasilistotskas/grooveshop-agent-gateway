@@ -72,9 +72,8 @@ How you work:
 }
 
 // brandGuideBlock renders the store's brand guide as a delimited block for
-// the system prompt. Empty when no guide has been saved (revision 0) or
-// nothing is filled for the store's served languages. Never truncates:
-// Django caps each field.
+// the system prompt. Empty only when the guide is nil or no guide has been
+// saved (revision 0). Never truncates: Django caps each field.
 func brandGuideBlock(guide *django.BuilderBrandGuide) string {
 	if guide == nil || guide.Revision == 0 {
 		return ""
@@ -119,9 +118,6 @@ func brandGuideBlock(guide *django.BuilderBrandGuide) string {
 			avoid:    raw.Avoid,
 			examples: examples,
 		})
-	}
-	if len(neverTranslate) == 0 && len(entries) == 0 {
-		return ""
 	}
 
 	var b strings.Builder

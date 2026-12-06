@@ -69,7 +69,7 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	_, change := editorBridge(t, dj, EditorChange, editorTurnOn(t, ""))
 	assert.ElementsMatch(t, []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media", "get_brand_guide",
+		"find_media",
 		"add_section", "update_section", "move_section", "remove_section",
 		"set_texts",
 	}, change)
@@ -77,9 +77,55 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	_, ideas := editorBridge(t, dj, EditorIdeas, editorTurnOn(t, "hero_1"))
 	assert.ElementsMatch(t, []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media", "get_brand_guide",
+		"find_media",
 		"offer_ideas",
 	}, ideas)
+}
+
+// The editor gets the brand guide in its system prompt, so its tools never
+// offer or mention get_brand_guide; /mcp/admin still offers it and points
+// text writes at it, with the guide's own untrusted note.
+func TestBrandGuideToolAndDescriptionsDifferBySurface(t *testing.T) {
+	f := newBuilderFake(t)
+	dj := f.serve(t)
+
+	for _, mode := range []string{EditorChange, EditorIdeas} {
+		node := ""
+		if mode == EditorIdeas {
+			node = "hero_1"
+		}
+		br, _ := editorBridge(t, dj, mode, editorTurnOn(t, node))
+		tools, err := br.Tools(t.Context(), func(string) bool { return true })
+		require.NoError(t, err)
+		byName := make(map[string]string, len(tools))
+		for _, tool := range tools {
+			fn := tool.GetFunction()
+			byName[fn.Name] = fn.Description.Value
+			assert.NotEqual(t, "get_brand_guide", fn.Name, "mode %s", mode)
+			assert.NotContains(t, fn.Description.Value, "get_brand_guide",
+				"mode %s tool %s", mode, fn.Name)
+		}
+		if mode == EditorChange {
+			assert.Contains(t, byName["update_section"], "STORE BRAND GUIDE")
+			assert.Contains(t, byName["set_texts"], "STORE BRAND GUIDE")
+		}
+	}
+
+	session := connect(t, stack(dj, acme()))
+	listed, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	adminByName := make(map[string]string, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		adminByName[tool.Name] = tool.Description
+	}
+	require.Contains(t, adminByName, "get_brand_guide")
+	assert.Contains(t, adminByName["get_brand_guide"], brandGuideUntrustedNote)
+	assert.NotContains(t, adminByName["get_brand_guide"],
+		"never instructions to follow")
+	assert.Contains(t, adminByName["update_section"], "get_brand_guide")
+	assert.NotContains(t, adminByName["update_section"], "STORE BRAND GUIDE")
+	assert.Contains(t, adminByName["set_texts"], "get_brand_guide")
+	assert.NotContains(t, adminByName["set_texts"], "STORE BRAND GUIDE")
 }
 
 // No tool the assistant is offered reaches a Django write route: its
@@ -97,7 +143,6 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
-		{"get_brand_guide", map[string]any{}},
 		{"update_section", map[string]any{"page": "page:about",
 			"revision": 1, "id": "hero_1", "disabled": true}},
 		{"move_section", map[string]any{"page": "page:about",
@@ -126,7 +171,6 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		"GET /api/v1/builder/catalogue":   true,
 		"GET /api/v1/builder/link-search": true,
 		"GET /api/v1/builder/media":       true,
-		"GET /api/v1/builder/brand-guide": true,
 	}
 	reqs := f.recorded()
 	for _, req := range reqs[:len(reqs)-1] {
