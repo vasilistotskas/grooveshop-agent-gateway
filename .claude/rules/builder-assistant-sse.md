@@ -148,7 +148,8 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
 - The tools are `/mcp/admin`'s page tools on the turn's copy
   (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
   `list_blocks`, `get_block`, `find_link_targets`, `find_media`,
-  `search_store`, `review_summary` (the brand
+  `search_store`, `review_summary` (only while the store has product
+  reviews on, `offeredTools`; the prompt then names it) (the brand
   guide comes in the system prompt, not as a tool), and in `change` mode the draft writes (`add_section` holds each list to the
   catalogue's limits: a block's `maxBlocks`, the store's
   `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode

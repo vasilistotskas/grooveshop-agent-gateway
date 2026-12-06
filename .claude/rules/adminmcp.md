@@ -167,7 +167,8 @@ Loads when working on the staff server. It must not import
   With a node selected, a save that changes anything outside it and its
   children, or moves or removes it, is refused `outside_selection`
   (`changedOnlyWithin`). Offered: `get_page`, `list_blocks`, `get_block`,
-  `find_link_targets`, `find_media`, `search_store`, `review_summary`, and
+  `find_link_targets`, `find_media`, `search_store`, `review_summary`
+  (offered only while the store has product reviews on), and
   in `change` mode
   `add_section`, `update_section`, `move_section`, `remove_section`,
   `set_texts` (the editor reads the store's brand guide from its system

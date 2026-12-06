@@ -308,7 +308,7 @@ func (s *Service) runTurn(
 		return ai.Usage{}, err
 	}
 	defer br.Close()
-	tools, err := br.Tools(ctx, func(string) bool { return true })
+	tools, err := br.Tools(ctx, offeredTools(t.Features))
 	if err != nil {
 		return ai.Usage{}, err
 	}
@@ -374,5 +374,15 @@ func (s *Service) endFailed(
 			ev = failure(codeTurnTimeout)
 		}
 		sse.event("error", ev)
+	}
+}
+
+// offeredTools keeps the editor's tools the store's features allow: a
+// store that switched product reviews off is offered no review_summary,
+// as a feature switched off is off on every surface (its handler would
+// refuse the call anyway).
+func offeredTools(f django.StoreFeatures) func(name string) bool {
+	return func(name string) bool {
+		return name != "review_summary" || f.ProductReviews
 	}
 }
