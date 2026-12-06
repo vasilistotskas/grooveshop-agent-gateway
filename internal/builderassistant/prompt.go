@@ -143,7 +143,7 @@ func brandGuideBlock(guide *django.BuilderBrandGuide) string {
 		b.WriteString("\n")
 	}
 	for _, e := range entries {
-		fmt.Fprintf(&b, "Language %s:\n", e.code)
+		fmt.Fprintf(&b, "Language %q:\n", e.code)
 		if e.about != "" {
 			fmt.Fprintf(&b, "  About: %q\n", e.about)
 		}
