@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -810,6 +811,13 @@ type ReviewSummaryOut struct {
 	Excerpts     []ReviewExcerptOut `json:"excerpts"`
 }
 
+func reviewsOff() *mcptool.ToolError {
+	return &mcptool.ToolError{
+		Code: mcptool.CodeUnsupported,
+		Hint: "product reviews are switched off in this store",
+	}
+}
+
 func (h *handlers) reviewSummary(
 	ctx context.Context, _ *mcp.CallToolRequest, in ReviewSummaryIn,
 ) (*mcp.CallToolResult, ReviewSummaryOut, error) {
@@ -818,13 +826,16 @@ func (h *handlers) reviewSummary(
 		return nil, ReviewSummaryOut{}, err
 	}
 	if !t.Features.ProductReviews {
-		return nil, ReviewSummaryOut{}, &mcptool.ToolError{
-			Code: mcptool.CodeUnsupported,
-			Hint: "product reviews are switched off in this store",
-		}
+		return nil, ReviewSummaryOut{}, reviewsOff()
 	}
 	res, err := p.BuilderBrainReviews(ctx, in.Product, in.Query, in.Locale)
 	if err != nil {
+		// Without a product, Django's 404 is its reviews gate: the store
+		// switched reviews off after this pod read its features.
+		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
+			apiErr.Status == http.StatusNotFound && in.Product == nil {
+			return nil, ReviewSummaryOut{}, reviewsOff()
+		}
 		return nil, ReviewSummaryOut{}, h.upstreamErr(ctx,
 			asToolParam(err, brainToolParams),
 			"product not found or not visible in the store")

@@ -590,7 +590,8 @@ func TestAStoreWithAccessOffServesNothing(t *testing.T) {
 
 // The store's team is not its customers: a store without customer
 // accounts still serves its staff every tool and the metadata naming the
-// staff issuer.
+// staff issuer. Django folds customer accounts into product reviews, so
+// review_summary is the one tool it does not list.
 func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 	f := &fakeDjango{granted: Scopes}
 	store := acme()
@@ -601,7 +602,10 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 28)
+	assert.Len(t, listed.Tools, 27)
+	for _, tool := range listed.Tools {
+		assert.NotEqual(t, "review_summary", tool.Name)
+	}
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "list_reviews"})
 	require.NoError(t, err)

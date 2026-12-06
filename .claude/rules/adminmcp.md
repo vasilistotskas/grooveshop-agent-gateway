@@ -40,7 +40,10 @@ Loads when working on the staff server. It must not import
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,
-  `find_media`, `get_brand_guide`, `search_store`, `review_summary`,
+  `find_media`, `get_brand_guide`, `search_store`, `review_summary`
+  (listed, and named in the server's instructions, only while the store has
+  product reviews on: the server cache keys on it; Django's 404 to a call
+  without a product is read as reviews switched off),
   `list_versions`;
   except `check_page` which checks `admin:builder:write` because Django's
   `POST /builder/publish/check` is not a safe method while keeping its
