@@ -215,3 +215,133 @@ func TestBuilderCallsSendTheCredentialsScheme(t *testing.T) {
 
 	assert.Equal(t, []string{"StaffBearer sess-1", "Bearer app-1"}, got)
 }
+
+func TestDecodeBuilderBrainSearch(t *testing.T) {
+	res := decodeFixture[BuilderBrainSearchResult](t, "builder_brain_search.json")
+	assert.Equal(t, []string{"product", "blogPost", "page", "contentPage"}, res.Kinds)
+	require.Len(t, res.Results, 4)
+
+	assert.Equal(t, "product", res.Results[0].Kind)
+	assert.Equal(t, "product", res.Results[0].Ref.Kind)
+	assert.Equal(t, "42", string(res.Results[0].Ref.ID))
+	assert.Equal(t, "Blue Ceramic Mug", res.Results[0].Title)
+	assert.Equal(t, "Handmade stoneware mug glazed in Aegean blue, dishwasher safe.", res.Results[0].Snippet)
+	assert.Equal(t, "en", res.Results[0].Locale)
+	assert.Empty(t, res.Results[0].Source)
+
+	assert.Equal(t, "blogPost", res.Results[1].Kind)
+	assert.Equal(t, "11", string(res.Results[1].Ref.ID))
+
+	assert.Equal(t, "page", res.Results[2].Kind)
+	assert.Equal(t, `"about"`, string(res.Results[2].Ref.ID))
+	assert.Equal(t, "page", res.Results[2].Source)
+
+	assert.Equal(t, "contentPage", res.Results[3].Kind)
+	assert.Equal(t, `"shipping-returns"`, string(res.Results[3].Ref.ID))
+	assert.Empty(t, res.Results[3].Source)
+}
+
+func TestDecodeBuilderBrainReviews(t *testing.T) {
+	res := decodeFixture[BuilderBrainReviewSummary](t, "builder_brain_reviews.json")
+	assert.Equal(t, 12, res.Count)
+	require.NotNil(t, res.Average)
+	assert.InDelta(t, 4.6, *res.Average, 0.001)
+	assert.Equal(t, map[string]int{"1": 0, "2": 1, "3": 1, "4": 3, "5": 7}, res.Distribution)
+	require.Len(t, res.Excerpts, 2)
+	assert.InDelta(t, 5.0, res.Excerpts[0].Rating, 0.001)
+	assert.Equal(t, "Holds heat well and the glaze colour matches the photos.", res.Excerpts[0].Text)
+	assert.Equal(t, "en", res.Excerpts[0].Locale)
+	assert.Equal(t, "2026-11", res.Excerpts[0].Month)
+	assert.Equal(t, "product", res.Excerpts[0].Product.Kind)
+	assert.Equal(t, "42", string(res.Excerpts[0].Product.ID))
+}
+
+func TestBuilderBrainSearchRequest(t *testing.T) {
+	var paths, queries, auths []string
+	body := fixture(t, "builder_brain_search.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		queries = append(queries, r.URL.RawQuery)
+		auths = append(auths, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := New(srv.URL+"/api/v1", "api.example.test", "secret",
+		2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
+
+	_, err := c.BuilderBrainSearch(t.Context(), "shop.example.test", "el",
+		Bearer("app-1"), "ceramic mug", "", "el", nil)
+	require.NoError(t, err)
+
+	limit := 3
+	_, err = c.BuilderBrainSearch(t.Context(), "shop.example.test", "en",
+		StaffBearer("sess-1"), "ceramic", "product,page", "en", &limit)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"/api/v1/builder/brain/search",
+		"/api/v1/builder/brain/search",
+	}, paths)
+	assert.Equal(t, []string{
+		"locale=el&q=ceramic+mug",
+		"kinds=product%2Cpage&limit=3&locale=en&q=ceramic",
+	}, queries)
+	assert.Equal(t, []string{"Bearer app-1", "StaffBearer sess-1"}, auths)
+}
+
+func TestBuilderBrainReviewsRequest(t *testing.T) {
+	var paths, queries, auths []string
+	body := fixture(t, "builder_brain_reviews.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		queries = append(queries, r.URL.RawQuery)
+		auths = append(auths, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := New(srv.URL+"/api/v1", "api.example.test", "secret",
+		2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
+
+	_, err := c.BuilderBrainReviews(t.Context(), "shop.example.test", "el",
+		Bearer("app-1"), nil, "", "")
+	require.NoError(t, err)
+
+	prod := int64(42)
+	_, err = c.BuilderBrainReviews(t.Context(), "shop.example.test", "el",
+		StaffBearer("sess-1"), &prod, "glaze", "en")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"/api/v1/builder/brain/reviews",
+		"/api/v1/builder/brain/reviews",
+	}, paths)
+	assert.Equal(t, []string{
+		"",
+		"locale=en&product=42&q=glaze",
+	}, queries)
+	assert.Equal(t, []string{"Bearer app-1", "StaffBearer sess-1"}, auths)
+}
+
+func TestBuilderBrainAPIErrorReadsParam(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"detail":"q cannot contain an email address or phone number.","code":"invalid_review_summary","param":"q"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	c := New(srv.URL+"/api/v1", "api.example.test", "secret",
+		2*time.Second, slog.New(slog.DiscardHandler), obs.NewMetrics())
+	_, err := c.BuilderBrainReviews(t.Context(), "shop.example.test", "en",
+		Bearer("app-1"), nil, "test@example.com", "")
+	require.ErrorIs(t, err, ErrValidation)
+	apiErr, ok := errors.AsType[*APIError](err)
+	require.True(t, ok)
+	assert.Equal(t, CodeInvalidReviewSummary, apiErr.Code)
+	assert.Equal(t, "q", apiErr.Param)
+	assert.Equal(t, "q cannot contain an email address or phone number.", apiErr.Detail)
+}

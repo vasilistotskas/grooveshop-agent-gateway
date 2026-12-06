@@ -71,6 +71,8 @@ var (
 //     the body gave neither, so it is always safe to show.
 //   - Reason: the machine-readable code some 4xx bodies carry next to
 //     detail (coupon, loyalty and gift-card rejections).
+//   - Param: the query parameter name some 400 bodies carry next to detail
+//     (builder search and review summary refusals).
 //   - RetryAfter: the throttle's Retry-After, zero when absent.
 //   - Body: the raw (bounded) response, for the few callers that decode a
 //     structured failure, such as the stock-shortfall 409.
@@ -79,6 +81,7 @@ type APIError struct {
 	Code       string
 	Detail     string
 	Reason     string
+	Param      string
 	RetryAfter time.Duration
 	Body       []byte
 }

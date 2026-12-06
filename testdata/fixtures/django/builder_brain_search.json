@@ -1,0 +1,34 @@
+{
+  "kinds": ["product", "blogPost", "page", "contentPage"],
+  "results": [
+    {
+      "kind": "product",
+      "ref": { "kind": "product", "id": 42 },
+      "title": "Blue Ceramic Mug",
+      "snippet": "Handmade stoneware mug glazed in Aegean blue, dishwasher safe.",
+      "locale": "en"
+    },
+    {
+      "kind": "blogPost",
+      "ref": { "kind": "blogPost", "id": 11 },
+      "title": "How we fire our stoneware",
+      "snippet": "Every mug spends twelve hours in the kiln at 1240 degrees.",
+      "locale": "en"
+    },
+    {
+      "kind": "page",
+      "ref": { "kind": "page", "id": "about" },
+      "title": "About our Athens studio",
+      "snippet": "Founded in 2018 in Pangrati, we throw small-batch ceramics.",
+      "locale": "en",
+      "source": "page"
+    },
+    {
+      "kind": "contentPage",
+      "ref": { "kind": "contentPage", "id": "shipping-returns" },
+      "title": "Shipping and returns",
+      "snippet": "Orders ship across Greece in 2 to 3 working days with free returns.",
+      "locale": "en"
+    }
+  ]
+}

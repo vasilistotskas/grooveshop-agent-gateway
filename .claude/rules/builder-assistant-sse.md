@@ -30,7 +30,7 @@ change. The code wins over this page.
   but `admin`, `owner` and `superuser` are 403 `cannot_edit`, its 429 is
   429 `rate_limited` with its `Retry-After`, anything else 503
   `unavailable`. The token is used only for that call and the builder reads
-  (brand guide, catalogue, link search, media); it is never logged.
+  (brand guide, catalogue, link search, media, store search, review summary); it is never logged.
 - Refusals before the stream are JSON, the gateway's `{"error"}` body with
   the code: `{"error": "<message in locale>", "code": "<code>"}`, plus
   `resetsAt` on `budget_exhausted`, and a `Retry-After` header on
@@ -147,7 +147,8 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   call ended (`modelloop.Unanswered`).
 - The tools are `/mcp/admin`'s page tools on the turn's copy
   (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
-  `list_blocks`, `get_block`, `find_link_targets`, `find_media` (the brand
+  `list_blocks`, `get_block`, `find_link_targets`, `find_media`,
+  `search_store`, `review_summary` (the brand
   guide comes in the system prompt, not as a tool), and in `change` mode the draft writes (`add_section` holds each list to the
   catalogue's limits: a block's `maxBlocks`, the store's
   `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode

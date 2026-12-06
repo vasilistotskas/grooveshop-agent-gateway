@@ -716,6 +716,126 @@ func (h *handlers) getBrandGuide(
 	}, nil
 }
 
+type SearchStoreIn struct {
+	Query string   `json:"query" jsonschema:"text to search in the store's products, blog posts, pages and content pages (at most 200 characters)"`
+	Kinds []string `json:"kinds,omitempty" jsonschema:"optional filter: product, blogPost, page, contentPage"`
+	Limit *int     `json:"limit,omitempty" jsonschema:"maximum total results, from 1 to 10 (omitted uses the store's default)"`
+}
+
+type BrainRefOut struct {
+	Kind string `json:"kind"`
+	ID   any    `json:"id"`
+}
+
+type SearchStoreHitOut struct {
+	Kind    string             `json:"kind"`
+	Ref     BrainRefOut        `json:"ref"`
+	Title   *mcptool.Untrusted `json:"title,omitempty"`
+	Snippet *mcptool.Untrusted `json:"snippet,omitempty"`
+	Locale  string             `json:"locale"`
+	Source  string             `json:"source,omitempty"`
+}
+
+type SearchStoreOut struct {
+	Kinds   []string            `json:"kinds"`
+	Results []SearchStoreHitOut `json:"results"`
+}
+
+func (h *handlers) searchStore(
+	ctx context.Context, _ *mcp.CallToolRequest, in SearchStoreIn,
+) (*mcp.CallToolResult, SearchStoreOut, error) {
+	_, lang, p, err := h.pagesCall(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, SearchStoreOut{}, err
+	}
+	res, err := p.BuilderBrainSearch(
+		ctx, in.Query, strings.Join(in.Kinds, ","), lang, in.Limit)
+	if err != nil {
+		return nil, SearchStoreOut{}, h.upstreamErr(ctx, err,
+			"store search not available")
+	}
+	kinds := append(make([]string, 0, len(res.Kinds)), res.Kinds...)
+	results := make([]SearchStoreHitOut, 0, len(res.Results))
+	for _, r := range res.Results {
+		results = append(results, SearchStoreHitOut{
+			Kind: r.Kind,
+			Ref: BrainRefOut{
+				Kind: r.Ref.Kind,
+				ID:   decodeLinkTargetID(r.Ref.ID),
+			},
+			Title:   mcptool.MarkUntrusted("store", r.Title),
+			Snippet: mcptool.MarkUntrusted("store", r.Snippet),
+			Locale:  r.Locale,
+			Source:  r.Source,
+		})
+	}
+	return nil, SearchStoreOut{Kinds: kinds, Results: results}, nil
+}
+
+type ReviewSummaryIn struct {
+	Product *int64 `json:"product,omitempty" jsonschema:"optional positive product id to filter reviews"`
+	Query   string `json:"query,omitempty" jsonschema:"optional text the review comment contains, 2 to 200 characters (phone numbers and email addresses are refused)"`
+	Locale  string `json:"locale,omitempty" jsonschema:"optional language code to filter totals and excerpts; omitted includes every language"`
+}
+
+type ReviewExcerptOut struct {
+	Rating  float64            `json:"rating"`
+	Text    *mcptool.Untrusted `json:"text,omitempty"`
+	Locale  string             `json:"locale"`
+	Month   string             `json:"month"`
+	Product BrainRefOut        `json:"product"`
+}
+
+type ReviewSummaryOut struct {
+	Count        int                `json:"count"`
+	Average      *float64           `json:"average"`
+	Distribution map[string]int     `json:"distribution"`
+	Excerpts     []ReviewExcerptOut `json:"excerpts"`
+}
+
+func (h *handlers) reviewSummary(
+	ctx context.Context, _ *mcp.CallToolRequest, in ReviewSummaryIn,
+) (*mcp.CallToolResult, ReviewSummaryOut, error) {
+	t, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, ReviewSummaryOut{}, err
+	}
+	if !t.Features.ProductReviews {
+		return nil, ReviewSummaryOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeUnsupported,
+			Hint: "product reviews are switched off in this store",
+		}
+	}
+	res, err := p.BuilderBrainReviews(ctx, in.Product, in.Query, in.Locale)
+	if err != nil {
+		return nil, ReviewSummaryOut{}, h.upstreamErr(ctx, err,
+			"product not found or not visible in the store")
+	}
+	dist := res.Distribution
+	if dist == nil {
+		dist = map[string]int{}
+	}
+	excerpts := make([]ReviewExcerptOut, 0, len(res.Excerpts))
+	for _, ex := range res.Excerpts {
+		excerpts = append(excerpts, ReviewExcerptOut{
+			Rating: ex.Rating,
+			Text:   mcptool.MarkUntrusted("review", ex.Text),
+			Locale: ex.Locale,
+			Month:  ex.Month,
+			Product: BrainRefOut{
+				Kind: ex.Product.Kind,
+				ID:   decodeLinkTargetID(ex.Product.ID),
+			},
+		})
+	}
+	return nil, ReviewSummaryOut{
+		Count:        res.Count,
+		Average:      res.Average,
+		Distribution: dist,
+		Excerpts:     excerpts,
+	}, nil
+}
+
 type CheckPageIn struct {
 	Pages []string `json:"pages" jsonschema:"document keys to check for publishing, e.g. [\"page:about\"]"`
 }

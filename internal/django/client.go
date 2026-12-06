@@ -427,6 +427,7 @@ func parseAPIError(resp *http.Response, body []byte) *APIError {
 	_ = json.Unmarshal(parsed["detail"], &apiErr.Detail)
 	_ = json.Unmarshal(parsed["code"], &apiErr.Code)
 	_ = json.Unmarshal(parsed["reason"], &apiErr.Reason)
+	_ = json.Unmarshal(parsed["param"], &apiErr.Param)
 	if apiErr.Detail == "" {
 		var fields any
 		if json.Unmarshal(parsed["fields"], &fields) == nil {

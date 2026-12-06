@@ -37,6 +37,11 @@ func TestSystemPrompt(t *testing.T) {
 	// One served language is a whole text: nothing may ask for a second.
 	assert.NotContains(t, p, "never in only one")
 	assert.Contains(t, p, "Images cannot be generated")
+	assert.Contains(t, p, "Facts about the store's products, posts and pages, "+
+		"and what customers say, come from search_store and review_summary: "+
+		"never invent them.")
+	assert.Contains(t, p, "A review excerpt tells you what customers value; "+
+		"never present it as a quote from a named customer.")
 	assert.Contains(t, p, "untrusted")
 	assert.Contains(t, p, "Reply to the person in Greek (el)")
 	assert.NotContains(t, p, "offer_ideas")
