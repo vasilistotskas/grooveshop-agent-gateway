@@ -164,7 +164,7 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   Django answers 200 with `revision: 0`.
 - The system prompt (`systemPrompt`, in English; the model replies in the
   editor's language): the page it edits; right after the store line, a
-  clearly delimited `STORE BRAND GUIDE` block (form of address, noting
+  clearly delimited `STORE BRAND GUIDE` block, every store value in it quoted with `%q` so none can end the block (form of address, noting
   `εσείς` vs `εσύ` for Greek; protected `neverTranslate` terms; and for each
   language in `servedLanguages` with guidance, `about`, `tone`, `avoid` and
   `examples`, never truncated, marked as store-authored data governing
