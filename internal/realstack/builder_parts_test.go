@@ -22,8 +22,9 @@ func partOf(section map[string]any, slot string) map[string]any {
 	return nil
 }
 
-// An ADMIN's app adds a hero, which Django refuses without its two
-// buttons, finds "the second button" by its slot, writes its label and
+// An ADMIN's app adds a hero, which Django refuses without its fixed
+// parts (its picture, search and two buttons), finds "the second button"
+// by its slot, writes its label and
 // style by its id, and cannot remove it alone, only hide it: the real
 // Django and catalogue agree with the gateway on every part id.
 func TestAnAppEditsAHerosSecondButtonByName(t *testing.T) {
@@ -33,7 +34,8 @@ func TestAnAppEditsAHerosSecondButtonByName(t *testing.T) {
 	block := structured(t, call(t, s, "get_block",
 		map[string]any{"type": "hero_showcase"}))
 	assert.Equal(t, map[string]any{
-		"primaryButton": "button", "secondaryButton": "button",
+		"image": "image", "primaryButton": "button",
+		"search": "search", "secondaryButton": "button",
 	}, block["parts"])
 
 	added := structured(t, call(t, s, "add_section", map[string]any{
