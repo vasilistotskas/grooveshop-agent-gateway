@@ -1,0 +1,39 @@
+{
+  "revision": 3,
+  "formOfAddress": "formal",
+  "neverTranslate": ["Acme", "AeroBlend"],
+  "languages": {
+    "el": {
+      "about": "Κατάστημα χειροποίητων κεραμικών από την Αθήνα.",
+      "tone": "Ζεστό, ξεκάθαρο και φιλόξενο χωρίς υπερβολές.",
+      "avoid": "Κλισέ πωλήσεων και θαυμαστικά σε κάθε πρόταση.",
+      "examples": [
+        "Χειροποίητα κεραμικά φτιαγμένα για το καθημερινό τραπέζι.",
+        "Αποστολή σε όλη την Ελλάδα σε 2–3 εργάσιμες."
+      ]
+    },
+    "en": {
+      "about": "Handmade ceramics studio based in Athens.",
+      "tone": "Warm, clear and grounded, without hype.",
+      "avoid": "Sales clichés and stacked exclamation marks.",
+      "examples": [
+        "Handmade ceramics made for the everyday table."
+      ]
+    }
+  },
+  "servedLanguages": ["el", "en"],
+  "limits": {
+    "maxAboutLength": 600,
+    "maxToneLength": 800,
+    "maxAvoidLength": 800,
+    "maxExamples": 5,
+    "maxExampleLength": 300,
+    "maxNeverTranslate": 100,
+    "maxNeverTranslateLength": 64
+  },
+  "updatedAt": "2026-12-05T10:15:00Z",
+  "updatedBy": {
+    "id": 1,
+    "name": "Alice Owner"
+  }
+}

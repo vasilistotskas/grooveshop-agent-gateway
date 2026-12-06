@@ -320,6 +320,15 @@ var djangoContract = []contractCall{
 		},
 	},
 	{
+		fn: "GetBrandGuide", method: http.MethodGet,
+		path: "/builder/brand-guide", status: http.StatusOK,
+		out: reflect.TypeFor[BuilderBrandGuide](),
+		names: map[string]string{
+			"BuilderBrandGuide":         "BrandGuide",
+			"BuilderBrandGuideLanguage": "BrandGuideLanguage",
+		},
+	},
+	{
 		fn: "SearchProducts", method: http.MethodGet,
 		path: "/search/product", status: http.StatusOK,
 		query: []contractParam{

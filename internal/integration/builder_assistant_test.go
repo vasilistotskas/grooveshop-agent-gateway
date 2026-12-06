@@ -32,6 +32,8 @@ func (a *assistantDjango) handler(t *testing.T) http.Handler {
 	base := fakeDjangoMux(t)
 	catalogue, err := os.ReadFile(fixturePath("builder_catalogue.json"))
 	require.NoError(t, err)
+	brandGuide, err := os.ReadFile(fixturePath("builder_brand_guide.json"))
+	require.NoError(t, err)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.calls = append(a.calls, r.Method+" "+r.URL.Path)
@@ -54,6 +56,8 @@ func (a *assistantDjango) handler(t *testing.T) http.Handler {
 			})
 		case "GET /api/v1/builder/catalogue":
 			_, _ = w.Write(catalogue)
+		case "GET /api/v1/builder/brand-guide":
+			_, _ = w.Write(brandGuide)
 		default:
 			t.Errorf("unexpected builder call %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

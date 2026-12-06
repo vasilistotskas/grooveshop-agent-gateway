@@ -305,7 +305,7 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		"find_customers": true, "list_reviews": true, "list_messages": true,
 		"list_pages": true, "get_page": true, "list_blocks": true,
 		"get_block": true, "find_link_targets": true, "find_media": true,
-		"check_page": true, "list_versions": true,
+		"get_brand_guide": true, "check_page": true, "list_versions": true,
 	}
 	addsTools := map[string]bool{
 		"add_section": true, "preview_link": true,
@@ -369,6 +369,7 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "mug"}},
 		{"find_media", map[string]any{"query": "hero"}},
+		{"get_brand_guide", map[string]any{}},
 		{"list_versions", map[string]any{"page": "page:about"}},
 	}
 	builderWriteCalls := []struct {
@@ -594,7 +595,7 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 25)
+	assert.Len(t, listed.Tools, 26)
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "list_reviews"})
 	require.NoError(t, err)

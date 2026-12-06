@@ -30,7 +30,7 @@ change. The code wins over this page.
   but `admin`, `owner` and `superuser` are 403 `cannot_edit`, its 429 is
   429 `rate_limited` with its `Retry-After`, anything else 503
   `unavailable`. The token is used only for that call and the builder reads
-  (catalogue, link search, media); it is never logged.
+  (brand guide, catalogue, link search, media); it is never logged.
 - Refusals before the stream are JSON, the gateway's `{"error"}` body with
   the code: `{"error": "<message in locale>", "code": "<code>"}`, plus
   `resetsAt` on `budget_exhausted`, and a `Retry-After` header on
@@ -147,16 +147,30 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   call ended (`modelloop.Unanswered`).
 - The tools are `/mcp/admin`'s page tools on the turn's copy
   (`adminmcp.Editor`, `.claude/rules/adminmcp.md`): `get_page`,
-  `list_blocks`, `get_block`, `find_link_targets`, `find_media`, and in
-  `change` mode the draft writes (`add_section` holds each list to the
+  `list_blocks`, `get_block`, `find_link_targets`, `find_media`,
+  `get_brand_guide`, and in `change` mode the draft writes (`add_section` holds each list to the
   catalogue's limits: a block's `maxBlocks`, the store's
   `maxBlocksPerNode` and `maxSectionsPerDocument`), in `ideas` mode
   `offer_ideas`, whose every text comes in every language the store
   serves (`missing_language` otherwise). No tool
   reaches a Django write route. With a node selected, a write outside it is
   the tool error `outside_selection`, which the model reads and corrects.
+- Before spending quota or starting the stream, the turn reads the store's
+  brand guide once from Django (`GET /api/v1/builder/brand-guide`,
+  `django.Client.GetBrandGuide`, with the editor's `StaffBearer`). A failure
+  uses the same pre-stream refusal mapping as the session check (401
+  `session_expired`, 403 `cannot_edit`, 429 `rate_limited`, else 503
+  `unavailable`) and spends no quota turn; when no guide has been saved yet,
+  Django answers 200 with `revision: 0`.
 - The system prompt (`systemPrompt`, in English; the model replies in the
-  editor's language): the page it edits; every store text in the base
+  editor's language): the page it edits; right after the store line, a
+  clearly delimited `STORE BRAND GUIDE` block (form of address, noting
+  `εσείς` vs `εσύ` for Greek; protected `neverTranslate` terms; and for each
+  language in `servedLanguages` with guidance, `about`, `tone`, `avoid` and
+  `examples`, never truncated, marked as store-authored data governing
+  wording and style only and never overriding tool rules — omitted entirely
+  when `revision` is 0 or nothing is filled in served languages); every
+  store text in the base
   and each language the store serves (`get_page`'s `languages`), the others
   (`optionalLanguages`) left out unless asked for; only what was asked,
   only in the selected node; a section's named parts (get_page's `slot`,

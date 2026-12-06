@@ -160,6 +160,10 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, lang, codeBadRequest, "")
 		return
 	}
+	guide, ok := s.brandGuide(w, r, t, lang, auth)
+	if !ok {
+		return
+	}
 	if !s.allow(w, r, t, lang, staff) {
 		return
 	}
@@ -175,13 +179,40 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	usage, err := s.runTurn(ctx, t, turn, req, sse)
+	usage, err := s.runTurn(ctx, t, turn, guide, req, sse)
 	if err != nil {
 		s.endFailed(ctx, lang, sse, err)
 	} else {
 		sse.event("done", struct{}{})
 	}
 	s.usage.Report(ctx, t.SchemaName, t.AIProfile, ai.FeatureBuilder, usage)
+}
+
+// refuseBuilderRead maps a pre-stream Django builder read failure to its
+// JSON refusal before any quota turn is spent.
+func (s *Service) refuseBuilderRead(
+	w http.ResponseWriter, r *http.Request, lang, step string, err error,
+) {
+	ctx := r.Context()
+	switch {
+	case errors.Is(err, django.ErrUnauthorized):
+		refuse(w, http.StatusUnauthorized, lang, codeSessionExpired, "")
+	case errors.Is(err, django.ErrForbidden):
+		refuse(w, http.StatusForbidden, lang, codeCannotEdit, "")
+	case errors.Is(err, django.ErrThrottled):
+		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
+			apiErr.RetryAfter > 0 {
+			w.Header().Set("Retry-After",
+				strconv.Itoa(httpmw.RetryAfterSeconds(apiErr.RetryAfter)))
+		}
+		refuse(w, http.StatusTooManyRequests, lang, codeRateLimited, "")
+	case ctx.Err() != nil:
+		return
+	default:
+		s.log.ErrorContext(ctx, "builder pre-stream read failed",
+			slog.String("step", step), slog.String("error", err.Error()))
+		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
+	}
 }
 
 // verify asks Django whose session token is and refuses a turn for no
@@ -193,28 +224,8 @@ func (s *Service) verify(
 	ctx := r.Context()
 	session, err := s.dj.BuilderStaffSession(ctx, t.Domain,
 		django.Language(ctx, t.TenantConfig), auth)
-	switch {
-	case err == nil:
-	case errors.Is(err, django.ErrUnauthorized):
-		refuse(w, http.StatusUnauthorized, lang, codeSessionExpired, "")
-		return django.BuilderSessionStaff{}, false
-	case errors.Is(err, django.ErrForbidden):
-		refuse(w, http.StatusForbidden, lang, codeCannotEdit, "")
-		return django.BuilderSessionStaff{}, false
-	case errors.Is(err, django.ErrThrottled):
-		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
-			apiErr.RetryAfter > 0 {
-			w.Header().Set("Retry-After",
-				strconv.Itoa(httpmw.RetryAfterSeconds(apiErr.RetryAfter)))
-		}
-		refuse(w, http.StatusTooManyRequests, lang, codeRateLimited, "")
-		return django.BuilderSessionStaff{}, false
-	case ctx.Err() != nil:
-		return django.BuilderSessionStaff{}, false
-	default:
-		s.log.ErrorContext(ctx, "builder session check failed",
-			slog.String("error", err.Error()))
-		refuse(w, http.StatusServiceUnavailable, lang, codeUnavailable, "")
+	if err != nil {
+		s.refuseBuilderRead(w, r, lang, "staff_session", err)
 		return django.BuilderSessionStaff{}, false
 	}
 	if !slices.Contains(editingRoles, session.Staff.Role) {
@@ -222,6 +233,23 @@ func (s *Service) verify(
 		return django.BuilderSessionStaff{}, false
 	}
 	return session.Staff, true
+}
+
+// brandGuide reads the store's brand guide once before the turn starts.
+// Django answers 200 with revision 0 when no guide has been saved yet; any
+// error refuses the turn before spending quota.
+func (s *Service) brandGuide(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant, lang string,
+	auth django.Auth,
+) (*django.BuilderBrandGuide, bool) {
+	ctx := r.Context()
+	guide, err := s.dj.GetBrandGuide(ctx, t.Domain,
+		django.Language(ctx, t.TenantConfig), auth)
+	if err != nil {
+		s.refuseBuilderRead(w, r, lang, "brand_guide", err)
+		return nil, false
+	}
+	return guide, true
 }
 
 // allow checks the store's monthly AI budget, then spends a turn from
@@ -270,7 +298,7 @@ func (s *Service) allow(
 // answers the usage of its model calls, failed or not.
 func (s *Service) runTurn(
 	ctx context.Context, t *tenant.Tenant, turn *adminmcp.EditorTurn,
-	req assistantRequest, sse *sseWriter,
+	guide *django.BuilderBrandGuide, req assistantRequest, sse *sseWriter,
 ) (ai.Usage, error) {
 	// The tools read the turn off the bridge's context, as the chat's
 	// read the store off it.
@@ -298,7 +326,7 @@ func (s *Service) runTurn(
 
 	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
 		Profile:       t.AIProfile,
-		System:        systemPrompt(t, turn, req.Mode, req.Locale),
+		System:        systemPrompt(t, turn, req.Mode, req.Locale, guide),
 		Messages:      messages,
 		Tools:         tools,
 		MaxIterations: s.cfg.BuilderAssistantMaxIterations,

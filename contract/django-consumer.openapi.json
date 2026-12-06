@@ -308,6 +308,62 @@
         ],
         "type": "object"
       },
+      "BrandGuide": {
+        "properties": {
+          "formOfAddress": {
+            "type": "string"
+          },
+          "languages": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BrandGuideLanguage"
+            },
+            "type": "object"
+          },
+          "neverTranslate": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "servedLanguages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "formOfAddress",
+          "languages",
+          "neverTranslate",
+          "revision",
+          "servedLanguages"
+        ],
+        "type": "object"
+      },
+      "BrandGuideLanguage": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "avoid": {
+            "type": "string"
+          },
+          "examples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tone": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "BuilderCatalogue": {
         "properties": {
           "catalogue": {
@@ -4210,6 +4266,23 @@
           }
         },
         "summary": "django.Client.StaffSales"
+      }
+    },
+    "/api/v1/builder/brand-guide": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandGuide"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.GetBrandGuide"
       }
     },
     "/api/v1/builder/catalogue": {

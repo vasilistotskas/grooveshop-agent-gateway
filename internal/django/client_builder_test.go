@@ -175,6 +175,24 @@ func TestDecodeBuilderStaffSession(t *testing.T) {
 	assert.Equal(t, "owner", s.Staff.Role)
 }
 
+func TestDecodeBuilderBrandGuide(t *testing.T) {
+	g := decodeFixture[BuilderBrandGuide](t, "builder_brand_guide.json")
+	assert.Equal(t, int64(3), g.Revision)
+	assert.Equal(t, "formal", g.FormOfAddress)
+	assert.Equal(t, []string{"Acme", "AeroBlend"}, g.NeverTranslate)
+	assert.Equal(t, []string{"el", "en"}, g.ServedLanguages)
+	require.Contains(t, g.Languages, "el")
+	assert.Equal(t, "Κατάστημα χειροποίητων κεραμικών από την Αθήνα.", g.Languages["el"].About)
+	assert.Equal(t, "Ζεστό, ξεκάθαρο και φιλόξενο χωρίς υπερβολές.", g.Languages["el"].Tone)
+	assert.Equal(t, "Κλισέ πωλήσεων και θαυμαστικά σε κάθε πρόταση.", g.Languages["el"].Avoid)
+	assert.Equal(t, []string{
+		"Χειροποίητα κεραμικά φτιαγμένα για το καθημερινό τραπέζι.",
+		"Αποστολή σε όλη την Ελλάδα σε 2–3 εργάσιμες.",
+	}, g.Languages["el"].Examples)
+	require.Contains(t, g.Languages, "en")
+	assert.Equal(t, "Handmade ceramics studio based in Athens.", g.Languages["en"].About)
+}
+
 // A builder call carries the credential in the scheme it was given: an
 // editor's session as StaffBearer, an AI app's token as Bearer.
 func TestBuilderCallsSendTheCredentialsScheme(t *testing.T) {

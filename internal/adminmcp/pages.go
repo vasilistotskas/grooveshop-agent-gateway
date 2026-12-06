@@ -29,6 +29,7 @@ type pages interface {
 	BuilderMedia(
 		ctx context.Context, search string, page, pageSize int,
 	) (*django.Page[django.BuilderMediaAsset], error)
+	GetBrandGuide(ctx context.Context) (*django.BuilderBrandGuide, error)
 }
 
 // builderReads are the store's builder reads both surfaces send to
@@ -45,6 +46,9 @@ type builderReads interface {
 		ctx context.Context, host, lang string, auth django.Auth,
 		search string, page, pageSize int,
 	) (*django.Page[django.BuilderMediaAsset], error)
+	GetBrandGuide(
+		ctx context.Context, host, lang string, auth django.Auth,
+	) (*django.BuilderBrandGuide, error)
 }
 
 // storeReads sends the builder reads to Django with one call's store,
@@ -73,6 +77,12 @@ func (s storeReads) BuilderMedia(
 ) (*django.Page[django.BuilderMediaAsset], error) {
 	return s.dj.BuilderMedia(ctx, s.host, s.lang, s.auth,
 		search, page, pageSize)
+}
+
+func (s storeReads) GetBrandGuide(
+	ctx context.Context,
+) (*django.BuilderBrandGuide, error) {
+	return s.dj.GetBrandGuide(ctx, s.host, s.lang, s.auth)
 }
 
 // storePages reads and saves the store's own drafts.

@@ -63,6 +63,7 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 		"/api/v1/builder/catalogue":                               emptyCat,
 		"/api/v1/builder/link-search":                             `{"results":[]}`,
 		"/api/v1/builder/media":                                   `{"count":0,"results":[]}`,
+		"/api/v1/builder/brand-guide":                             `{"revision":0,"formOfAddress":"formal","neverTranslate":[],"languages":{},"servedLanguages":["el"]}`,
 		"/api/v1/builder/publish/check":                           `{"ok":true,"changed":[],"problems":[]}`,
 		"/api/v1/builder/preview-links":                           `{"id":1,"token":"tok","expiresAt":"2026-11-28T01:00:00Z"}`,
 	}
@@ -161,6 +162,7 @@ func TestToolOutputsListNothingAsEmptyArrays(t *testing.T) {
 		"list_pages": {}, "get_page": {"page": "page:about"},
 		"list_blocks": {"page": "page:about"}, "get_block": {"type": "hero_banner"},
 		"find_link_targets": {"query": "mug"}, "find_media": {},
+		"get_brand_guide": {},
 		"check_page":      {"pages": []string{"page:about"}},
 		"list_versions":   {"page": "page:about"},
 		"preview_link":    {"pages": []map[string]any{{"page": "page:about", "revision": 1}}},
