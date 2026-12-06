@@ -14,7 +14,9 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
 - `internal/mcptool` — what the tools of both MCP servers answer with:
   `ToolError` and every code the gateway mints, the `Untrusted` marker
   (`MarkUntrusted`) for text a customer wrote, with the sentence a
-  tool's description adds when it returns such text (`UntrustedNote`),
+  tool's description adds when it returns such text (`UntrustedNote`;
+  `get_brand_guide` writes its own, `adminmcp.brandGuideUntrustedNote`,
+  because the model follows that text for wording and style),
   and `Add`, through which every tool on /mcp, the chat and /mcp/admin
   is registered. On /mcp and the chat, `get_product_reviews` marks what
   the reviewer typed (their name and the comment): the chat reads it

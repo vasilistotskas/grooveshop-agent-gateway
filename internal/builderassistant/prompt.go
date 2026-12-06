@@ -29,6 +29,11 @@ func systemPrompt(
 		b.WriteString("\n")
 		b.WriteString(block)
 		b.WriteString("\n")
+	} else {
+		// The write tools' descriptions point at the STORE BRAND GUIDE in
+		// these instructions (editorSurface.brandGuideCue): say there is
+		// none rather than leave the model looking for it.
+		b.WriteString("\n" + noBrandGuide + "\n")
 	}
 	b.WriteString(`
 How you work:
@@ -70,6 +75,11 @@ How you work:
 		"nothing before your tools.", language)
 	return b.String()
 }
+
+// noBrandGuide stands where the brand guide block would, for a store that
+// has saved none (revision 0).
+const noBrandGuide = "No STORE BRAND GUIDE has been saved: keep the voice " +
+	"the page's texts already have."
 
 // brandGuideBlock renders the store's brand guide as a delimited block for
 // the system prompt. Empty only when the guide is nil or no guide has been

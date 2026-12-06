@@ -119,8 +119,12 @@ Language "en":
 		Languages:       map[string]django.BuilderBrandGuideLanguage{},
 		ServedLanguages: []string{"el", "en"},
 	}
-	assert.NotContains(t, promptFor(t, "", adminmcp.EditorChange, "el", empty),
-		"BEGIN STORE BRAND GUIDE")
+	pEmpty := promptFor(t, "", adminmcp.EditorChange, "el", empty)
+	assert.NotContains(t, pEmpty, "BEGIN STORE BRAND GUIDE")
+	// The write tools point at the guide in the instructions, so a store
+	// without one is told so.
+	assert.Contains(t, pEmpty, noBrandGuide)
+	assert.NotContains(t, p, noBrandGuide)
 
 	// Revision > 0 with nothing filled in served languages still includes the
 	// block with only the form-of-address line.

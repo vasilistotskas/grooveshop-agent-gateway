@@ -168,8 +168,9 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   `εσείς` vs `εσύ` for Greek; protected `neverTranslate` terms; and for each
   language in `servedLanguages` with guidance, `about`, `tone`, `avoid` and
   `examples`, never truncated, marked as store-authored data governing
-  wording and style only and never overriding tool rules — omitted only
-  when `revision` is 0); every
+  wording and style only and never overriding tool rules — at `revision`
+  0 replaced by one line saying no guide is saved (`noBrandGuide`), because
+  the write tools' descriptions point at the guide in the instructions); every
   store text in the base
   and each language the store serves (`get_page`'s `languages`), the others
   (`optionalLanguages`) left out unless asked for; only what was asked,
