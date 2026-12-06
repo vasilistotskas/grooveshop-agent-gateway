@@ -2334,19 +2334,26 @@ func TestStartingBlocksKeepToTheStoresLimitPerNode(t *testing.T) {
 	assert.Zero(t, f.putCalls.Load())
 }
 
-func TestReviewSummaryRefusedWhenReviewsSwitchedOff(t *testing.T) {
+func TestReviewSummaryIsNeitherListedNorServedWhenReviewsSwitchedOff(
+	t *testing.T,
+) {
 	f := newBuilderFake(t)
 	noReviews := acme()
 	noReviews.Features.ProductReviews = false
 	session := connect(t, stack(f.serve(t), noReviews))
 
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+	listed, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	for _, tool := range listed.Tools {
+		assert.NotEqual(t, "review_summary", tool.Name)
+	}
+	assert.NotContains(t, session.InitializeResult().Instructions,
+		"review_summary")
+
+	_, err = session.CallTool(t.Context(), &mcp.CallToolParams{
 		Name: "review_summary", Arguments: map[string]any{},
 	})
-	require.NoError(t, err)
-	e := toolError(t, res)
-	assert.Equal(t, mcptool.CodeUnsupported, e.Code)
-	assert.Equal(t, "product reviews are switched off in this store", e.Hint)
+	require.Error(t, err, "an unregistered tool is refused by the SDK")
 
 	for _, req := range f.recorded() {
 		assert.NotEqual(t, "/api/v1/builder/brain/reviews", req.Path,
@@ -2425,6 +2432,34 @@ func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
 		assert.Equal(t, "42", vals.Get("product"))
 		assert.Equal(t, "glaze", vals.Get("q"))
 		assert.False(t, vals.Has("locale"), "locale must be omitted by default")
+	})
+
+	t.Run("review_summary reads Django's 404 without a product as reviews off", func(t *testing.T) {
+		notFound := func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+		}
+		f := newBuilderFake(t)
+		f.brainReviewHandler = notFound
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "review_summary", Arguments: map[string]any{},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnsupported, e.Code)
+		assert.Equal(t, "product reviews are switched off in this store",
+			e.Hint)
+
+		res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "review_summary", Arguments: map[string]any{"product": 42},
+		})
+		require.NoError(t, err)
+		e = toolError(t, res)
+		assert.Equal(t, mcptool.CodeNotFound, e.Code)
+		assert.Equal(t, "product not found or not visible in the store",
+			e.Hint)
 	})
 
 	t.Run("400 invalid_brain_search reports invalid naming param", func(t *testing.T) {
