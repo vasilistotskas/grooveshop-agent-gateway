@@ -54,14 +54,16 @@ type builderFake struct {
 	granted []string
 	barred  []string
 
-	docBody     []byte
-	themeBody   []byte
-	catBody     []byte
-	catHandler  func(r *http.Request) []byte
-	docsHandler func(r *http.Request) []byte
-	putStatus   int
-	putRespBody []byte
-	previewResp []byte
+	docBody            []byte
+	themeBody          []byte
+	catBody            []byte
+	catHandler         func(r *http.Request) []byte
+	docsHandler        func(r *http.Request) []byte
+	brainSearchHandler func(w http.ResponseWriter, r *http.Request)
+	brainReviewHandler func(w http.ResponseWriter, r *http.Request)
+	putStatus          int
+	putRespBody        []byte
+	previewResp        []byte
 }
 
 func newBuilderFake(t *testing.T) *builderFake {
@@ -110,6 +112,8 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 	linkFixture := loadFixture(t, "builder_link_search.json")
 	mediaFixture := loadFixture(t, "builder_media.json")
 	guideFixture := loadFixture(t, "builder_brand_guide.json")
+	brainSearchFixture := loadFixture(t, "builder_brain_search.json")
+	brainReviewsFixture := loadFixture(t, "builder_brain_reviews.json")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, _ := io.ReadAll(r.Body)
@@ -212,6 +216,18 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 			_, _ = w.Write(mediaFixture)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/brand-guide":
 			_, _ = w.Write(guideFixture)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/brain/search":
+			if f.brainSearchHandler != nil {
+				f.brainSearchHandler(w, r)
+			} else {
+				_, _ = w.Write(brainSearchFixture)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/brain/reviews":
+			if f.brainReviewHandler != nil {
+				f.brainReviewHandler(w, r)
+			} else {
+				_, _ = w.Write(brainReviewsFixture)
+			}
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/builder/preview-links":
 			if f.putStatus != http.StatusOK {
 				w.WriteHeader(f.putStatus)
@@ -253,6 +269,8 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
 		{"get_brand_guide", map[string]any{}},
+		{"search_store", map[string]any{"query": "mug"}},
+		{"review_summary", map[string]any{}},
 		{"check_page", map[string]any{"pages": []string{"page:about"}}},
 		{"list_versions", map[string]any{"page": "page:about"}},
 		{"preview_link", map[string]any{"pages": []map[string]any{{"page": "page:about", "revision": 7}}}},
@@ -284,6 +302,8 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		"GET /api/v1/builder/link-search":                              true,
 		"GET /api/v1/builder/media":                                    true,
 		"GET /api/v1/builder/brand-guide":                              true,
+		"GET /api/v1/builder/brain/search":                             true,
+		"GET /api/v1/builder/brain/reviews":                            true,
 		"POST /api/v1/builder/preview-links":                           true,
 	}
 	for _, req := range f.recorded() {
@@ -845,6 +865,46 @@ func TestBuilderTextComesBackMarkedUntrusted(t *testing.T) {
 		{Untrusted: true, Source: "brand_guide", Text: "Χειροποίητα κεραμικά φτιαγμένα για το καθημερινό τραπέζι."},
 		{Untrusted: true, Source: "brand_guide", Text: "Αποστολή σε όλη την Ελλάδα σε 2–3 εργάσιμες."},
 	}, guide.Languages["el"].Examples)
+
+	// Store content in search_store
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "search_store", Arguments: map[string]any{"query": "mug"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var searchOut SearchStoreOut
+	require.NoError(t, json.Unmarshal(raw, &searchOut))
+	assert.Equal(t, []string{"product", "blogPost", "page", "contentPage"}, searchOut.Kinds)
+	require.Len(t, searchOut.Results, 4)
+	assert.Equal(t, &mcptool.Untrusted{
+		Untrusted: true, Source: "store", Text: "Blue Ceramic Mug",
+	}, searchOut.Results[0].Title)
+	assert.Equal(t, &mcptool.Untrusted{
+		Untrusted: true, Source: "store",
+		Text: "Handmade stoneware mug glazed in Aegean blue, dishwasher safe.",
+	}, searchOut.Results[0].Snippet)
+	assert.Equal(t, "page", searchOut.Results[2].Source)
+
+	// Customer review excerpts in review_summary
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "review_summary", Arguments: map[string]any{},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var revOut ReviewSummaryOut
+	require.NoError(t, json.Unmarshal(raw, &revOut))
+	assert.Equal(t, 12, revOut.Count)
+	require.NotNil(t, revOut.Average)
+	assert.InDelta(t, 4.6, *revOut.Average, 0.001)
+	assert.Equal(t, map[string]int{"1": 0, "2": 1, "3": 1, "4": 3, "5": 7}, revOut.Distribution)
+	require.Len(t, revOut.Excerpts, 2)
+	assert.Equal(t, &mcptool.Untrusted{
+		Untrusted: true, Source: "review",
+		Text: "Holds heat well and the glaze colour matches the photos.",
+	}, revOut.Excerpts[0].Text)
+	assert.Equal(t, "product", revOut.Excerpts[0].Product.Kind)
 }
 
 func TestSetThemeGeneratesScalesAndUpdatesLinkedAction(t *testing.T) {
@@ -2272,4 +2332,196 @@ func TestStartingBlocksKeepToTheStoresLimitPerNode(t *testing.T) {
 	assert.Equal(t, "/blocks", e.Problems[0].Path)
 	assert.Equal(t, "too_many_blocks", e.Problems[0].Code)
 	assert.Zero(t, f.putCalls.Load())
+}
+
+func TestReviewSummaryRefusedWhenReviewsSwitchedOff(t *testing.T) {
+	f := newBuilderFake(t)
+	noReviews := acme()
+	noReviews.Features.ProductReviews = false
+	session := connect(t, stack(f.serve(t), noReviews))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "review_summary", Arguments: map[string]any{},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeUnsupported, e.Code)
+	assert.Equal(t, "product reviews are switched off in this store", e.Hint)
+
+	for _, req := range f.recorded() {
+		assert.NotEqual(t, "/api/v1/builder/brain/reviews", req.Path,
+			"Django must not be called when product reviews are off")
+	}
+}
+
+func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
+	t.Run("search_store forwards params and preserves ref ID types", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "search_store",
+			Arguments: map[string]any{
+				"query": "ceramic",
+				"kinds": []string{"product", "page"},
+				"limit": 4,
+			},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+
+		// Verify wire ref IDs: int for product/blogPost, string for page/contentPage.
+		raw, err := json.Marshal(res.StructuredContent)
+		require.NoError(t, err)
+		var decoded struct {
+			Results []struct {
+				Kind string `json:"kind"`
+				Ref  struct {
+					Kind string          `json:"kind"`
+					ID   json.RawMessage `json:"id"`
+				} `json:"ref"`
+			} `json:"results"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		require.Len(t, decoded.Results, 4)
+		assert.Equal(t, "42", string(decoded.Results[0].Ref.ID))
+		assert.Equal(t, "11", string(decoded.Results[1].Ref.ID))
+		assert.Equal(t, `"about"`, string(decoded.Results[2].Ref.ID))
+		assert.Equal(t, `"shipping-returns"`, string(decoded.Results[3].Ref.ID))
+
+		var searchReq recordedReq
+		for _, req := range f.recorded() {
+			if req.Path == "/api/v1/builder/brain/search" {
+				searchReq = req
+			}
+		}
+		vals, err := url.ParseQuery(searchReq.Query)
+		require.NoError(t, err)
+		assert.Equal(t, "ceramic", vals.Get("q"))
+		assert.Equal(t, "product,page", vals.Get("kinds"))
+		assert.Equal(t, "4", vals.Get("limit"))
+		assert.Equal(t, "el", vals.Get("locale"))
+	})
+
+	t.Run("review_summary omits locale unless explicitly passed", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "review_summary",
+			Arguments: map[string]any{"product": 42, "query": "glaze"},
+		})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", res.Content)
+
+		var revReq recordedReq
+		for _, req := range f.recorded() {
+			if req.Path == "/api/v1/builder/brain/reviews" {
+				revReq = req
+			}
+		}
+		vals, err := url.ParseQuery(revReq.Query)
+		require.NoError(t, err)
+		assert.Equal(t, "42", vals.Get("product"))
+		assert.Equal(t, "glaze", vals.Get("q"))
+		assert.False(t, vals.Has("locale"), "locale must be omitted by default")
+	})
+
+	t.Run("400 invalid_brain_search reports invalid naming param", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.brainSearchHandler = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"detail":"limit must be an integer between 1 and 10.","code":"invalid_brain_search","param":"limit"}`))
+		}
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "search_store",
+			Arguments: map[string]any{"query": "mug", "limit": 99},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, e.Code)
+		assert.Equal(t, "limit must be an integer between 1 and 10.", e.Detail)
+		assert.Contains(t, e.Hint, `"limit"`)
+	})
+
+	t.Run("400 invalid_review_summary reports invalid naming param", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.brainReviewHandler = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"detail":"q cannot contain an email address or phone number.","code":"invalid_review_summary","param":"q"}`))
+		}
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "review_summary",
+			Arguments: map[string]any{"query": "alice@example.com"},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeInvalid, e.Code)
+		assert.Equal(t, "q cannot contain an email address or phone number.", e.Detail)
+		assert.Contains(t, e.Hint, `"query"`)
+		assert.NotContains(t, e.Hint, `"q"`)
+	})
+
+	t.Run("404 on review_summary reports product not found", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.brainReviewHandler = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+		}
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "review_summary",
+			Arguments: map[string]any{"product": 999},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeNotFound, e.Code)
+		assert.Equal(t, "product not found or not visible in the store", e.Hint)
+	})
+
+	t.Run("503 search_unavailable reports unavailable", func(t *testing.T) {
+		f := newBuilderFake(t)
+		f.brainSearchHandler = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"detail":"Search is temporarily unavailable. Try again in a moment.","code":"search_unavailable"}`))
+		}
+		session := connect(t, stack(f.serve(t), acme()))
+
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name:      "search_store",
+			Arguments: map[string]any{"query": "mug"},
+		})
+		require.NoError(t, err)
+		e := toolError(t, res)
+		assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+		assert.Equal(t, mcptool.UnavailableRetryAfter, e.RetryAfter)
+		assert.Contains(t, e.Hint, "search is temporarily unavailable")
+	})
+
+	t.Run("descriptions, output schemas and server instructions", func(t *testing.T) {
+		f := newBuilderFake(t)
+		session := connect(t, stack(f.serve(t), acme()))
+		initRes := session.InitializeResult()
+		require.NotNil(t, initRes)
+		assert.Contains(t, initRes.Instructions, "search_store")
+		assert.Contains(t, initRes.Instructions, "review_summary")
+
+		listed, err := session.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		byName := make(map[string]*mcp.Tool, len(listed.Tools))
+		for _, tool := range listed.Tools {
+			byName[tool.Name] = tool
+		}
+		require.Contains(t, byName, "search_store")
+		assert.Contains(t, byName["search_store"].Description, storeContentUntrustedNote)
+		assert.Contains(t, byName["search_store"].Description, "{ref: ...}")
+		require.Contains(t, byName, "review_summary")
+		assert.Contains(t, byName["review_summary"].Description, untrustedNote)
+		assert.Contains(t, byName["review_summary"].Description, "phone number or email address")
+	})
 }

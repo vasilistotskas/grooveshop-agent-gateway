@@ -34,8 +34,11 @@ func acme() *tenant.Tenant {
 		PrimaryDomain:    "shop.acme.test",
 		DefaultLocale:    "el",
 		AvailableLocales: []string{"el", "en"},
-		Features:         django.StoreFeatures{StaffAIAccess: true},
-		Domain:           "shop.acme.test",
+		Features: django.StoreFeatures{
+			StaffAIAccess:  true,
+			ProductReviews: true,
+		},
+		Domain: "shop.acme.test",
 	}
 }
 
@@ -305,7 +308,8 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		"find_customers": true, "list_reviews": true, "list_messages": true,
 		"list_pages": true, "get_page": true, "list_blocks": true,
 		"get_block": true, "find_link_targets": true, "find_media": true,
-		"get_brand_guide": true, "check_page": true, "list_versions": true,
+		"get_brand_guide": true, "search_store": true,
+		"review_summary": true, "check_page": true, "list_versions": true,
 	}
 	addsTools := map[string]bool{
 		"add_section": true, "preview_link": true,
@@ -370,6 +374,8 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		{"find_link_targets", map[string]any{"query": "mug"}},
 		{"find_media", map[string]any{"query": "hero"}},
 		{"get_brand_guide", map[string]any{}},
+		{"search_store", map[string]any{"query": "mug"}},
+		{"review_summary", map[string]any{}},
 		{"list_versions", map[string]any{"page": "page:about"}},
 	}
 	builderWriteCalls := []struct {
@@ -595,7 +601,7 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 26)
+	assert.Len(t, listed.Tools, 28)
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "list_reviews"})
 	require.NoError(t, err)

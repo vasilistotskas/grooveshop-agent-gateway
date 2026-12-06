@@ -22,6 +22,9 @@ const (
 	CodeUnknownBlockType       = "unknown_block_type"
 	CodeUnknownBlockVersion    = "unknown_block_version"
 	CodeBlockVersionOutdated   = "block_version_outdated"
+	CodeInvalidBrainSearch     = "invalid_brain_search"
+	CodeInvalidReviewSummary   = "invalid_review_summary"
+	CodeSearchUnavailable      = "search_unavailable"
 )
 
 // BuilderStaff is a staff actor as the builder API names them.
@@ -512,6 +515,110 @@ func (c *Client) GetBrandGuide(
 		path:     "/builder/brand-guide",
 		host:     host,
 		language: lang,
+		headers:  auth.headers(),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// BuilderBrainRef is a reference returned by GET /builder/brain/search and
+// GET /builder/brain/reviews: a valid builder link setting ({ref: ...}).
+type BuilderBrainRef struct {
+	Kind string          `json:"kind"`
+	ID   json.RawMessage `json:"id" contract:"untyped"`
+}
+
+// BuilderBrainHit is one hit from GET /builder/brain/search.
+type BuilderBrainHit struct {
+	Kind    string          `json:"kind"`
+	Ref     BuilderBrainRef `json:"ref"`
+	Title   string          `json:"title"`
+	Snippet string          `json:"snippet"`
+	Locale  string          `json:"locale"`
+	Source  string          `json:"source,omitempty"`
+}
+
+// BuilderBrainSearchResult is the response of GET /builder/brain/search.
+type BuilderBrainSearchResult struct {
+	Kinds   []string          `json:"kinds"`
+	Results []BuilderBrainHit `json:"results"`
+}
+
+// BuilderBrainSearch runs one federated search over the store's products,
+// blog posts, released builder pages and content pages.
+func (c *Client) BuilderBrainSearch(
+	ctx context.Context, host, lang string, auth Auth,
+	query, kinds, locale string, limit *int,
+) (*BuilderBrainSearchResult, error) {
+	q := url.Values{}
+	q.Set("q", query)
+	if kinds != "" {
+		q.Set("kinds", kinds)
+	}
+	if locale != "" {
+		q.Set("locale", locale)
+	}
+	if limit != nil {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
+	var out BuilderBrainSearchResult
+	err := c.get(ctx, request{
+		path:     "/builder/brain/search",
+		host:     host,
+		language: lang,
+		query:    q,
+		headers:  auth.headers(),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// BuilderBrainReviewExcerpt is one redacted customer review excerpt from
+// GET /builder/brain/reviews.
+type BuilderBrainReviewExcerpt struct {
+	Rating  float64         `json:"rating"`
+	Text    string          `json:"text"`
+	Locale  string          `json:"locale"`
+	Month   string          `json:"month"`
+	Product BuilderBrainRef `json:"product"`
+}
+
+// BuilderBrainReviewSummary is the response of GET /builder/brain/reviews.
+type BuilderBrainReviewSummary struct {
+	Count        int                         `json:"count"`
+	Average      *float64                    `json:"average"`
+	Distribution map[string]int              `json:"distribution"`
+	Excerpts     []BuilderBrainReviewExcerpt `json:"excerpts"`
+}
+
+// BuilderBrainReviews reads approved, published review aggregates and
+// redacted excerpts for visible products.
+func (c *Client) BuilderBrainReviews(
+	ctx context.Context, host, lang string, auth Auth,
+	product *int64, query, locale string,
+) (*BuilderBrainReviewSummary, error) {
+	q := url.Values{}
+	if product != nil {
+		q.Set("product", strconv.FormatInt(*product, 10))
+	}
+	if query != "" {
+		q.Set("q", query)
+	}
+	if locale != "" {
+		q.Set("locale", locale)
+	}
+	var out BuilderBrainReviewSummary
+	err := c.get(ctx, request{
+		path:     "/builder/brain/reviews",
+		host:     host,
+		language: lang,
+		query:    q,
 		headers:  auth.headers(),
 		out:      &out,
 	})

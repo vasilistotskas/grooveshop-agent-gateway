@@ -329,6 +329,32 @@ var djangoContract = []contractCall{
 		},
 	},
 	{
+		fn: "BuilderBrainSearch", method: http.MethodGet,
+		path: "/builder/brain/search", status: http.StatusOK,
+		query: []contractParam{
+			{"q", true}, {"kinds", false}, {"locale", false}, {"limit", false},
+		},
+		out: reflect.TypeFor[BuilderBrainSearchResult](),
+		names: map[string]string{
+			"BuilderBrainSearchResult": "BrainSearchResponse",
+			"BuilderBrainHit":          "BrainHit",
+			"BuilderBrainRef":          "BrainRef",
+		},
+	},
+	{
+		fn: "BuilderBrainReviews", method: http.MethodGet,
+		path: "/builder/brain/reviews", status: http.StatusOK,
+		query: []contractParam{
+			{"product", false}, {"q", false}, {"locale", false},
+		},
+		out: reflect.TypeFor[BuilderBrainReviewSummary](),
+		names: map[string]string{
+			"BuilderBrainReviewSummary": "BrainReviewSummary",
+			"BuilderBrainReviewExcerpt": "BrainReviewExcerpt",
+			"BuilderBrainRef":           "BrainRef",
+		},
+	},
+	{
 		fn: "SearchProducts", method: http.MethodGet,
 		path: "/search/product", status: http.StatusOK,
 		query: []contractParam{

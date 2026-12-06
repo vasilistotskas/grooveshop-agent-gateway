@@ -30,6 +30,12 @@ type pages interface {
 		ctx context.Context, search string, page, pageSize int,
 	) (*django.Page[django.BuilderMediaAsset], error)
 	GetBrandGuide(ctx context.Context) (*django.BuilderBrandGuide, error)
+	BuilderBrainSearch(
+		ctx context.Context, query, kinds, locale string, limit *int,
+	) (*django.BuilderBrainSearchResult, error)
+	BuilderBrainReviews(
+		ctx context.Context, product *int64, query, locale string,
+	) (*django.BuilderBrainReviewSummary, error)
 }
 
 // builderReads are the store's builder reads both surfaces send to
@@ -49,6 +55,14 @@ type builderReads interface {
 	GetBrandGuide(
 		ctx context.Context, host, lang string, auth django.Auth,
 	) (*django.BuilderBrandGuide, error)
+	BuilderBrainSearch(
+		ctx context.Context, host, lang string, auth django.Auth,
+		query, kinds, locale string, limit *int,
+	) (*django.BuilderBrainSearchResult, error)
+	BuilderBrainReviews(
+		ctx context.Context, host, lang string, auth django.Auth,
+		product *int64, query, locale string,
+	) (*django.BuilderBrainReviewSummary, error)
 }
 
 // storeReads sends the builder reads to Django with one call's store,
@@ -83,6 +97,20 @@ func (s storeReads) GetBrandGuide(
 	ctx context.Context,
 ) (*django.BuilderBrandGuide, error) {
 	return s.dj.GetBrandGuide(ctx, s.host, s.lang, s.auth)
+}
+
+func (s storeReads) BuilderBrainSearch(
+	ctx context.Context, query, kinds, locale string, limit *int,
+) (*django.BuilderBrainSearchResult, error) {
+	return s.dj.BuilderBrainSearch(ctx, s.host, s.lang, s.auth,
+		query, kinds, locale, limit)
+}
+
+func (s storeReads) BuilderBrainReviews(
+	ctx context.Context, product *int64, query, locale string,
+) (*django.BuilderBrainReviewSummary, error) {
+	return s.dj.BuilderBrainReviews(ctx, s.host, s.lang, s.auth,
+		product, query, locale)
 }
 
 // storePages reads and saves the store's own drafts.

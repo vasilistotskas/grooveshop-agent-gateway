@@ -69,7 +69,7 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	_, change := editorBridge(t, dj, EditorChange, editorTurnOn(t, ""))
 	assert.ElementsMatch(t, []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media",
+		"find_media", "search_store", "review_summary",
 		"add_section", "update_section", "move_section", "remove_section",
 		"set_texts",
 	}, change)
@@ -77,7 +77,7 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	_, ideas := editorBridge(t, dj, EditorIdeas, editorTurnOn(t, "hero_1"))
 	assert.ElementsMatch(t, []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media",
+		"find_media", "search_store", "review_summary",
 		"offer_ideas",
 	}, ideas)
 }
@@ -143,6 +143,8 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
+		{"search_store", map[string]any{"query": "mug"}},
+		{"review_summary", map[string]any{}},
 		{"update_section", map[string]any{"page": "page:about",
 			"revision": 1, "id": "hero_1", "disabled": true}},
 		{"move_section", map[string]any{"page": "page:about",
@@ -168,9 +170,11 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		django.Bearer("x"))
 	require.NoError(t, err)
 	reads := map[string]bool{
-		"GET /api/v1/builder/catalogue":   true,
-		"GET /api/v1/builder/link-search": true,
-		"GET /api/v1/builder/media":       true,
+		"GET /api/v1/builder/catalogue":     true,
+		"GET /api/v1/builder/link-search":   true,
+		"GET /api/v1/builder/media":         true,
+		"GET /api/v1/builder/brain/search":  true,
+		"GET /api/v1/builder/brain/reviews": true,
 	}
 	reqs := f.recorded()
 	for _, req := range reqs[:len(reqs)-1] {
@@ -398,4 +402,26 @@ func TestAnIdeasTextComesOnlyInTheLanguagesTheStoreServes(t *testing.T) {
 	assert.Contains(t, string(ideas[0].Draft), `"heading":"Γεια"`)
 	assert.NotContains(t, string(ideas[0].I18n), "hero_1")
 	assert.Contains(t, string(ideas[1].I18n), `"Welcome in"`)
+}
+
+// On the editor surface too, review_summary refuses before calling Django
+// when product reviews are switched off in the store.
+func TestEditorReviewSummaryRefusedWhenReviewsOff(t *testing.T) {
+	f := newBuilderFake(t)
+	ed := NewEditor(Deps{Django: f.serve(t), Log: quietLog(), Version: "test"})
+	noReviews := acme()
+	noReviews.Features.ProductReviews = false
+	ctx := tenant.NewContext(WithEditorTurn(t.Context(), editorTurnOn(t, "")), noReviews)
+	br, err := modelloop.Connect(ctx, ed.Server(EditorChange), "test",
+		mcptool.Recorder{Server: mcptool.ServerBuilderAssistant, Log: quietLog()})
+	require.NoError(t, err)
+	t.Cleanup(br.Close)
+	_, err = br.Tools(ctx, func(string) bool { return true })
+	require.NoError(t, err)
+
+	res := callEditor(t, br, "review_summary", map[string]any{})
+	require.True(t, res.Failed)
+	assert.Contains(t, res.Text, `"code":"unsupported"`)
+	assert.Contains(t, res.Text, "product reviews are switched off in this store")
+	assert.Empty(t, f.recorded())
 }
