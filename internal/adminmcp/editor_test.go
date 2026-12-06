@@ -2,7 +2,6 @@ package adminmcp
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,12 +67,19 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	dj := f.serve(t)
 
 	_, change := editorBridge(t, dj, EditorChange, editorTurnOn(t, ""))
-	assert.ElementsMatch(t, append(slices.Clone(editorReads),
-		editorWrites...), change)
+	assert.ElementsMatch(t, []string{
+		"get_page", "list_blocks", "get_block", "find_link_targets",
+		"find_media", "get_brand_guide",
+		"add_section", "update_section", "move_section", "remove_section",
+		"set_texts",
+	}, change)
 
 	_, ideas := editorBridge(t, dj, EditorIdeas, editorTurnOn(t, "hero_1"))
-	assert.ElementsMatch(t, append(slices.Clone(editorReads),
-		"offer_ideas"), ideas)
+	assert.ElementsMatch(t, []string{
+		"get_page", "list_blocks", "get_block", "find_link_targets",
+		"find_media", "get_brand_guide",
+		"offer_ideas",
+	}, ideas)
 }
 
 // No tool the assistant is offered reaches a Django write route: its
@@ -91,6 +97,7 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
+		{"get_brand_guide", map[string]any{}},
 		{"update_section", map[string]any{"page": "page:about",
 			"revision": 1, "id": "hero_1", "disabled": true}},
 		{"move_section", map[string]any{"page": "page:about",
@@ -119,6 +126,7 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		"GET /api/v1/builder/catalogue":   true,
 		"GET /api/v1/builder/link-search": true,
 		"GET /api/v1/builder/media":       true,
+		"GET /api/v1/builder/brand-guide": true,
 	}
 	reqs := f.recorded()
 	for _, req := range reqs[:len(reqs)-1] {

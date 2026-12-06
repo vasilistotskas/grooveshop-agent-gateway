@@ -31,14 +31,16 @@ Loads when working on the staff server. It must not import
   it is their role), unlike `/mcp`. A 404 is checked against
   `/agent/staff/me` first, so a store that switched access off answers
   `access_off`, never "no data".
-  Customer-written text, page copy, link labels, media alt text, version notes
-  staff names (`by` / `updatedBy`) and an AI app's name (`agent`) come back as
-  `{untrusted: true, source, text}` (`mcptool.Untrusted`). Staff tokens
+  Customer-written text, page copy, link labels, media alt text, brand guide
+  text, version notes, staff names (`by` / `updatedBy`) and an AI app's name
+  (`agent`) come back as `{untrusted: true, source, text}` (`mcptool.Untrusted`). Staff tokens
   come from Django's staff issuer, never the store's own (that one signs in
   customers), and are bound to the store's `/mcp/admin` on its primary
   domain.
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
-  store-admin server serves read tools (`admin:builder:read`, STAFF may read,
+  store-admin server serves read tools (`admin:builder:read`, STAFF may read:
+  `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,
+  `find_media`, `get_brand_guide`, `list_versions`;
   except `check_page` which checks `admin:builder:write` because Django's
   `POST /builder/publish/check` is not a safe method while keeping its
   `ReadOnly` annotation) and draft-writing tools (`admin:builder:write`,
@@ -164,8 +166,9 @@ Loads when working on the staff server. It must not import
   With a node selected, a save that changes anything outside it and its
   children, or moves or removes it, is refused `outside_selection`
   (`changedOnlyWithin`). Offered: `get_page`, `list_blocks`, `get_block`,
-  `find_link_targets`, `find_media`, and in `change` mode `add_section`,
-  `update_section`, `move_section`, `remove_section`, `set_texts`; in
+  `find_link_targets`, `find_media`, `get_brand_guide`, and in `change` mode
+  `add_section`, `update_section`, `move_section`, `remove_section`,
+  `set_texts`; in
   `ideas` mode `offer_ideas` instead of the writes, which applies 1 to 3
   versions of the selected node (settings replaced, texts in the base
   and every language the store serves, `missing_language` otherwise) each to its
@@ -182,7 +185,8 @@ Each step names the guard that fails when it is skipped.
 `mcptool.ReadOnly`, called through `handlers.call` with its read scope
 (refused before Django is asked), against a route under
 `/api/v1/agent/staff/*` or `/api/v1/builder/*`; customer-written text,
-page copy, link labels and media alt text come back `mcptool.Untrusted`.
+page copy, link labels, media alt text and brand guide text come back
+`mcptool.Untrusted`.
 **A draft-writing builder tool** (approved by the owner, 2026-11-26):
 `mcptool.Adds` or `mcptool.Changes`, gated on `ScopeBuilderWrite`,
 validating against the store's `GET /builder/catalogue` schema before

@@ -109,6 +109,7 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 	checkFixture := loadFixture(t, "builder_publish_check.json")
 	linkFixture := loadFixture(t, "builder_link_search.json")
 	mediaFixture := loadFixture(t, "builder_media.json")
+	guideFixture := loadFixture(t, "builder_brand_guide.json")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, _ := io.ReadAll(r.Body)
@@ -209,6 +210,8 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 			_, _ = w.Write(linkFixture)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/media":
 			_, _ = w.Write(mediaFixture)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/brand-guide":
+			_, _ = w.Write(guideFixture)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/builder/preview-links":
 			if f.putStatus != http.StatusOK {
 				w.WriteHeader(f.putStatus)
@@ -249,6 +252,7 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
+		{"get_brand_guide", map[string]any{}},
 		{"check_page", map[string]any{"pages": []string{"page:about"}}},
 		{"list_versions", map[string]any{"page": "page:about"}},
 		{"preview_link", map[string]any{"pages": []map[string]any{{"page": "page:about", "revision": 7}}}},
@@ -279,6 +283,7 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		"POST /api/v1/builder/publish/check":                           true,
 		"GET /api/v1/builder/link-search":                              true,
 		"GET /api/v1/builder/media":                                    true,
+		"GET /api/v1/builder/brand-guide":                              true,
 		"POST /api/v1/builder/preview-links":                           true,
 	}
 	for _, req := range f.recorded() {
@@ -806,6 +811,40 @@ func TestBuilderTextComesBackMarkedUntrusted(t *testing.T) {
 	require.Len(t, media.Assets, 1)
 	assert.Equal(t, &mcptool.Untrusted{Untrusted: true, Source: "media", Text: "Hero image"},
 		media.Assets[0].Alt["en"])
+
+	// Store-authored text in get_brand_guide
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "get_brand_guide", Arguments: map[string]any{},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var guide BrandGuideOut
+	require.NoError(t, json.Unmarshal(raw, &guide))
+	assert.Equal(t, int64(3), guide.Revision)
+	assert.Equal(t, "formal", guide.FormOfAddress)
+	assert.Equal(t, []string{"el", "en"}, guide.ServedLanguages)
+	assert.Equal(t, []*mcptool.Untrusted{
+		{Untrusted: true, Source: "brand_guide", Text: "Acme"},
+		{Untrusted: true, Source: "brand_guide", Text: "AeroBlend"},
+	}, guide.NeverTranslate)
+	require.Contains(t, guide.Languages, "el")
+	assert.Equal(t, &mcptool.Untrusted{
+		Untrusted: true, Source: "brand_guide",
+		Text: "Κατάστημα χειροποίητων κεραμικών από την Αθήνα.",
+	}, guide.Languages["el"].About)
+	assert.Equal(t, &mcptool.Untrusted{
+		Untrusted: true, Source: "brand_guide",
+		Text: "Ζεστό, ξεκάθαρο και φιλόξενο χωρίς υπερβολές.",
+	}, guide.Languages["el"].Tone)
+	assert.Equal(t, &mcptool.Untrusted{
+		Untrusted: true, Source: "brand_guide",
+		Text: "Κλισέ πωλήσεων και θαυμαστικά σε κάθε πρόταση.",
+	}, guide.Languages["el"].Avoid)
+	assert.Equal(t, []*mcptool.Untrusted{
+		{Untrusted: true, Source: "brand_guide", Text: "Χειροποίητα κεραμικά φτιαγμένα για το καθημερινό τραπέζι."},
+		{Untrusted: true, Source: "brand_guide", Text: "Αποστολή σε όλη την Ελλάδα σε 2–3 εργάσιμες."},
+	}, guide.Languages["el"].Examples)
 }
 
 func TestSetThemeGeneratesScalesAndUpdatesLinkedAction(t *testing.T) {

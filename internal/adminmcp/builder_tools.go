@@ -658,6 +658,64 @@ func (h *handlers) findMedia(
 	return nil, out, nil
 }
 
+type BrandGuideLanguageOut struct {
+	About    *mcptool.Untrusted   `json:"about,omitempty"`
+	Tone     *mcptool.Untrusted   `json:"tone,omitempty"`
+	Avoid    *mcptool.Untrusted   `json:"avoid,omitempty"`
+	Examples []*mcptool.Untrusted `json:"examples"`
+}
+
+type BrandGuideOut struct {
+	Revision        int64                            `json:"revision"`
+	FormOfAddress   string                           `json:"formOfAddress"`
+	NeverTranslate  []*mcptool.Untrusted             `json:"neverTranslate"`
+	Languages       map[string]BrandGuideLanguageOut `json:"languages"`
+	ServedLanguages []string                         `json:"servedLanguages"`
+}
+
+func (h *handlers) getBrandGuide(
+	ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
+) (*mcp.CallToolResult, BrandGuideOut, error) {
+	_, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
+	if err != nil {
+		return nil, BrandGuideOut{}, err
+	}
+	g, err := p.GetBrandGuide(ctx)
+	if err != nil {
+		return nil, BrandGuideOut{}, h.upstreamErr(ctx, err,
+			"brand guide not found")
+	}
+	neverTranslate := make([]*mcptool.Untrusted, 0, len(g.NeverTranslate))
+	for _, term := range g.NeverTranslate {
+		if u := mcptool.MarkUntrusted("brand_guide", term); u != nil {
+			neverTranslate = append(neverTranslate, u)
+		}
+	}
+	languages := make(map[string]BrandGuideLanguageOut, len(g.Languages))
+	for code, entry := range g.Languages {
+		examples := make([]*mcptool.Untrusted, 0, len(entry.Examples))
+		for _, ex := range entry.Examples {
+			if u := mcptool.MarkUntrusted("brand_guide", ex); u != nil {
+				examples = append(examples, u)
+			}
+		}
+		languages[code] = BrandGuideLanguageOut{
+			About:    mcptool.MarkUntrusted("brand_guide", entry.About),
+			Tone:     mcptool.MarkUntrusted("brand_guide", entry.Tone),
+			Avoid:    mcptool.MarkUntrusted("brand_guide", entry.Avoid),
+			Examples: examples,
+		}
+	}
+	return nil, BrandGuideOut{
+		Revision:       g.Revision,
+		FormOfAddress:  g.FormOfAddress,
+		NeverTranslate: neverTranslate,
+		Languages:      languages,
+		ServedLanguages: append(make([]string, 0, len(g.ServedLanguages)),
+			g.ServedLanguages...),
+	}, nil
+}
+
 type CheckPageIn struct {
 	Pages []string `json:"pages" jsonschema:"document keys to check for publishing, e.g. [\"page:about\"]"`
 }

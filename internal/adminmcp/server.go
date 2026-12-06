@@ -141,6 +141,9 @@ var untrustedNote = mcptool.UntrustedNote("Text a customer or sender " +
 var builderUntrustedNote = mcptool.UntrustedNote(
 	"Page copy, labels and media alt text stored in the store")
 
+var brandGuideUntrustedNote = mcptool.UntrustedNote(
+	"Brand guide text stored in the store")
+
 func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    id.Name,
@@ -156,8 +159,9 @@ func newServer(d Deps, cats *catalogueCache, id serverIdentity) *mcp.Server {
 		SetCacheable: mcptool.Cacheable(d.ListTTL, mcptool.CachePrivate),
 		Instructions: "Reads the store's orders, sales, stock, customers, " +
 			"reviews and contact messages, and edits drafts of its pages, " +
-			"as the connected person's role allows. Nothing here publishes; " +
-			"a person publishes in the editor.",
+			"as the connected person's role allows. Call get_brand_guide " +
+			"before writing or changing any store text. Nothing here " +
+			"publishes; a person publishes in the editor.",
 	})
 	h := &handlers{deps: d, cats: cats, surface: adminSurface{dj: d.Django}}
 	rec := mcptool.Recorder{Server: mcptool.ServerAdmin, Log: d.Log,
@@ -312,6 +316,15 @@ func addTools(
 			builderUntrustedNote,
 	}, h.findMedia)
 	add(srv, rec, keep, &mcp.Tool{
+		Name:        "get_brand_guide",
+		Annotations: mcptool.ReadOnly("Read the store's brand guide"),
+		Description: "Read the store's brand guide (form of address, " +
+			"protected terms that must not be translated, and per-language " +
+			"voice, things to avoid and examples). Call it before writing " +
+			"or changing any store text. Revision 0 means no guide has " +
+			"been saved yet." + brandGuideUntrustedNote,
+	}, h.getBrandGuide)
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "check_page",
 		Annotations: mcptool.ReadOnly("Check pages for publishing"),
 		Description: "Run the store's publish validation on one or more " +
@@ -356,7 +369,8 @@ func addTools(
 		Description: "Merge non-text settings or toggle disabled on one " +
 			"section, block or fixed part in a page draft; disabled is " +
 			"how a fixed part is hidden. Use set_texts for " +
-			"translatable text fields. Never publishes." +
+			"translatable text fields, and call get_brand_guide before " +
+			"writing or changing any store text. Never publishes." +
 			builderUntrustedNote,
 	}, h.updateSection)
 	add(srv, rec, keep, &mcp.Tool{
@@ -383,7 +397,8 @@ func addTools(
 		Annotations: mcptool.Changes("Set section or page texts"),
 		Description: "Set translatable text fields on a section, block or " +
 			"\"@document\" (SEO/page root) in one or more of get_page's " +
-			"languages or optionalLanguages. " +
+			"languages or optionalLanguages; call get_brand_guide first " +
+			"to follow the store's voice and protected terms. " +
 			"Never publishes." + builderUntrustedNote,
 	}, h.setTexts)
 	add(srv, rec, keep, &mcp.Tool{

@@ -42,7 +42,7 @@ const maxIdeas = 3
 var (
 	editorReads = []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media",
+		"find_media", "get_brand_guide",
 	}
 	editorWrites = []string{
 		"add_section", "update_section", "move_section", "remove_section",

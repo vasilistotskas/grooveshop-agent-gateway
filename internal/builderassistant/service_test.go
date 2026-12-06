@@ -63,6 +63,8 @@ func acme() *tenant.Tenant {
 type fakeDjango struct {
 	// onCatalogue, when set, runs before the catalogue is answered.
 	onCatalogue func(r *http.Request)
+	// brandGuideHandler, when set, overrides GET /api/v1/builder/brand-guide.
+	brandGuideHandler func(w http.ResponseWriter, r *http.Request)
 
 	mu        sync.Mutex
 	requests  []string
@@ -106,6 +108,14 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 				f.onCatalogue(r)
 			}
 			_, _ = w.Write(fixture(t, "builder_catalogue.json"))
+		case "GET /api/v1/builder/brand-guide":
+			if f.brandGuideHandler != nil {
+				f.brandGuideHandler(w, r)
+				return
+			}
+			assert.Equal(t, "StaffBearer owner-tok",
+				r.Header.Get("Authorization"))
+			_, _ = w.Write(fixture(t, "builder_brand_guide.json"))
 		case "GET /api/v1/tenant/ai-usage":
 			f.mu.Lock()
 			exhausted := f.exhausted
@@ -524,6 +534,7 @@ func TestAChangeTurnStreamsItsProposals(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{
 		"GET /api/v1/builder/staff-session",
+		"GET /api/v1/builder/brand-guide",
 		"GET /api/v1/tenant/ai-usage",
 		"GET /api/v1/builder/catalogue",
 		"POST /api/v1/tenant/ai-usage",
@@ -696,4 +707,104 @@ func TestAnUnansweredTurnIsLogged(t *testing.T) {
 	assert.InDelta(t, 1, line["model_calls"], 0)
 	assert.Equal(t, "stop", line["finish_reason"])
 	assert.NotContains(t, h.logs.String(), "Make the welcome warmer.")
+}
+
+// The brand guide is read once per turn before the model starts (even across
+// multiple model calls) and reaches the model's system prompt; a 200 with
+// revision 0 omits the block; a Django error refuses before streaming and
+// spends no quota turn.
+func TestBrandGuideIsReadOncePerTurnAndRefusesOnError(t *testing.T) {
+	t.Run("read once across multi-step turn", func(t *testing.T) {
+		var guideCalls atomic.Int32
+		var systemPrompts []string
+		var modelCalls atomic.Int32
+		responses := []string{
+			toolCall("get_page", map[string]any{"page": "page:about"}),
+			reply("Done."),
+		}
+		model := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			var reqBody struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &reqBody))
+			if len(reqBody.Messages) > 0 && reqBody.Messages[0].Role == "system" {
+				systemPrompts = append(systemPrompts, reqBody.Messages[0].Content)
+			}
+			n := int(modelCalls.Add(1))
+			return sseResponse(responses[n-1]), nil
+		})
+		h := newHarness(t, model)
+		h.dj.brandGuideHandler = func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "StaffBearer owner-tok", r.Header.Get("Authorization"))
+			guideCalls.Add(1)
+			_, _ = w.Write(fixture(t, "builder_brand_guide.json"))
+		}
+		rec := h.post(t, acme(), "owner-tok", pageBody(t, nil))
+		evs := events(t, rec)
+		assert.Equal(t, []string{"tool", "tool", "delta", "done"}, names(evs))
+		assert.Equal(t, int32(1), guideCalls.Load(), "brand guide read once per turn")
+		require.Len(t, systemPrompts, 2)
+		assert.Contains(t, systemPrompts[0], "BEGIN STORE BRAND GUIDE")
+		assert.Contains(t, systemPrompts[0], "Κατάστημα χειροποίητων κεραμικών από την Αθήνα.")
+	})
+
+	t.Run("revision 0 omits brand guide block", func(t *testing.T) {
+		var gotSystem string
+		model := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			var reqBody struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &reqBody))
+			if len(reqBody.Messages) > 0 {
+				gotSystem = reqBody.Messages[0].Content
+			}
+			return sseResponse(reply("Done.")), nil
+		})
+		h := newHarness(t, model)
+		h.dj.brandGuideHandler = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"revision":0,"formOfAddress":"formal","neverTranslate":[],"languages":{},"servedLanguages":["el","en"]}`))
+		}
+		rec := h.post(t, acme(), "owner-tok", pageBody(t, nil))
+		evs := events(t, rec)
+		assert.Equal(t, []string{"delta", "done"}, names(evs))
+		assert.NotContains(t, gotSystem, "BEGIN STORE BRAND GUIDE")
+	})
+
+	for _, c := range []struct {
+		name       string
+		upstream   int
+		wantStatus int
+		wantCode   string
+	}{
+		{"upstream 500", http.StatusInternalServerError, http.StatusServiceUnavailable, codeUnavailable},
+		{"upstream 404", http.StatusNotFound, http.StatusServiceUnavailable, codeUnavailable},
+		{"upstream 401", http.StatusUnauthorized, http.StatusUnauthorized, codeSessionExpired},
+		{"upstream 403", http.StatusForbidden, http.StatusForbidden, codeCannotEdit},
+		{"upstream 429", http.StatusTooManyRequests, http.StatusTooManyRequests, codeRateLimited},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, noModel(t))
+			h.dj.brandGuideHandler = func(w http.ResponseWriter, _ *http.Request) {
+				if c.upstream == http.StatusTooManyRequests {
+					w.Header().Set("Retry-After", "5")
+				}
+				w.WriteHeader(c.upstream)
+				_, _ = w.Write([]byte(`{"detail":"err"}`))
+			}
+			rec := h.post(t, acme(), "owner-tok", pageBody(t, nil))
+			assert.Equal(t, c.wantStatus, rec.Code)
+			assert.Equal(t, c.wantCode, decodeRefusal(t, rec).Code)
+			assert.Zero(t, h.redis.turns.Load(), "no quota turn spent on brand guide failure")
+		})
+	}
 }

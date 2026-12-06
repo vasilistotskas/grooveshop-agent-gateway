@@ -481,3 +481,43 @@ func (c *Client) BuilderStaffSession(
 	}
 	return &out, nil
 }
+
+// BuilderBrandGuideLanguage is one language's writing guidance from
+// GET /builder/brand-guide. Django's schema leaves each property optional
+// (defaulting to empty), and readers treat the zero value as not set.
+type BuilderBrandGuideLanguage struct {
+	About    string   `json:"about" contract:"optional"`
+	Tone     string   `json:"tone" contract:"optional"`
+	Avoid    string   `json:"avoid" contract:"optional"`
+	Examples []string `json:"examples" contract:"optional"`
+}
+
+// BuilderBrandGuide is the store's brand guide from GET /builder/brand-guide.
+// Only the fields the gateway reads are decoded; limits, updatedAt and
+// updatedBy belong to the editor's settings panel.
+type BuilderBrandGuide struct {
+	Revision        int64                                `json:"revision"`
+	FormOfAddress   string                               `json:"formOfAddress"`
+	NeverTranslate  []string                             `json:"neverTranslate"`
+	Languages       map[string]BuilderBrandGuideLanguage `json:"languages"`
+	ServedLanguages []string                             `json:"servedLanguages"`
+}
+
+// GetBrandGuide reads the store's brand guide. When no guide has been saved
+// yet, Django answers 200 with Revision 0 and empty Languages.
+func (c *Client) GetBrandGuide(
+	ctx context.Context, host, lang string, auth Auth,
+) (*BuilderBrandGuide, error) {
+	var out BuilderBrandGuide
+	err := c.get(ctx, request{
+		path:     "/builder/brand-guide",
+		host:     host,
+		language: lang,
+		headers:  auth.headers(),
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
