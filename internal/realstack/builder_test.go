@@ -91,7 +91,7 @@ func personPublishesPage(t *testing.T, email, key string) {
 	managePy(t, fmt.Sprintf(`
 from django_tenants.utils import (
     get_public_schema_name, schema_context, tenant_context)
-from builder import services
+from builder.services import drafts, publishing
 from tenant.auth_backends import PlatformStaffBackend
 from tenant.models import Tenant
 from user.models import UserAccount
@@ -99,9 +99,9 @@ with schema_context(get_public_schema_name()):
     person = PlatformStaffBackend().get_user(
         UserAccount.objects.get(email=%q).pk)
 with tenant_context(Tenant.objects.get(schema_name="demostore")):
-    page = services.save_draft(person, key=%q,
+    page = drafts.save_draft(person, key=%q,
         draft={"sections": {}, "order": []}, i18n={}, expected_revision=0)
-    services.publish(person, keys=[%q],
+    publishing.publish(person, keys=[%q],
         reviewed={%q: page.draft_revision}, note="Made by a person")
 `, email, key, key, key))
 }
@@ -140,6 +140,32 @@ func getPage(t *testing.T, s *mcp.ClientSession, key string) map[string]any {
 
 func byLanguage(el, en string) map[string]string {
 	return map[string]string{"el": el, "en": en}
+}
+
+// textsIn is every string value of a JSON body, decoded, one a line: a
+// text checked against it is found however the body escapes it.
+func textsIn(t *testing.T, body string) string {
+	t.Helper()
+	var doc any
+	require.NoError(t, json.Unmarshal([]byte(body), &doc), body)
+	var texts []string
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			texts = append(texts, v)
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			for _, item := range v {
+				walk(item)
+			}
+		}
+	}
+	walk(doc)
+	return strings.Join(texts, "\n")
 }
 
 // An ADMIN's app reads a page a person released, adds a section, writes its
@@ -263,18 +289,28 @@ func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 		shared.Path)
 	share := path.Base(shared.Path)
 	// Opened as the storefront's share page opens it: anyone holding the
-	// link sees the draft, in either language.
-	for language, want := range question {
+	// link sees the draft. The store serves Greek alone, so a read asking
+	// for English is answered in Greek (django #954), and the English text
+	// the app wrote shows nowhere until the store serves English.
+	for _, locale := range []string{"el", "en"} {
 		status, body := storeAPI(t, http.MethodGet, "/builder/preview/"+
-			share+"/"+faqSlug+"?locale="+language, "", nil)
+			share+"/"+faqSlug+"?locale="+locale, "", nil)
 		require.Equal(t, http.StatusOK, status, body)
-		assert.Contains(t, body, want)
+		assert.Contains(t, body, `"locale":"el"`, locale)
+		shown := textsIn(t, body)
+		for _, text := range []map[string]string{question, answer, heading} {
+			assert.Contains(t, shown, text["el"], locale)
+			assert.NotContains(t, shown, text["en"], locale)
+		}
 	}
 	// The shoppers still see the release.
 	status, body := storeAPI(t, http.MethodGet,
-		"/builder/published/"+faqSlug+"?locale=en", "", nil)
+		"/builder/published/"+faqSlug, "", nil)
 	require.Equal(t, http.StatusOK, status, body)
-	assert.NotContains(t, body, question["en"])
+	shown := textsIn(t, body)
+	for _, text := range []map[string]string{question, answer, heading} {
+		assert.NotContains(t, shown, text["el"])
+	}
 
 	status, body = storeAPI(t, http.MethodPost, "/builder/publish", token,
 		map[string]any{
