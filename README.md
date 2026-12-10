@@ -1,4 +1,5 @@
 [![CI](https://github.com/vasilistotskas/grooveshop-agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/vasilistotskas/grooveshop-agent-gateway/actions/workflows/ci.yml)
+[![Coverage](https://raw.githubusercontent.com/vasilistotskas/grooveshop-agent-gateway/badges/coverage.svg)](https://github.com/vasilistotskas/grooveshop-agent-gateway/actions/workflows/ci.yml)
 
 # grooveshop-agent-gateway
 

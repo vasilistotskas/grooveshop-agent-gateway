@@ -54,6 +54,8 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    outputs:
+      statements: ${{ steps.coverage.outputs.total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -81,6 +83,7 @@ jobs:
           go tool cover -html=coverage.out -o coverage.html
           total="$(go tool cover -func=coverage.out | awk '$1 == "total:" { sub(/%$/, "", $NF); print $NF }')"
           echo "Total coverage: ${total}% of statements (floor ${COVERAGE_FLOOR}%)"
+          echo "total=$total" >> "$GITHUB_OUTPUT"
           {
             echo '## Coverage Report'
             echo '| Metric | Coverage | Floor |'
@@ -99,6 +102,20 @@ jobs:
             coverage.out
             coverage.html
           if-no-files-found: error
+
+  # The README's coverage badge, redrawn on each push to main. Go's tool
+  # counts statements, not lines or branches, so the badge says so.
+  coverage-badge:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: write
+    # The one badge drawer every GrooveShop repository calls (its header
+    # says how the badge is drawn and where it is kept).
+    uses: vasilistotskas/grooveshop-django-api/.github/workflows/coverage-badge.yml@main
+    with:
+      lines: ${{ needs.test.outputs.statements }}
+      lines-label: statements
 
   build:
     runs-on: ubuntu-latest
