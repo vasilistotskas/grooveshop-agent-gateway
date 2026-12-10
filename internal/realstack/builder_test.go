@@ -142,6 +142,32 @@ func byLanguage(el, en string) map[string]string {
 	return map[string]string{"el": el, "en": en}
 }
 
+// textsIn is every string value of a JSON body, decoded, one a line: a
+// text checked against it is found however the body escapes it.
+func textsIn(t *testing.T, body string) string {
+	t.Helper()
+	var doc any
+	require.NoError(t, json.Unmarshal([]byte(body), &doc), body)
+	var texts []string
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			texts = append(texts, v)
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			for _, item := range v {
+				walk(item)
+			}
+		}
+	}
+	walk(doc)
+	return strings.Join(texts, "\n")
+}
+
 // An ADMIN's app reads a page a person released, adds a section, writes its
 // texts in both languages and its settings, shares a preview and
 // restores the page, every change a draft credited to the app. A write on
@@ -271,14 +297,20 @@ func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 			share+"/"+faqSlug+"?locale="+locale, "", nil)
 		require.Equal(t, http.StatusOK, status, body)
 		assert.Contains(t, body, `"locale":"el"`, locale)
-		assert.Contains(t, body, question["el"], locale)
-		assert.NotContains(t, body, question["en"], locale)
+		shown := textsIn(t, body)
+		for _, text := range []map[string]string{question, answer, heading} {
+			assert.Contains(t, shown, text["el"], locale)
+			assert.NotContains(t, shown, text["en"], locale)
+		}
 	}
 	// The shoppers still see the release.
 	status, body := storeAPI(t, http.MethodGet,
 		"/builder/published/"+faqSlug, "", nil)
 	require.Equal(t, http.StatusOK, status, body)
-	assert.NotContains(t, body, question["el"])
+	shown := textsIn(t, body)
+	for _, text := range []map[string]string{question, answer, heading} {
+		assert.NotContains(t, shown, text["el"])
+	}
 
 	status, body = storeAPI(t, http.MethodPost, "/builder/publish", token,
 		map[string]any{
