@@ -51,7 +51,9 @@ vulnerability and tidy checks), the unit and integration tests (with
 `-race`) and the build. The test job merges both runs' coverage profiles,
 writes the total to the run summary, uploads a `coverage-report` artifact
 and fails below `COVERAGE_FLOOR` (`ci.yml`): a floor, raised as coverage
-grows, never lowered to make a run pass. Locally:
+grows, never lowered to make a run pass. On a push to `main`, the
+`coverage-badge` job redraws the README's badge from that total through the
+Django repository's reusable `coverage-badge.yml`. Locally:
 `go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/...`
 then `go tool cover -html=coverage.out`. `-race` requires
 cgo; the local Go builds with `CGO_ENABLED=0` and has no C compiler, so
