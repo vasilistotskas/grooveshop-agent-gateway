@@ -263,18 +263,22 @@ func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 		shared.Path)
 	share := path.Base(shared.Path)
 	// Opened as the storefront's share page opens it: anyone holding the
-	// link sees the draft, in either language.
-	for language, want := range question {
+	// link sees the draft. The store serves Greek alone, so a read asking
+	// for English is answered in Greek (django #954), and the English text
+	// the app wrote shows nowhere until the store serves English.
+	for _, locale := range []string{"el", "en"} {
 		status, body := storeAPI(t, http.MethodGet, "/builder/preview/"+
-			share+"/"+faqSlug+"?locale="+language, "", nil)
+			share+"/"+faqSlug+"?locale="+locale, "", nil)
 		require.Equal(t, http.StatusOK, status, body)
-		assert.Contains(t, body, want)
+		assert.Contains(t, body, `"locale":"el"`, locale)
+		assert.Contains(t, body, question["el"], locale)
+		assert.NotContains(t, body, question["en"], locale)
 	}
 	// The shoppers still see the release.
 	status, body := storeAPI(t, http.MethodGet,
-		"/builder/published/"+faqSlug+"?locale=en", "", nil)
+		"/builder/published/"+faqSlug, "", nil)
 	require.Equal(t, http.StatusOK, status, body)
-	assert.NotContains(t, body, question["en"])
+	assert.NotContains(t, body, question["el"])
 
 	status, body = storeAPI(t, http.MethodPost, "/builder/publish", token,
 		map[string]any{
