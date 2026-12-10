@@ -714,9 +714,8 @@ func TestCreateCheckoutOnACartInACheckout(t *testing.T) {
 			"the holder was written")
 		assert.Equal(t, holder, heldBy(t, stack.rdb, cart))
 	}
-	// replaced checks a create that started a new checkout on the cart,
-	// and returns its id.
-	replaced := func(t *testing.T, cart, old string) string {
+	// replaced checks a create that started a new checkout on the cart.
+	replaced := func(t *testing.T, cart, old string) {
 		t.Helper()
 		a := p.create(ctx, cart, nil)
 		require.Empty(t, a.refusal)
@@ -726,7 +725,6 @@ func TestCreateCheckoutOnACartInACheckout(t *testing.T) {
 		s := stack.storedSession(t, a.id)
 		assert.Equal(t, cart, s.CartID)
 		assert.Equal(t, checkout.StatusIncomplete, s.Status)
-		return a.id
 	}
 	// ready is the id of a cash-on-delivery checkout on the cart that is
 	// ready to complete.
