@@ -91,7 +91,7 @@ func personPublishesPage(t *testing.T, email, key string) {
 	managePy(t, fmt.Sprintf(`
 from django_tenants.utils import (
     get_public_schema_name, schema_context, tenant_context)
-from builder import services
+from builder.services import drafts, publishing
 from tenant.auth_backends import PlatformStaffBackend
 from tenant.models import Tenant
 from user.models import UserAccount
@@ -99,9 +99,9 @@ with schema_context(get_public_schema_name()):
     person = PlatformStaffBackend().get_user(
         UserAccount.objects.get(email=%q).pk)
 with tenant_context(Tenant.objects.get(schema_name="demostore")):
-    page = services.save_draft(person, key=%q,
+    page = drafts.save_draft(person, key=%q,
         draft={"sections": {}, "order": []}, i18n={}, expected_revision=0)
-    services.publish(person, keys=[%q],
+    publishing.publish(person, keys=[%q],
         reviewed={%q: page.draft_revision}, note="Made by a person")
 `, email, key, key, key))
 }
