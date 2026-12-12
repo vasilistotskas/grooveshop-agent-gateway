@@ -21,7 +21,7 @@ behind basic auth).
 | Path | What it serves |
 |---|---|
 | `POST /mcp` | MCP server (stateless streamable HTTP): catalogue, cart, shipping, pickup-point, store-policy, order-tracking and restock/price-drop alert tools, the UCP checkout capability's canonical tools, and account tools for shoppers who linked their account over OAuth |
-| `POST /mcp/admin` | Store-admin MCP server: the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages from their own AI app, and edits page-builder drafts (never publishes), by role, with a staff token from Django's staff issuer |
+| `POST /mcp/admin` | Store-admin MCP server: the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages from their own AI app, and edits page-builder drafts (never publishes), by role, with a staff token from Django's staff issuer; the store's other writes are tools listed from Django's action catalogue |
 | `GET /mcp/server-card`, `GET /.well-known/ard.json`, `GET /.well-known/ai-catalog.json` | Agent discovery: the MCP Server Card, the ARD manifest and the AI Catalog, built from the tools the store actually serves |
 | `GET /.well-known/ucp` | UCP business profile, with the platform's own payment handler (`space.grooveshop.payments`) |
 | `/acp/*` | ACP agentic checkout REST, enabled per store |

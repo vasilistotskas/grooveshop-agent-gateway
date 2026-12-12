@@ -95,7 +95,7 @@ func newBuilderFake(t *testing.T) *builderFake {
 	require.NoError(t, err)
 
 	return &builderFake{
-		granted:     Scopes,
+		granted:     testScopes,
 		docBody:     loadFixture(t, "builder_document.json"),
 		themeBody:   themeDoc,
 		catBody:     catRaw,
@@ -135,10 +135,13 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 			return
 		}
 
+		if serveEmptyCatalogue(w, r) {
+			return
+		}
 		switch {
 		case r.URL.Path == "/api/v1/agent/staff/me":
 			scopes := []map[string]any{}
-			for _, s := range Scopes {
+			for _, s := range testScopes {
 				granted, allowed := false, true
 				for _, g := range f.granted {
 					if g == s {
@@ -291,6 +294,7 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 
 	allowed := map[string]bool{
 		"GET /api/v1/agent/staff/me":                                   true,
+		"GET /api/v1/agent/staff/actions":                              true,
 		"GET /api/v1/builder/documents":                                true,
 		"GET /api/v1/builder/documents/page:about":                     true,
 		"GET /api/v1/builder/documents/theme":                          true,

@@ -33,14 +33,9 @@ import (
 // Path is the staff MCP server's path on the store's domain.
 const Path = "/mcp/admin"
 
-// Scopes are the scopes the admin tools need, one per area, in the order
-// Django's consent page lists them (src/agent/staff.py).
-var Scopes = []string{
-	ScopeOrders, ScopeSales, ScopeProfit, ScopeCatalog,
-	ScopeCustomers, ScopeReviews, ScopeMessages,
-	ScopeBuilderRead, ScopeBuilderWrite,
-}
-
+// The scopes the gateway's own tools need (src/agent/staff.py). Which
+// scopes a client asks for is the staff issuer's (StaffIssuer.Scopes),
+// never a list here: a scope Django adds needs no gateway release.
 const (
 	ScopeOrders       = "admin:orders:read"
 	ScopeSales        = "admin:sales:read"
@@ -98,11 +93,13 @@ func NewVerifier(
 
 // RequireStaff refuses /mcp/admin to anyone without a valid staff bearer.
 // Unlike the shoppers' /mcp there is nothing anonymous here, so a missing
-// token gets the challenge naming every read scope, which is what makes a
-// client start its OAuth flow. Its challenge sends the client to
-// /mcp/admin's metadata, and from there to the staff issuer.
+// token gets the challenge naming every scope the staff issuer offers,
+// which is what makes a client start its OAuth flow and what it asks
+// for. Its challenge sends the client to /mcp/admin's metadata, and from
+// there to the staff issuer.
 func RequireStaff(
-	v *identity.Verifier[*django.StaffProfile], log *slog.Logger,
+	v *identity.Verifier[*django.StaffProfile], issuer *StaffIssuer,
+	log *slog.Logger,
 ) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,8 +112,13 @@ func RequireStaff(
 			}
 			token, present := httpmw.BearerToken(r)
 			if !present || token == "" {
+				scopes, err := issuer.Scopes(r.Context())
+				if err != nil {
+					refuseWithoutScopes(w, r, log, err)
+					return
+				}
 				identity.WriteChallenge(w, ResourceMetadataURL(t),
-					`scope="`+strings.Join(Scopes, " ")+`"`,
+					`scope="`+strings.Join(scopes, " ")+`"`,
 					"connect your store's admin account first")
 				return
 			}

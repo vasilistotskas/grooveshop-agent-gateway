@@ -68,6 +68,8 @@ type contractParam struct {
 // OpenAPI document does not describe, with the reason.
 var outsideOpenAPI = map[string]string{
 	"Ping": "/health/live is the liveness probe, not part of the API schema",
+	"StaffIssuerScopes": "the staff issuer's RFC 8414 metadata is " +
+		"allauth's, at the host's root, outside the API schema",
 }
 
 var djangoContract = []contractCall{
@@ -196,6 +198,24 @@ var djangoContract = []contractCall{
 		query: []contractParam{{"status", false}, {"limit", false}},
 		out:   reflect.TypeFor[[]StaffReview](),
 		names: map[string]string{"StaffReview": "StaffReview"},
+	},
+	{
+		fn: "StaffActions", method: http.MethodGet,
+		path: "/agent/staff/actions", status: http.StatusOK,
+		out: reflect.TypeFor[StaffActionCatalogue](),
+		names: map[string]string{
+			"StaffActionCatalogue": "StaffActionCatalogue",
+			"StaffAction":          "StaffAction",
+		},
+	},
+	{
+		fn: "RunStaffAction", method: http.MethodPost,
+		path: "/agent/staff/actions/{name}", status: http.StatusOK,
+		body: reflect.TypeFor[StaffActionArgs](),
+		out:  reflect.TypeFor[StaffActionResult](),
+		names: map[string]string{
+			"StaffActionResult": "StaffActionResult",
+		},
 	},
 	{
 		fn: "StaffMessages", method: http.MethodGet,
@@ -801,13 +821,14 @@ type schemaGen struct {
 }
 
 // topLevel is a request or response body: its struct must be named after
-// the Django component it maps to.
+// the Django component it maps to. A free-form object (a map, such as an
+// action's arguments) has no component.
 func (g *schemaGen) topLevel(t reflect.Type) map[string]any {
 	elem := t
 	for elem.Kind() == reflect.Slice {
 		elem = elem.Elem()
 	}
-	if _, ok := g.names[goTypeName(elem)]; !ok {
+	if _, ok := g.names[goTypeName(elem)]; !ok && elem.Kind() != reflect.Map {
 		g.t.Fatalf("%s: name its Django component in the registry", elem)
 	}
 	return g.schema(t)

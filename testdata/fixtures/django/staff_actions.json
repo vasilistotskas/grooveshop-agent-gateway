@@ -1,0 +1,64 @@
+{
+  "version": "73e657ef04d70b4f",
+  "actions": [
+    {
+      "name": "set_alert_level",
+      "title": "Set a product's low-stock alert level",
+      "description": "Sets the stock level at which the team is alerted.",
+      "tier": "a",
+      "scope": "admin:test:write",
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product": {
+            "type": "integer"
+          },
+          "level": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "staffNote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "alertWindow": {
+            "$ref": "#/$defs/AlertWindowRequest"
+          }
+        },
+        "required": [
+          "level",
+          "product"
+        ],
+        "$defs": {
+          "AlertWindowRequest": {
+            "type": "object",
+            "properties": {
+              "startsAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the level applies."
+              },
+              "reasonCode": {
+                "enum": [
+                  "season",
+                  "promotion"
+                ],
+                "type": "string",
+                "description": "* `season` - Season\n* `promotion` - Promotion",
+                "x-spec-enum-id": "548aaf56e58e9e10"
+              }
+            },
+            "required": [
+              "reasonCode",
+              "startsAt"
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    }
+  ]
+}

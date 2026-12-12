@@ -30,10 +30,13 @@ func ordersDjango(
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if serveEmptyCatalogue(w, r) {
+				return
+			}
 			switch r.URL.Path {
 			case "/api/v1/agent/staff/me":
 				scopes := []map[string]any{}
-				for _, s := range Scopes {
+				for _, s := range testScopes {
 					allowed := true
 					for _, b := range barred {
 						allowed = allowed && b != s

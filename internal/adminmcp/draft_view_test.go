@@ -17,7 +17,7 @@ import (
 // The tools that change or share a draft name the draft view; no other
 // tool does (spec 2026-01-26, "Resource Discovery": _meta.ui.resourceUri).
 func TestThePageToolsShowTheirDraftInTheView(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	listed, err := session.ListTools(t.Context(), nil)
@@ -44,7 +44,7 @@ func TestThePageToolsShowTheirDraftInTheView(t *testing.T) {
 // the store's own preview origin as a frame and nothing else; another
 // store's view declares that store's origin.
 func TestTheDraftViewDeclaresOnlyTheStoresPreviewOrigin(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	dj := f.serve(t)
 
 	other := acme()
@@ -113,7 +113,7 @@ func TestTheDraftViewCallsOnlyOurDraftTools(t *testing.T) {
 			r[1])
 	}
 
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)

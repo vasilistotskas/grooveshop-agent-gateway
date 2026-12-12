@@ -61,11 +61,11 @@ func (e *errorLines) logged() []string {
 // front of a handler that must not run, and returns the response.
 func requireStaffOn(
 	t *testing.T, ctx context.Context,
-	v *identity.Verifier[*django.StaffProfile], log *slog.Logger,
-	token string,
+	v *identity.Verifier[*django.StaffProfile], issuer *StaffIssuer,
+	log *slog.Logger, token string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
-	h := RequireStaff(v, log)(http.HandlerFunc(
+	h := RequireStaff(v, issuer, log)(http.HandlerFunc(
 		func(http.ResponseWriter, *http.Request) {
 			t.Error("an unverified call must not reach the handler")
 		}))
@@ -89,7 +89,12 @@ func TestAPanickingToolIsAnsweredOverTheStatelessHandler(t *testing.T) {
 			{Scope: ScopeOrders, Granted: true, Allowed: true},
 		},
 	}}
-	h := Handler(Deps{Log: slog.New(lines), Version: "test"})
+	// The SDK's handler over the server cache alone: the store actions'
+	// read (withActions) would reach the missing client before the tool.
+	h := statelessHandler(&serverCache{
+		deps:    Deps{Log: slog.New(lines), Version: "test"},
+		servers: map[string]*mcp.Server{},
+	})
 	session := connect(t, http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			ctx := withStaff(tenant.NewContext(r.Context(), acme()), staff)
@@ -124,7 +129,7 @@ func TestACallerThatHungUpIsNotAnError(t *testing.T) {
 		ctx, hangUp := context.WithCancel(t.Context())
 		hangUp()
 
-		rec := requireStaffOn(t, ctx, v, slog.New(lines), goodToken)
+		rec := requireStaffOn(t, ctx, v, nil, slog.New(lines), goodToken)
 
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		assert.Empty(t, lines.logged())
@@ -134,16 +139,16 @@ func TestACallerThatHungUpIsNotAnError(t *testing.T) {
 }
 
 // A Bearer header with no token is no credential: the challenge naming
-// every read scope, and Django is not asked.
-func TestAnEmptyBearerIsChallengedWithEveryReadScope(t *testing.T) {
+// the issuer's scopes, and the token is not verified.
+func TestAnEmptyBearerIsChallengedWithTheIssuersScopes(t *testing.T) {
 	f := &fakeDjango{}
 	dj := f.serve(t)
 
 	rec := requireStaffOn(t, t.Context(), NewVerifier(dj, quietLog()),
-		quietLog(), "")
+		NewStaffIssuer(dj, testConnectHost), quietLog(), "")
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer scope="`+strings.Join(Scopes, " ")+`", `+
+	assert.Equal(t, `Bearer scope="`+strings.Join(resourceScopes, " ")+`", `+
 		`resource_metadata="https://shop.acme.test`+
 		`/.well-known/oauth-protected-resource/mcp/admin"`,
 		rec.Header().Get("WWW-Authenticate"))
@@ -190,7 +195,7 @@ func TestAFailedStaffVerificationIsUnavailableAndNotCached(t *testing.T) {
 
 			var seen []int32
 			for range 2 {
-				rec := requireStaffOn(t, t.Context(), v, slog.New(lines),
+				rec := requireStaffOn(t, t.Context(), v, nil, slog.New(lines),
 					goodToken)
 				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 				seen = append(seen, probes.Load())
