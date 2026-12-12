@@ -274,6 +274,7 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		{"check_page", map[string]any{"pages": []string{"page:about"}}},
 		{"list_versions", map[string]any{"page": "page:about"}},
 		{"preview_link", map[string]any{"pages": []map[string]any{{"page": "page:about", "revision": 7}}}},
+		{"create_page", map[string]any{"key": "page:launch", "title": map[string]any{"el": "Έναρξη", "en": "Launch"}}},
 		{"add_section", map[string]any{"page": "page:about", "revision": 7, "type": "hero_banner"}},
 		{"update_section", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true}},
 		{"move_section", map[string]any{"page": "page:about", "revision": 7, "id": "faq_1", "to": 0}},
@@ -295,6 +296,7 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		"GET /api/v1/builder/documents/theme":                          true,
 		"PUT /api/v1/builder/documents/page:about/draft":               true,
 		"PUT /api/v1/builder/documents/theme/draft":                    true,
+		"PUT /api/v1/builder/documents/page:launch/draft":              true,
 		"GET /api/v1/builder/documents/page:about/versions":            true,
 		"POST /api/v1/builder/documents/page:about/versions/3/restore": true,
 		"GET /api/v1/builder/catalogue":                                true,
@@ -727,6 +729,7 @@ func TestAStaffRoleReadsButIsRefusedWrites(t *testing.T) {
 	}{
 		{"check_page", map[string]any{"pages": []string{"page:about"}}},
 		{"preview_link", map[string]any{"pages": []map[string]any{{"page": "page:about", "revision": 7}}}},
+		{"create_page", map[string]any{"key": "page:launch", "title": map[string]any{"el": "Έναρξη", "en": "Launch"}}},
 		{"add_section", map[string]any{"page": "page:about", "revision": 7, "type": "hero_banner"}},
 		{"update_section", map[string]any{"page": "page:about", "revision": 7, "id": "hero_1", "disabled": true}},
 		{"move_section", map[string]any{"page": "page:about", "revision": 7, "id": "faq_1", "to": 0}},

@@ -1042,14 +1042,11 @@ type NodeWriteOut struct {
 }
 
 type AddSectionIn struct {
-	Page     string                       `json:"page" jsonschema:"document key, e.g. page:about"`
-	Revision int64                        `json:"revision" jsonschema:"draft revision from your last read or write"`
-	Type     string                       `json:"type" jsonschema:"bare block type name from list_blocks"`
-	At       *int                         `json:"at,omitempty" jsonschema:"0-based insertion index; omitted appends to the end"`
-	Parent   string                       `json:"parent,omitempty" jsonschema:"parent node id when adding a child block"`
-	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the default preset"`
-	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, in each of get_page's languages (its optionalLanguages may be left out), e.g. {\"/heading\":{\"el\":\"...\"}}"`
-	Blocks   []AddBlockIn                 `json:"blocks,omitempty" jsonschema:"child blocks to start with, in order, replacing the default preset's; needed when the preset's children have required text (e.g. faq items)"`
+	Page     string `json:"page" jsonschema:"document key, e.g. page:about"`
+	Revision int64  `json:"revision" jsonschema:"draft revision from your last read or write"`
+	NewSectionIn
+	At     *int   `json:"at,omitempty" jsonschema:"0-based insertion index; omitted appends to the end"`
+	Parent string `json:"parent,omitempty" jsonschema:"parent node id when adding a child block"`
 }
 
 // parentType is the catalogue entry of the node add_section adds a child
@@ -1082,6 +1079,151 @@ func childLimit(cat *parsedCatalogue, parent *catalogueBlock) int {
 	return limit
 }
 
+// sectionBlock is the catalogue entry of the block type typ for a section
+// the caller asked for at path, read again once when seen lacks it (a
+// storefront deploy or a feature just switched on added it); a type the
+// store still does not offer is refused.
+func (h *handlers) sectionBlock(
+	ctx context.Context, t *tenant.Tenant, p pages, seen *parsedCatalogue,
+	typ, path string,
+) (*parsedCatalogue, *catalogueBlock, error) {
+	cat, b, err := h.offeredBlock(ctx, t, p, seen, typ)
+	if err != nil {
+		return nil, nil, err
+	}
+	if b == nil {
+		return nil, nil, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path:    path,
+				Code:    django.CodeUnknownBlockType,
+				Message: fmt.Sprintf("unknown block type %q", typ),
+			}},
+			Hint: "call list_blocks to see available blocks for this page",
+		}
+	}
+	return cat, b, nil
+}
+
+// NewSectionIn is a section's start: what add_section and create_page
+// take to make one.
+type NewSectionIn struct {
+	Type     string                       `json:"type" jsonschema:"bare block type name from list_blocks"`
+	Settings map[string]any               `json:"settings,omitempty" jsonschema:"non-text settings merged onto the default preset"`
+	Texts    map[string]map[string]string `json:"texts,omitempty" jsonschema:"translatable pointers to language-keyed text, in each of get_page's languages (its optionalLanguages may be left out), e.g. {\"/heading\":{\"el\":\"...\"}}"`
+	Blocks   []AddBlockIn                 `json:"blocks,omitempty" jsonschema:"child blocks to start with, in order, replacing the default preset's; needed when the preset's children have required text (e.g. faq items)"`
+}
+
+// newSection makes the node of block b from in, with its texts in i18n,
+// its ids unused so far (used grows by them), checked against the
+// catalogue as a save is: the section is not placed, nor are its limits
+// among its siblings checked. It answers the node's id.
+func newSection(
+	cat *parsedCatalogue, b *catalogueBlock, in NewSectionIn,
+	used map[string]struct{}, i18n draftI18n,
+) (string, *draftNode, error) {
+	if in.Settings != nil {
+		if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
+			return "", nil, &mcptool.ToolError{
+				Code: mcptool.CodeInvalid,
+				Problems: []mcptool.Problem{{
+					Path:    ptr,
+					Code:    "translatable_setting",
+					Message: ptr + " is a translatable text field",
+				}},
+				Hint: "pass translatable text fields in texts instead of settings",
+			}
+		}
+	}
+
+	newID := uniqueNodeID(b.Type, used)
+	node, err := instantiateBlock(cat, b.Type, newID, in.Settings, nil, used)
+	if err != nil {
+		return "", nil, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Hint: err.Error(),
+		}
+	}
+
+	if len(in.Texts) > 0 {
+		if probs := applyTexts(newID, node.Settings, i18n, in.Texts,
+			b.Translatable, cat.languages.Base, cat.languages.Overlays); len(probs) > 0 {
+			return "", nil, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: probs,
+				Hint:     "check translatable pointers with get_block and languages with get_page",
+			}
+		}
+	}
+
+	var childIDs []string
+	if in.Blocks != nil {
+		ids, probs := startBlocks(cat, b, newID, node, in.Blocks, used, i18n)
+		if len(probs) > 0 {
+			return "", nil, &mcptool.ToolError{
+				Code:     mcptool.CodeInvalid,
+				Problems: probs,
+				Hint:     "call get_block for the child types, settings and text fields",
+			}
+		}
+		childIDs = ids
+	}
+
+	probs, err := cat.validateNodeTree(node, "")
+	if err != nil {
+		return "", nil, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	overlayProbs, err := validateOverlayTexts(
+		cat, "block:"+b.Type, b.Schema, node.Settings,
+		newID, i18n, in.Texts, cat.languages.Base)
+	if err != nil {
+		return "", nil, catalogueBrokenErr(
+			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+	}
+	probs = append(probs, overlayProbs...)
+	for i, cid := range childIDs {
+		cb := cat.byType[in.Blocks[i].Type]
+		cprobs, err := validateOverlayTexts(
+			cat, "block:"+cb.Type, cb.Schema, node.Blocks[cid].Settings,
+			cid, i18n, in.Blocks[i].Texts, cat.languages.Base)
+		if err != nil {
+			return "", nil, catalogueBrokenErr(
+				"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
+		}
+		for j := range cprobs {
+			cprobs[j].Path = "/blocks/" + escapePointerToken(cid) + cprobs[j].Path
+		}
+		probs = append(probs, cprobs...)
+	}
+	if len(probs) > 0 {
+		// Name a child by its place in blocks, which the caller wrote,
+		// rather than by the id generated for it.
+		for i, cid := range childIDs {
+			from := "/blocks/" + escapePointerToken(cid)
+			to := "/blocks/" + strconv.Itoa(i)
+			for j := range probs {
+				if probs[j].Path == from || strings.HasPrefix(probs[j].Path, from+"/") {
+					probs[j].Path = to + strings.TrimPrefix(probs[j].Path, from)
+				}
+			}
+		}
+		hint := "call get_block for the schema"
+		if in.Blocks == nil && len(node.BlockOrder) > 0 {
+			hint = "call get_block for the schema; if the problems are in /blocks, " +
+				"the default preset's child blocks need settings: pass blocks " +
+				"with each child's type, settings and texts"
+		}
+		return "", nil, &mcptool.ToolError{
+			Code:     mcptool.CodeInvalid,
+			Problems: probs,
+			Hint:     hint,
+		}
+	}
+
+	return newID, node, nil
+}
+
 // AddBlockIn is one child block add_section starts a new block with.
 type AddBlockIn struct {
 	Type     string                       `json:"type" jsonschema:"bare block type the parent allows as a child (get_block)"`
@@ -1100,26 +1242,9 @@ func (h *handlers) addSection(
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	b, ok := cat.byType[in.Type]
-	if !ok {
-		// Refetched once: a block a storefront deploy or a feature just
-		// switched on added is offered at once, not after the cache expires.
-		cat, err = h.cats.refresh(ctx, p, t.SchemaName, cat)
-		if err != nil {
-			return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "catalogue not found")
-		}
-		b, ok = cat.byType[in.Type]
-	}
-	if !ok {
-		return nil, NodeWriteOut{}, &mcptool.ToolError{
-			Code: mcptool.CodeInvalid,
-			Problems: []mcptool.Problem{{
-				Path:    "/type",
-				Code:    django.CodeUnknownBlockType,
-				Message: fmt.Sprintf("unknown block type %q", in.Type),
-			}},
-			Hint: "call list_blocks to see available blocks for this page",
-		}
+	cat, b, err := h.sectionBlock(ctx, t, p, cat, in.Type, "/type")
+	if err != nil {
+		return nil, NodeWriteOut{}, err
 	}
 
 	doc, err := p.BuilderDocument(ctx, in.Page)
@@ -1207,104 +1332,10 @@ func (h *handlers) addSection(
 		idx = *in.At
 	}
 
-	if in.Settings != nil {
-		if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
-			return nil, NodeWriteOut{}, &mcptool.ToolError{
-				Code: mcptool.CodeInvalid,
-				Problems: []mcptool.Problem{{
-					Path:    ptr,
-					Code:    "translatable_setting",
-					Message: ptr + " is a translatable text field",
-				}},
-				Hint: "pass translatable text fields in texts instead of settings",
-			}
-		}
-	}
-
-	used := collectNodeIDs(draft)
-	newID := uniqueNodeID(b.Type, used)
-	node, err := instantiateBlock(cat, b.Type, newID, in.Settings, nil, used)
+	newID, node, err := newSection(cat, b, in.NewSectionIn,
+		collectNodeIDs(draft), i18n)
 	if err != nil {
-		return nil, NodeWriteOut{}, &mcptool.ToolError{
-			Code: mcptool.CodeInvalid,
-			Hint: err.Error(),
-		}
-	}
-
-	if len(in.Texts) > 0 {
-		if probs := applyTexts(newID, node.Settings, i18n, in.Texts,
-			b.Translatable, cat.languages.Base, cat.languages.Overlays); len(probs) > 0 {
-			return nil, NodeWriteOut{}, &mcptool.ToolError{
-				Code:     mcptool.CodeInvalid,
-				Problems: probs,
-				Hint:     "check translatable pointers with get_block and languages with get_page",
-			}
-		}
-	}
-
-	var childIDs []string
-	if in.Blocks != nil {
-		ids, probs := startBlocks(cat, b, newID, node, in.Blocks, used, i18n)
-		if len(probs) > 0 {
-			return nil, NodeWriteOut{}, &mcptool.ToolError{
-				Code:     mcptool.CodeInvalid,
-				Problems: probs,
-				Hint:     "call get_block for the child types, settings and text fields",
-			}
-		}
-		childIDs = ids
-	}
-
-	probs, err := cat.validateNodeTree(node, "")
-	if err != nil {
-		return nil, NodeWriteOut{}, catalogueBrokenErr(
-			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
-	}
-	overlayProbs, err := validateOverlayTexts(
-		cat, "block:"+b.Type, b.Schema, node.Settings,
-		newID, i18n, in.Texts, cat.languages.Base)
-	if err != nil {
-		return nil, NodeWriteOut{}, catalogueBrokenErr(
-			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
-	}
-	probs = append(probs, overlayProbs...)
-	for i, cid := range childIDs {
-		cb := cat.byType[in.Blocks[i].Type]
-		cprobs, err := validateOverlayTexts(
-			cat, "block:"+cb.Type, cb.Schema, node.Blocks[cid].Settings,
-			cid, i18n, in.Blocks[i].Texts, cat.languages.Base)
-		if err != nil {
-			return nil, NodeWriteOut{}, catalogueBrokenErr(
-				"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
-		}
-		for j := range cprobs {
-			cprobs[j].Path = "/blocks/" + escapePointerToken(cid) + cprobs[j].Path
-		}
-		probs = append(probs, cprobs...)
-	}
-	if len(probs) > 0 {
-		// Name a child by its place in blocks, which the caller wrote,
-		// rather than by the id generated for it.
-		for i, cid := range childIDs {
-			from := "/blocks/" + escapePointerToken(cid)
-			to := "/blocks/" + strconv.Itoa(i)
-			for j := range probs {
-				if probs[j].Path == from || strings.HasPrefix(probs[j].Path, from+"/") {
-					probs[j].Path = to + strings.TrimPrefix(probs[j].Path, from)
-				}
-			}
-		}
-		hint := "call get_block for the schema"
-		if in.Blocks == nil && len(node.BlockOrder) > 0 {
-			hint = "call get_block for the schema; if the problems are in /blocks, " +
-				"the default preset's child blocks need settings: pass blocks " +
-				"with each child's type, settings and texts"
-		}
-		return nil, NodeWriteOut{}, &mcptool.ToolError{
-			Code:     mcptool.CodeInvalid,
-			Problems: probs,
-			Hint:     hint,
-		}
+		return nil, NodeWriteOut{}, err
 	}
 
 	targetMap[newID] = node
