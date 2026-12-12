@@ -85,7 +85,7 @@ func TestAFailureNamesTheProvidersStatus(t *testing.T) {
 // A request that carries an image logs it by its length alone, as every
 // text is: the shape of a refused request never holds what a person gave.
 func TestAFailureLogsAnImageByItsLengthAlone(t *testing.T) {
-	const secret = "QUJDREVGR0hJSktMTU5PUA=="
+	const pixels = "dGVzdCBpbWFnZQ=="
 	req := httptest.NewRequest(http.MethodPost,
 		"https://provider.test/v1/chat/completions", nil)
 	raw, err := json.Marshal(map[string]any{
@@ -93,7 +93,7 @@ func TestAFailureLogsAnImageByItsLengthAlone(t *testing.T) {
 		"messages": []map[string]any{{"role": "user", "content": []map[string]any{
 			{"type": "text", "text": "the reference's words"},
 			{"type": "image_url", "image_url": map[string]any{
-				"url": "data:image/jpeg;base64," + secret}},
+				"url": "data:image/jpeg;base64," + pixels}},
 		}}},
 	})
 	require.NoError(t, err)
@@ -101,8 +101,8 @@ func TestAFailureLogsAnImageByItsLengthAlone(t *testing.T) {
 		return io.NopCloser(strings.NewReader(string(raw))), nil
 	}
 	shape := requestShape(req)
-	assert.NotContains(t, shape, secret)
+	assert.NotContains(t, shape, pixels)
 	assert.NotContains(t, shape, "the reference's words")
 	assert.Contains(t, shape, `"type":"image_url"`)
-	assert.Contains(t, shape, fmt.Sprintf("(%d chars)", len("data:image/jpeg;base64,"+secret)))
+	assert.Contains(t, shape, fmt.Sprintf("(%d chars)", len("data:image/jpeg;base64,"+pixels)))
 }
