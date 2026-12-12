@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/openai/openai-go/v3"
@@ -38,6 +39,12 @@ import (
 // storefront's server calls it, in the cluster: no public route leads
 // here.
 const Path = "/builder/assistant"
+
+// PlanPath is the route of the plan mode, which reads a person's reference
+// (.claude/rules/builder-assistant-sse.md). It is a route of its own so
+// that the larger body its images need is known before a byte of any
+// request is read: every other request is held to the ordinary cap.
+const PlanPath = "/builder/assistant/plan"
 
 // QuotaCaller is what the turn quota counts a staff member under
 // (ai.Quota): their Django user id.
@@ -60,6 +67,8 @@ type Service struct {
 	ai     *ai.Client
 	log    *slog.Logger
 	usage  modelloop.Reporter
+	// preparing is the slots of the references being prepared at once.
+	preparing chan struct{}
 	// tools is where the bridge records the calls the tool server refuses
 	// for their arguments before a handler runs.
 	tools mcptool.Recorder
@@ -75,8 +84,9 @@ func New(
 ) *Service {
 	return &Service{
 		cfg: cfg, dj: dj, editor: editor, quota: quota, budget: budget,
-		ai:  ai.New(cfg.AllowLocalWebhooks, opts...),
-		log: log,
+		ai:        ai.New(cfg.AllowLocalWebhooks, opts...),
+		log:       log,
+		preparing: make(chan struct{}, max(cfg.BuilderReferenceMaxConcurrent, 1)),
 		usage: modelloop.Reporter{Budget: budget, Log: log,
 			Metrics: metrics, Timeout: cfg.UpstreamTimeout},
 		tools: mcptool.Recorder{Server: mcptool.ServerBuilderAssistant,
@@ -87,7 +97,16 @@ func New(
 // Handler serves POST /builder/assistant behind the tenant middleware
 // that tops up the store's AI profile.
 func (s *Service) Handler() http.Handler {
-	return http.HandlerFunc(s.handle)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handle(w, r, false)
+	})
+}
+
+// PlanHandler serves POST /builder/assistant/plan.
+func (s *Service) PlanHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handle(w, r, true)
+	})
 }
 
 // refusal is the answer to a turn refused before its stream: the
@@ -118,7 +137,14 @@ func refuseWith(
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
+// emptyDraft and emptyI18n are the working copy a plan turn starts from: a
+// plan reads no page, only the document's key says what it can hold.
+const (
+	emptyDraft = `{"settings":{},"sections":{},"order":[]}`
+	emptyI18n  = `{}`
+)
+
+func (s *Service) handle(w http.ResponseWriter, r *http.Request, plan bool) {
 	t, ok := tenant.FromContext(r.Context())
 	if !ok {
 		refuse(w, http.StatusNotFound, "", codeAssistantUnavailable, "")
@@ -134,11 +160,26 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusNotFound, lang, codeAssistantUnavailable, "")
 		return
 	}
-	req, err := decodeRequest(w, r, requestLimits{
-		maxBytes:     s.cfg.BuilderAssistantMaxBodyBytes,
-		maxPlanBytes: s.cfg.BuilderReferenceMaxBodyBytes,
-		maxHistory:   s.cfg.BuilderAssistantMaxHistory,
-	})
+	reqLimits := requestLimits{
+		maxBytes:   s.cfg.BuilderAssistantMaxBodyBytes,
+		maxHistory: s.cfg.BuilderAssistantMaxHistory,
+		plan:       plan,
+	}
+	// A reference is the heavy part of a plan request: what it takes to
+	// read its body and prepare it is bounded per pod, a request waiting
+	// for its turn holds nothing yet.
+	release := func() {}
+	if plan {
+		reqLimits.maxBytes = s.cfg.BuilderReferenceMaxBodyBytes
+		select {
+		case s.preparing <- struct{}{}:
+			release = sync.OnceFunc(func() { <-s.preparing })
+			defer release()
+		case <-r.Context().Done():
+			return
+		}
+	}
+	req, err := decodeRequest(w, r, reqLimits)
 	if err != nil {
 		s.log.InfoContext(r.Context(), "builder assistant request refused",
 			slog.String("error", err.Error()))
@@ -166,8 +207,12 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	turn, err := adminmcp.NewEditorTurn(req.DocumentKey, req.Document.Draft,
-		req.Document.I18n, req.node(), auth, staff.Role)
+	draft, i18n := json.RawMessage(emptyDraft), json.RawMessage(emptyI18n)
+	if req.Document != nil {
+		draft, i18n = req.Document.Draft, req.Document.I18n
+	}
+	turn, err := adminmcp.NewEditorTurn(req.DocumentKey, draft, i18n,
+		req.node(), auth, staff.Role)
 	if err != nil {
 		s.log.InfoContext(ctx, "builder assistant request refused",
 			slog.String("error", err.Error()))
@@ -191,7 +236,13 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.Mode == modePlan:
 		var refErr *referenceError
-		if ref, err = referenceCapsOf(s.cfg).prepare(req.References); err != nil {
+		images, htmlBytes := len(req.References.Images), len(req.References.HTML)
+		ref, err = referenceCapsOf(s.cfg).prepare(req.References)
+		// What was prepared is in ref: the request's own copies, and the
+		// slot, are let go before the model is called.
+		req.References.Images, req.References.HTML = nil, ""
+		release()
+		if err != nil {
 			if !errors.As(err, &refErr) {
 				refuse(w, http.StatusInternalServerError, lang, codeUnavailable, "")
 				return
@@ -199,20 +250,21 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 			// Sizes and the reason only: never the reference.
 			s.log.InfoContext(ctx, "builder assistant reference refused",
 				slog.String("reason", refErr.reason),
-				slog.Int("images", len(req.References.Images)),
-				slog.Int("html_bytes", len(req.References.HTML)))
+				slog.Int("images", images), slog.Int("html_bytes", htmlBytes))
 			refuseWith(w, http.StatusBadRequest, codeReferenceRejected,
 				referenceMessage(lang, refErr))
 			return
 		}
 	case req.Plan != nil:
+		// The plan is built from as the person sees it: cleaned, then
+		// checked.
+		*req.Plan = req.Plan.cleaned().normalized()
 		if problems := lim.check(*req.Plan); len(problems) > 0 {
 			s.log.InfoContext(ctx, "builder assistant plan refused",
 				slog.Int("problems", len(problems)))
 			refuse(w, http.StatusBadRequest, lang, codeBadRequest, "")
 			return
 		}
-		*req.Plan = req.Plan.normalized()
 	}
 	// A plan turn writes no text of the store's, so it reads no brand guide.
 	var guide *django.BuilderBrandGuide
@@ -386,9 +438,13 @@ func (s *Service) runTurn(
 	}
 	messages = append(messages, openai.UserMessage(req.Message))
 
+	// A turn that builds a plan makes a read and a write per section: more
+	// calls, and the time for them.
 	iterations := s.cfg.BuilderAssistantMaxIterations
+	timeout := s.cfg.BuilderAssistantTurnTimeout
 	if req.Plan != nil {
 		iterations = s.cfg.BuilderReferenceBuildMaxIterations
+		timeout = s.cfg.BuilderReferenceBuildTurnTimeout
 	}
 	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
 		Profile:       t.AIProfile,
@@ -397,7 +453,7 @@ func (s *Service) runTurn(
 		Tools:         tools,
 		MaxIterations: iterations,
 		MaxTokens:     s.cfg.BuilderAssistantMaxTokens,
-		Timeout:       s.cfg.BuilderAssistantTurnTimeout,
+		Timeout:       timeout,
 		Refusal:       messageFor(req.Locale, msgRefusal),
 		Incomplete:    messageFor(req.Locale, msgIncomplete),
 	}, &editorSurface{br: br, turn: turn, sse: sse})

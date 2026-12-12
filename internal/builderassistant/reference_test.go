@@ -281,3 +281,69 @@ func TestADeeplyNestedFileIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, `text "deep text"`)
 }
+
+// A link or a button inside a sentence is part of it, and the lines stand in
+// document order: a line is where its element opens, not where it closes.
+func TestTheOutlineKeepsASentenceWhole(t *testing.T) {
+	assert.Equal(t, "paragraph \"Get 20% off everything today\"\n",
+		outlineOf(t, `<p>Get <a href="/x">20% off</a> everything today</p>`))
+	assert.Equal(t, "h2 \"Shop now\"\nitem \"Free delivery over 50\"\n",
+		outlineOf(t, `<h2><a href="/s">Shop</a> <button>now</button></h2>`+
+			`<ul><li>Free delivery <a href="/d">over 50</a></li></ul>`))
+
+	// Opened first, read first: the text of a container comes before the
+	// paragraph it holds.
+	assert.Equal(t, "text \"Intro words closing words\"\nparagraph \"Inner para\"\n",
+		outlineOf(t, `<div>Intro words <p>Inner para</p> closing words</div>`))
+	// A link in a container is a line of its own, between the lines around.
+	assert.Equal(t, "h1 \"Title\"\nlink \"Home\"\nparagraph \"Body\"\n",
+		outlineOf(t, `<h1>Title</h1><nav><a href="/">Home</a></nav><p>Body</p>`))
+	assert.Equal(t, "button \"Buy\"\n", outlineOf(t, `<div><button>Buy</button></div>`))
+}
+
+// What a person cannot see is not read: invisible characters, whichever
+// kind, and what a browser does not show.
+func TestTheOutlineReadsOnlyWhatAPersonSees(t *testing.T) {
+	hide := func(s string) string { // a byte per variation selector
+		var b strings.Builder
+		for _, c := range []byte(s) {
+			if c < 16 {
+				b.WriteRune(rune(0xFE00 + int(c)))
+			} else {
+				b.WriteRune(rune(0xE0100 + int(c) - 16))
+			}
+		}
+		return b.String()
+	}
+	out := outlineOf(t, `<p>Welcome`+hide("HIDDEN SENTENCE")+`</p>`+
+		"<p>fillᅟᅠㅤﾠ⠀ers</p>"+
+		`<div hidden>HIDDENATTR</div><div style="display: none">DISPLAYNONE</div>`+
+		`<div style="VISIBILITY:hidden">VISIBILITYHIDDEN</div>`+
+		`<p aria-hidden="true">ARIAHIDDEN</p><p aria-hidden="false">shown</p>`+
+		`<dialog><p>CLOSEDDIALOG</p></dialog><dialog open><p>open dialog</p></dialog>`+
+		`<img alt="IMGHIDDEN" hidden>`)
+
+	assert.Equal(t, "paragraph \"Welcome\"\nparagraph \"fillers\"\n"+
+		"paragraph \"shown\"\nparagraph \"open dialog\"\n", out)
+}
+
+// Every element the outline drops takes what it holds with it. The list is
+// the test's own: one read off the code would lose a tag with its entry.
+func TestTheOutlineDropsEverySkippedElementWhole(t *testing.T) {
+	for _, tag := range []string{
+		"script", "style", "iframe", "svg", "form", "noscript", "noembed",
+		"noframes", "template", "object", "canvas", "math", "select",
+		"textarea", "audio", "video",
+	} {
+		t.Run(tag, func(t *testing.T) {
+			// A custom element, which breaks out of neither svg's nor
+			// math's foreign content as a p or a span would.
+			out := outlineOf(t, "<p>kept</p><"+tag+">DROPPED<x-y>DROPPED</x-y></"+tag+"><p>after</p>")
+			assert.NotContains(t, out, "DROPPED")
+			assert.Contains(t, out, "kept")
+			assert.Contains(t, out, "after")
+		})
+	}
+	// head is in the parse tree whatever the file says.
+	assert.NotContains(t, outlineOf(t, "<head><title>DROPPED</title></head><p>kept</p>"), "DROPPED")
+}

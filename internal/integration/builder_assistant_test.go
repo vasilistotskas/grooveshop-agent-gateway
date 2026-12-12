@@ -93,8 +93,12 @@ func postAssistant(
 	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
+	path := builderassistant.Path
+	if body["mode"] == "plan" {
+		path = builderassistant.PlanPath
+	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		gwURL+builderassistant.Path, bytes.NewReader(raw))
+		gwURL+path, bytes.NewReader(raw))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "StaffBearer editor-session")
@@ -205,7 +209,9 @@ func referenceTune(c *config.Config) {
 	c.BuilderReferencePlanMaxTokens = 2048
 	c.BuilderReferencePlanMaxItems = 6
 	c.BuilderReferencePlanMaxFieldChars = 200
+	c.BuilderReferenceMaxConcurrent = 1
 	c.BuilderReferenceBuildMaxIterations = 8
+	c.BuilderReferenceBuildTurnTimeout = time.Minute
 }
 
 // Through the real mux and tenant middleware: a plan turn takes a real PNG
@@ -242,7 +248,6 @@ func TestBuilderAssistantPlanTurnEndToEnd(t *testing.T) {
 	html := "<h1>Summer sale</h1><p>" + strings.Repeat("Free delivery. ", 100) + "</p>"
 	body := map[string]any{
 		"documentKey": "page:about",
-		"document":    map[string]any{"draft": doc.Draft, "i18n": doc.I18n},
 		"mode":        "plan",
 		"message":     "Build my page from this design.",
 		"locale":      "en",
@@ -276,9 +281,10 @@ func TestBuilderAssistantPlanTurnEndToEnd(t *testing.T) {
 		}
 	}
 
-	// The same bytes in any other mode are over the ordinary cap.
+	// Any other request is held to the ordinary cap.
 	body["mode"] = "change"
 	body["references"] = nil
+	body["document"] = map[string]any{"draft": doc.Draft, "i18n": doc.I18n}
 	body["message"] = strings.Repeat("a", 1<<20+1)
 	refused, _ := postAssistant(t, gw.URL, body)
 	assert.Equal(t, http.StatusBadRequest, refused.StatusCode)

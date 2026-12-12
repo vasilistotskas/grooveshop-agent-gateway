@@ -75,6 +75,8 @@ var messages = map[string]map[string]string{
 		refImageEdge: "Μια εικόνα της αναφοράς είναι πολύ μεγάλη: το πολύ " +
 			"%d pixel σε πλάτος και ύψος.",
 		refImageBroken: "Μια εικόνα της αναφοράς δεν διαβάζεται.",
+		refImageJPEGKind: "Οι εικόνες JPEG της αναφοράς πρέπει να είναι " +
+			"απλές (όχι progressive): αποθήκευσέ τες ως PNG.",
 		refHTMLBytes: "Το αρχείο HTML της αναφοράς είναι πολύ μεγάλο: το " +
 			"πολύ %d byte.",
 		refHTMLBroken: "Το αρχείο HTML της αναφοράς δεν διαβάζεται.",
@@ -114,6 +116,8 @@ var messages = map[string]map[string]string{
 		refImageEdge: "An image of the reference is too large: at most %d " +
 			"pixels wide and tall.",
 		refImageBroken: "An image of the reference cannot be read.",
+		refImageJPEGKind: "The reference's JPEG images must be baseline, " +
+			"not progressive: save them as PNG.",
 		refHTMLBytes: "The reference's HTML file is too large: at most %d " +
 			"bytes.",
 		refHTMLBroken: "The reference's HTML file cannot be read.",

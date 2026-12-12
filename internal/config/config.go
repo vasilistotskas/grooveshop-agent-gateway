@@ -209,9 +209,12 @@ type Config struct {
 	// up to BuilderReferenceMaxHTMLBytes read into an outline of up to
 	// BuilderReferenceMaxOutlineChars characters. A plan request is up to
 	// BuilderReferenceMaxBodyBytes (this mode only: the images are in it).
-	// A change turn that builds a confirmed plan makes up to
+	// At most BuilderReferenceMaxConcurrent references are prepared at once
+	// per pod (their bodies and decoded images are the memory guard). A
+	// change turn that builds a confirmed plan makes up to
 	// BuilderReferenceBuildMaxIterations model calls (a page of sections
-	// takes a read and a write each). The model's plan is up to
+	// takes a read and a write each) within
+	// BuilderReferenceBuildTurnTimeout. The model's plan is up to
 	// BuilderReferencePlanMaxTokens long, and its
 	// lists hold BuilderReferencePlanMaxItems entries of up to
 	// BuilderReferencePlanMaxFieldChars characters each.
@@ -222,7 +225,9 @@ type Config struct {
 	BuilderReferenceMaxHTMLBytes       int
 	BuilderReferenceMaxOutlineChars    int
 	BuilderReferenceMaxBodyBytes       int
+	BuilderReferenceMaxConcurrent      int
 	BuilderReferenceBuildMaxIterations int
+	BuilderReferenceBuildTurnTimeout   time.Duration
 	BuilderReferencePlanMaxTokens      int
 	BuilderReferencePlanMaxItems       int
 	BuilderReferencePlanMaxFieldChars  int
@@ -367,6 +372,7 @@ func Load() (Config, error) {
 		{"BUILDER_REFERENCE_MAX_HTML_BYTES", 512 << 10, &cfg.BuilderReferenceMaxHTMLBytes},
 		{"BUILDER_REFERENCE_MAX_OUTLINE_CHARS", 12000, &cfg.BuilderReferenceMaxOutlineChars},
 		{"BUILDER_REFERENCE_MAX_BODY_BYTES", 16 << 20, &cfg.BuilderReferenceMaxBodyBytes},
+		{"BUILDER_REFERENCE_MAX_CONCURRENT", 1, &cfg.BuilderReferenceMaxConcurrent},
 		{"BUILDER_REFERENCE_BUILD_MAX_ITERATIONS", 40, &cfg.BuilderReferenceBuildMaxIterations},
 		{"BUILDER_REFERENCE_PLAN_MAX_TOKENS", 8192, &cfg.BuilderReferencePlanMaxTokens},
 		{"BUILDER_REFERENCE_PLAN_MAX_ITEMS", 12, &cfg.BuilderReferencePlanMaxItems},
@@ -375,6 +381,20 @@ func Load() (Config, error) {
 		if *c.to, err = positiveOr(c.key, c.def, strconv.Atoi); err != nil {
 			return Config{}, err
 		}
+	}
+	if cfg.BuilderReferenceBuildTurnTimeout, err = positiveOr("BUILDER_REFERENCE_BUILD_TURN_TIMEOUT", 5*time.Minute, time.ParseDuration); err != nil {
+		return Config{}, err
+	}
+	// A plan request carries every image as base64 (4 bytes for 3) and the
+	// HTML file: a body cap below that refuses a reference inside every
+	// cap as a generic bad request, so such a setting does not boot.
+	imageBase64 := (cfg.BuilderReferenceMaxImageBytes + 2) / 3 * 4
+	if least := cfg.BuilderReferenceMaxImages*imageBase64 +
+		cfg.BuilderReferenceMaxHTMLBytes; cfg.BuilderReferenceMaxBodyBytes < least {
+		return Config{}, fmt.Errorf("config: BUILDER_REFERENCE_MAX_BODY_BYTES "+
+			"(%d) is below what BUILDER_REFERENCE_MAX_IMAGES images of "+
+			"BUILDER_REFERENCE_MAX_IMAGE_BYTES plus BUILDER_REFERENCE_MAX_HTML_BYTES "+
+			"need (%d)", cfg.BuilderReferenceMaxBodyBytes, least)
 	}
 	if cfg.BuilderReferenceJPEGQuality > 100 {
 		return Config{}, fmt.Errorf(

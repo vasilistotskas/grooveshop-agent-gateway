@@ -293,6 +293,14 @@ type harness struct {
 
 func newHarness(t *testing.T, model http.RoundTripper) *harness {
 	t.Helper()
+	return newHarnessTuned(t, model, func(*config.Config) {})
+}
+
+// newHarnessTuned is newHarness with tune applied to its config.
+func newHarnessTuned(
+	t *testing.T, model http.RoundTripper, tune func(*config.Config),
+) *harness {
+	t.Helper()
 	h := &harness{dj: &fakeDjango{}, redis: &fakeRedis{}, logs: &bytes.Buffer{}}
 	dj := h.dj.serve(t)
 	rdb := h.redis.client(t)
@@ -314,11 +322,14 @@ func newHarness(t *testing.T, model http.RoundTripper) *harness {
 		BuilderReferenceMaxHTMLBytes:       4096,
 		BuilderReferenceMaxOutlineChars:    400,
 		BuilderReferenceMaxBodyBytes:       4 << 20,
+		BuilderReferenceMaxConcurrent:      1,
 		BuilderReferenceBuildMaxIterations: 6,
+		BuilderReferenceBuildTurnTimeout:   10 * time.Second,
 		BuilderReferencePlanMaxTokens:      1024,
 		BuilderReferencePlanMaxItems:       3,
 		BuilderReferencePlanMaxFieldChars:  100,
 	}
+	tune(&cfg)
 	h.svc = New(cfg, dj,
 		adminmcp.NewEditor(adminmcp.Deps{Django: dj, Log: log,
 			Version: "test"}),
@@ -363,14 +374,19 @@ func (h *harness) post(
 	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, Path,
+	// A plan request goes to the plan route, as the editor's server sends it.
+	path, handler := Path, h.svc.Handler()
+	if mode, _ := body.(map[string]any)["mode"].(string); mode == modePlan {
+		path, handler = PlanPath, h.svc.PlanHandler()
+	}
+	req := httptest.NewRequest(http.MethodPost, path,
 		strings.NewReader(string(raw)))
 	if token != "" {
 		req.Header.Set("Authorization", "StaffBearer "+token)
 	}
 	req = req.WithContext(tenant.NewContext(req.Context(), tn))
 	rec := httptest.NewRecorder()
-	h.svc.Handler().ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, req)
 	return rec
 }
 

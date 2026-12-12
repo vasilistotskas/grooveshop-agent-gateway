@@ -23,7 +23,7 @@ cluster-only internal endpoints and the operational routes:
 | `/acp/*` | ACP agentic checkout REST (spec 2026-04-17) |
 | `/feeds/*` | Product feeds: google.xml, meta.xml, tiktok.xml, acp.json |
 | `POST /chat` | First-party shopping chatbot (SSE; OpenAI-compatible protocol via `internal/ai` — provider, model, API key and reasoning effort per store from Django's `tenant/resolve`) |
-| `POST /builder/assistant` | The page editor's AI assistant (SSE, `internal/builderassistant`), called in the cluster by the storefront's server only (no public route): `/mcp/admin`'s page tools on a copy of the edited page, verified with the editor's `StaffBearer` session; streams proposals, never writes to Django; its `plan` mode reads a person's screenshots and one HTML file into a checked page plan |
+| `POST /builder/assistant` | The page editor's AI assistant (SSE, `internal/builderassistant`), called in the cluster by the storefront's server only (no public route): `/mcp/admin`'s page tools on a copy of the edited page, verified with the editor's `StaffBearer` session; streams proposals, never writes to Django; its `plan` mode, `POST /builder/assistant/plan`, reads a person's screenshots and one HTML file into a checked page plan |
 | `/internal/*` | Cluster-only, shared-secret header: Django's order events, sent by its outbox (`POST /internal/events/order-status`) and feed invalidation (`POST /internal/feeds/invalidate`) |
 | `GET /healthz`, `GET /readyz` | Liveness / readiness (readiness gates on Redis and the startup check of the signing keys; Django is reported, never gating) |
 | `GET /metrics` | Prometheus metrics (registry from `internal/obs`) |

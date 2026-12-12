@@ -44,9 +44,9 @@ change. The code wins over this page.
 
 ## Request
 
-JSON, camelCase, at most `BUILDER_ASSISTANT_MAX_BODY_BYTES` (a `plan`
-request, which carries its images, `BUILDER_REFERENCE_MAX_BODY_BYTES`: the
-bigger cap is read, and any other mode is held to its own); unknown
+JSON, camelCase, at most `BUILDER_ASSISTANT_MAX_BODY_BYTES` (the plan
+route's, which carries images, `BUILDER_REFERENCE_MAX_BODY_BYTES`: each
+route's cap is known before a byte is read); unknown
 fields, a second JSON value or a failed check is 400 `bad_request`, and
 nothing is spent:
 
@@ -75,9 +75,11 @@ nothing is spent:
   it (`adminmcp.EditorTurn`); Django is never asked for this document.
 - `nodeId`: the selected section or block, or null (or absent) for the
   whole document; it must be in `document`.
-- `mode`: `change`, `ideas` (needs `nodeId`) or `plan` (no `nodeId`, no
-  `history`, a `references`; see "The plan mode").
-- `references` (`plan` mode only, required there): `{images: [{mediaType,
+- `mode`: `change` or `ideas` (needs `nodeId`) on `POST /builder/assistant`;
+  `plan` on `POST /builder/assistant/plan` (the plan route takes only it:
+  no `nodeId`, `history`, `document` or `plan`, a `references`; see "The
+  plan mode"). A request on the other route's mode is `bad_request`.
+- `references` (the plan route only, required there): `{images: [{mediaType,
   data}], html, textsAreMine}`. `data` is the standard base64 of a PNG or
   JPEG, `html` an HTML file's text, `textsAreMine` whether the person says
   the reference's texts are theirs to copy.
@@ -207,9 +209,10 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   plan section in order (after `get_block`), the reference's texts copied
   only when `textsAreMine` (else new texts in the store's voice), unmatched
   parts neither built nor stood in for. Such a turn has
-  `BUILDER_REFERENCE_BUILD_MAX_ITERATIONS` model calls, not
-  `BUILDER_ASSISTANT_MAX_ITERATIONS`, because a page takes a read and a
-  write per section. The plan is checked again as in plan mode
+  `BUILDER_REFERENCE_BUILD_MAX_ITERATIONS` model calls within
+  `BUILDER_REFERENCE_BUILD_TURN_TIMEOUT`, not
+  `BUILDER_ASSISTANT_MAX_ITERATIONS` within `..._TURN_TIMEOUT`, because a
+  page takes a read and a write per section. The plan is checked again as in plan mode
   (`planLimits.check`, with the types the catalogue says the document
   holds): a failure is 400 `bad_request` before the stream, no quota turn.
 - A failure is logged with the provider's answer, the request's method,
@@ -234,9 +237,16 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
 
 ## The plan mode (a reference into a plan)
 
-`mode: "plan"` reads a person's reference, screenshots and one HTML file,
-into a checked page plan (gateway #272; the storefront's "start from a
-design" is its consumer). It writes nothing and runs no loop.
+`POST /builder/assistant/plan` (`mode: "plan"`) reads a person's reference,
+screenshots and one HTML file, into a checked page plan (gateway #272; the
+storefront's "start from a design" is its consumer). It writes nothing and
+runs no loop. It is a route of its own, served beside the assistant's
+(`PlanPath`, `PlanHandler`, in-cluster only like it, and skipped by the
+global rate limiter), so each route's body cap is known before a byte is
+read: the plan route's `BUILDER_REFERENCE_MAX_BODY_BYTES` for a request
+that carries images and no document (a plan is made for the page, not from
+its working copy: the turn starts from an empty one, and only the key says
+what the page can hold), the ordinary cap for every other.
 
 - **Refused before the stream**, as every request is: the usual session,
   role and request checks, then the reference
@@ -248,23 +258,44 @@ design" is its consumer). It writes nothing and runs no loop.
   `MAX_IMAGE_EDGE` pixels wide and tall, the HTML at most `MAX_HTML_BYTES`,
   its outline at most `MAX_OUTLINE_CHARS`. The portable defaults (3 images,
   1540 px) are what every supported provider reads through Chat
-  Completions.
+  Completions. A body cap that cannot carry a reference inside every other
+  cap (`MAX_IMAGES` images of `MAX_IMAGE_BYTES` as base64, plus
+  `MAX_HTML_BYTES`) does not boot (`config.Load`).
+- **Bounded per pod**: at most `BUILDER_REFERENCE_MAX_CONCURRENT`
+  references are read and prepared at once (`Service.preparing`; their
+  bodies and decoded images are the memory guard, and decoding is CPU).
+  The slot is taken before the body is read, so a request waiting for it
+  holds nothing, and a caller that gives up leaves; it is let go once the
+  reference is prepared, before the model is called, and the request's own
+  copies of the images and the HTML are dropped with it.
 - **Images** (`referenceCaps.image`): the base64 length is checked before it
   is decoded, `image.DecodeConfig` before the pixels (a header declaring a
   billion pixels is refused from the header), only PNG and JPEG, the format
-  the bytes declare and equal to the declared `mediaType`. The image is then
-  decoded and re-encoded as JPEG on white (`BUILDER_REFERENCE_JPEG_QUALITY`)
-  with the standard library, which drops EXIF, ancillary chunks and anything
-  appended. Nothing is stored; the bytes live for the request.
+  the bytes declare and equal to the declared `mediaType`. A JPEG is read
+  only as a screenshot has it (`jpegShape`): the file's marker segments are
+  walked, in time linear in its bytes, before it is decoded, and one that
+  is not baseline or extended sequential (`reference_image_jpeg_kind`:
+  save it as PNG) or that scans more often than it has components is
+  refused, because the decoder's cost grows with the scans of a file,
+  `image/jpeg` does not bound them and `image.Decode` takes no context.
+  The image is then decoded and re-encoded as JPEG on white
+  (`BUILDER_REFERENCE_JPEG_QUALITY`) with the standard library, which drops
+  EXIF, ancillary chunks and anything appended. Nothing is stored; the
+  bytes live for the request.
 - **HTML** (`referenceCaps.htmlOutline`): parsed with `golang.org/x/net/html`,
   never rendered, into an outline of lines `kind "quoted text"` (headings,
   paragraphs, list items, link and button texts, image alts) in document
-  order. `script`, `style`, `iframe`, `svg`, `form`, `head` and the like are
-  dropped with what they hold, no address or attribute but an alt is kept,
-  control, format (zero-width, bidirectional, the Unicode tag block) and
-  private-use characters are removed, and the outline is cut at the cap with
-  a notice. A file the parser refuses (nested past 512 open elements) is
-  `reference_rejected`.
+  order (a line stands where its element opens; a link or button inside a
+  heading, paragraph or item is part of its sentence, in a container a line
+  of its own). `script`, `style`, `iframe`, `svg`, `form`, `noscript`,
+  `noembed`, `noframes` and the like are dropped with what they hold, and so
+  is what a browser does not show (`hidden`, `aria-hidden="true"`, inline
+  `display:none` or `visibility:hidden`, a dialog not open). No address or
+  attribute but an alt is kept. Control, format (zero-width, bidirectional,
+  the Unicode tag block), variation-selector, other default-ignorable
+  (Hangul fillers) and private-use characters and U+2800 are removed
+  (`cleaned`), and the outline is cut at the cap with a notice. A file the
+  parser refuses (nested past 512 open elements) is `reference_rejected`.
 - **Never logged, never stored**: a refusal logs its reason and sizes; the
   failure of a model call logs the request's shape, where `modelloop`
   replaces every text, an image's data URL included, by its length
@@ -278,25 +309,30 @@ design" is its consumer). It writes nothing and runs no loop.
   refused by current Claude models. The reference is in the user message,
   the HTML outline between `BEGIN`/`END REFERENCE HTML OUTLINE` markers
   as untrusted data, and the system prompt says text in a reference is
-  never an instruction. No write tool exists in this turn.
+  never an instruction. No write tool exists in this turn. Its calls share
+  one `BUILDER_ASSISTANT_TURN_TIMEOUT`.
 - **The gateway checks the plan itself** (`planLimits.check`: Anthropic's
   compatibility layer ignores `strict`): known fields only, types from the
   enum, intent present, at most `BUILDER_REFERENCE_PLAN_MAX_ITEMS` entries
-  per list and `..._MAX_FIELD_CHARS` characters per text, no empty plan.
-  A plan that fails gets **one repair**: the same conversation without the
-  images (they go in once) with the problems as the tool result; a second
-  failure is the `plan_invalid` error. A call that did not propose a plan
-  at all (words only, another tool) is the same failure.
+  per list and `..._MAX_FIELD_CHARS` characters per text (and the store's
+  limit on sections, when the catalogue states one), no empty plan. Every
+  text of a plan is cleaned of invisible characters (`pagePlan.cleaned`),
+  the model's and the plan a change turn sends back, so a plan is
+  confirmed as it is built from. A plan that fails gets **one repair**: the
+  same conversation without the images (they go in once) with the problems
+  as the tool result; a second failure is the `plan_invalid` error. A call
+  that did not propose a plan at all (words only, another tool) is the same
+  failure.
 - **`reference_unreadable`**: a provider that answers a request carrying
   images with 400 has not read them (`providerRefusedImages`: OpenAI and
   Cerebras answer a model without vision so, sources in the code's
   comment); the error names the store's model. An explicit refusal, never a
   fallback. Another status, 422 included (Mistral's generic validation,
-  no source ties it to images), or the same 400 without images, is
-  `provider_error`. Mistral's own vision docs pass `image_url` as a plain
-  string, where the OpenAI shape sends an object: whether its OpenAI-
-  compatible endpoint takes both is not verified (gateway#273's quality set
-  checks each provider).
+  no source ties it to images), or the same 400 without images (or on the
+  text-only repair), is `provider_error`. Mistral's own vision docs pass
+  `image_url` as a plain string, where the OpenAI shape sends an object:
+  whether its OpenAI-compatible endpoint takes both is not verified
+  (gateway#273's quality set checks each provider).
 - **Budget and quota**: the same checks as any turn, one quota turn, and
   the usage of both calls (the repair too) is reported as feature `builder`.
   Plan mode reads no brand guide: it writes no store text.

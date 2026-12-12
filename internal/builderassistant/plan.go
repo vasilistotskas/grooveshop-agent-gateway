@@ -162,6 +162,28 @@ func (p pagePlan) normalized() pagePlan {
 	return p
 }
 
+// cleaned is p with every text as a person reads it: what they cannot see
+// (zero-width and tag characters, variation selectors) dropped and white
+// space collapsed, whoever wrote it, so a plan is confirmed as it will be
+// built from.
+func (p pagePlan) cleaned() pagePlan {
+	out := pagePlan{TextsAreMine: p.TextsAreMine}
+	for _, s := range p.Sections {
+		seen := make([]string, len(s.TextsSeen))
+		for i, t := range s.TextsSeen {
+			seen[i] = cleanedText(t)
+		}
+		out.Sections = append(out.Sections, planSection{
+			Type: s.Type, Intent: cleanedText(s.Intent),
+			TextsSeen: seen, LayoutNotes: cleanedText(s.LayoutNotes)})
+	}
+	for _, u := range p.Unmatched {
+		out.Unmatched = append(out.Unmatched, planUnmatched{
+			What: cleanedText(u.What), Why: cleanedText(u.Why)})
+	}
+	return out
+}
+
 // decodePlan reads a plan: one JSON object of known fields.
 func decodePlan(raw []byte) (pagePlan, error) {
 	var p pagePlan
@@ -173,7 +195,7 @@ func decodePlan(raw []byte) (pagePlan, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return pagePlan{}, errors.New("more than one JSON value")
 	}
-	return p.normalized(), nil
+	return p.cleaned().normalized(), nil
 }
 
 // planTool is propose_page_plan for a page that can hold l.types. The
@@ -399,6 +421,10 @@ func (s *Service) runPlan(
 	ctx context.Context, t *tenant.Tenant, turn *adminmcp.EditorTurn,
 	req assistantRequest, ref reference, lim planLimits, sse *sseWriter,
 ) (ai.Usage, error) {
+	// Its calls share one deadline: a repaired plan is not given the turn's
+	// time twice.
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.BuilderAssistantTurnTimeout)
+	defer cancel()
 	mine := req.References.TextsAreMine
 	parts := []openai.ChatCompletionContentPartUnionParam{
 		openai.TextContentPart(referenceText(req.Message, ref, mine))}

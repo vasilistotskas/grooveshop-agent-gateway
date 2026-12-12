@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	_ "image/png" // registers the PNG decoder, the other format a reference may be
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -40,15 +41,16 @@ var mediaTypes = map[string]string{
 // The reasons a reference is refused (referenceError.reason). Each has a
 // message in the editor's language (messages) that names the cap.
 const (
-	refNothing      = "reference_nothing"
-	refTooManyImgs  = "reference_too_many_images"
-	refImageEncoded = "reference_image_encoded"
-	refImageFormat  = "reference_image_format"
-	refImageBytes   = "reference_image_bytes"
-	refImageEdge    = "reference_image_edge"
-	refImageBroken  = "reference_image_broken"
-	refHTMLBytes    = "reference_html_bytes"
-	refHTMLBroken   = "reference_html_unreadable"
+	refNothing       = "reference_nothing"
+	refTooManyImgs   = "reference_too_many_images"
+	refImageEncoded  = "reference_image_encoded"
+	refImageFormat   = "reference_image_format"
+	refImageBytes    = "reference_image_bytes"
+	refImageEdge     = "reference_image_edge"
+	refImageBroken   = "reference_image_broken"
+	refImageJPEGKind = "reference_image_jpeg_kind"
+	refHTMLBytes     = "reference_html_bytes"
+	refHTMLBroken    = "reference_html_unreadable"
 )
 
 // referenceError is a reference this endpoint refuses (400
@@ -131,9 +133,6 @@ func (c referenceCaps) image(img referenceImage) (string, error) {
 	if err != nil {
 		return "", &referenceError{reason: refImageEncoded}
 	}
-	if len(raw) > c.maxImageBytes {
-		return "", &referenceError{reason: refImageBytes, limit: c.maxImageBytes}
-	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || mediaTypes[format] == "" || mediaTypes[format] != img.MediaType {
 		return "", &referenceError{reason: refImageFormat}
@@ -141,6 +140,11 @@ func (c referenceCaps) image(img referenceImage) (string, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 ||
 		cfg.Width > c.maxEdge || cfg.Height > c.maxEdge {
 		return "", &referenceError{reason: refImageEdge, limit: c.maxEdge}
+	}
+	if format == formatJPEG {
+		if reason := jpegShape(raw); reason != "" {
+			return "", &referenceError{reason: reason}
+		}
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -161,13 +165,39 @@ func (c referenceCaps) image(img referenceImage) (string, error) {
 }
 
 // skippedElements are dropped with everything inside them: code and
-// embedded content a page's text does not come from, and forms (a
-// reference's own sign-up or search is not a section's copy).
+// embedded content a page's text does not come from, content a browser
+// does not show (what noscript, noembed and noframes hold is for clients
+// that run none of the page), and forms (a reference's own sign-up or
+// search is not a section's copy).
 var skippedElements = map[string]bool{
 	"script": true, "style": true, "iframe": true, "svg": true,
-	"form": true, "noscript": true, "template": true, "head": true,
-	"object": true, "embed": true, "canvas": true, "math": true,
-	"select": true, "textarea": true, "audio": true, "video": true,
+	"form": true, "noscript": true, "noembed": true, "noframes": true,
+	"template": true, "object": true, "canvas": true, "math": true, "select": true, "textarea": true,
+	"audio": true, "video": true,
+}
+
+// hidden is whether a browser shows nothing of n: the hidden attribute,
+// aria-hidden, an inline display or visibility that hides it, or a dialog
+// that is not open.
+func hidden(n *html.Node) bool {
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "hidden":
+			return true
+		case "aria-hidden":
+			if strings.EqualFold(strings.TrimSpace(a.Val), "true") {
+				return true
+			}
+		case "style":
+			css := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
+			if strings.Contains(css, "display:none") ||
+				strings.Contains(css, "visibility:hidden") {
+				return true
+			}
+		}
+	}
+	return n.Data == "dialog" && !slices.ContainsFunc(n.Attr,
+		func(a html.Attribute) bool { return a.Key == "open" })
 }
 
 // lineKinds are the elements whose text is a line of the outline, by the
@@ -178,24 +208,41 @@ var lineKinds = map[string]string{
 	"p": "paragraph", "blockquote": "paragraph", "figcaption": "paragraph",
 	"dt": "paragraph", "dd": "paragraph", "td": "paragraph", "th": "paragraph",
 	"li": "item", "button": "button", "a": "link",
-	"div": "text", "section": "text", "article": "text", "header": "text",
-	"footer": "text", "main": "text", "nav": "text", "aside": "text",
-	"body": "text", "address": "text", "summary": "text", "label": "text",
+	"div": kindText, "section": kindText, "article": kindText,
+	"header": kindText, "footer": kindText, "main": kindText,
+	"nav": kindText, "aside": kindText, "body": kindText,
+	"address": kindText, "summary": kindText, "label": kindText,
 }
 
-const kindImage = "image"
+// The kinds of a line besides the elements': an image's alt, and the text
+// a container holds directly.
+const (
+	kindImage = "image"
+	kindText  = "text"
+)
+
+// inlineInto are the elements that read as part of a sentence: a link or a
+// button inside one of the lines below is part of its text, not a line of
+// its own. Inside a container (a nav, a section) it is a line.
+var inlineInto = map[string]bool{
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"paragraph": true, "item": true,
+}
 
 type outlineLine struct {
 	kind string
+	// node is the element that opened the line: the line ends with it.
+	node *html.Node
 	text strings.Builder
 }
 
 // htmlOutline parses an HTML file into a text outline: its headings,
 // paragraphs, list items, link and button texts and image alt texts, one
-// line each (kind and quoted text), in document order, cut at
-// maxOutlineChars characters. The file is parsed, never rendered, and
-// nothing in it runs: a script, style, iframe, svg or form is dropped with
-// all it holds, and so are a link's address and every attribute but an
+// line each (kind and quoted text), in document order (a line stands where
+// its element opens), cut at maxOutlineChars characters. The file is
+// parsed, never rendered, and nothing in it runs: a script, style, iframe,
+// svg or form is dropped with all it holds, as is anything a browser would
+// not show, and so are a link's address and every attribute but an
 // image's alt.
 func (c referenceCaps) htmlOutline(src string) (string, error) {
 	if len(src) > c.maxHTMLBytes {
@@ -206,30 +253,9 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 		return "", &referenceError{reason: refHTMLBroken}
 	}
 	var (
-		out      strings.Builder
-		runes    int
-		open     []*outlineLine
-		overflow bool
+		lines []*outlineLine
+		open  []*outlineLine
 	)
-	emit := func(kind, content string) {
-		content = strings.Join(strings.Fields(cleaned(content)), " ")
-		if content == "" || overflow {
-			return
-		}
-		line := fmt.Sprintf("%s %q\n", kind, content)
-		n := utf8.RuneCountInString(line)
-		if runes+n > c.maxOutlineChars {
-			overflow = true
-			return
-		}
-		runes += n
-		out.WriteString(line)
-	}
-	closeLine := func() {
-		top := open[len(open)-1]
-		open = open[:len(open)-1]
-		emit(top.kind, top.text.String())
-	}
 	// Document order without recursion: a file nests as deep as its bytes
 	// allow.
 	for n := doc; n != nil; {
@@ -243,19 +269,29 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 			}
 		case html.ElementNode:
 			switch {
-			case skippedElements[n.Data]:
+			case skippedElements[n.Data] || hidden(n):
 				descend = false
 			case n.Data == "img":
 				for _, a := range n.Attr {
 					if a.Key == "alt" {
-						emit(kindImage, a.Val)
+						line := &outlineLine{kind: kindImage}
+						line.text.WriteString(a.Val)
+						lines = append(lines, line)
 					}
 				}
 				descend = false
 			default:
-				if kind, ok := lineKinds[n.Data]; ok {
-					open = append(open, &outlineLine{kind: kind})
+				kind, ok := lineKinds[n.Data]
+				if !ok {
+					break
 				}
+				if (n.Data == "a" || n.Data == "button") && len(open) > 0 &&
+					inlineInto[open[len(open)-1].kind] {
+					break // part of the sentence it stands in
+				}
+				line := &outlineLine{kind: kind, node: n}
+				lines = append(lines, line)
+				open = append(open, line)
 			}
 		}
 		if descend && n.FirstChild != nil {
@@ -263,11 +299,8 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 			continue
 		}
 		for n != nil {
-			if n.Type == html.ElementNode && !skippedElements[n.Data] &&
-				n.Data != "img" {
-				if _, ok := lineKinds[n.Data]; ok {
-					closeLine()
-				}
+			if len(open) > 0 && open[len(open)-1].node == n {
+				open = open[:len(open)-1]
 			}
 			if n.NextSibling != nil {
 				n = n.NextSibling
@@ -276,25 +309,59 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 			n = n.Parent
 		}
 	}
-	if overflow {
-		fmt.Fprintf(&out, "(the outline was cut at %d characters)\n", c.maxOutlineChars)
+	return c.render(lines), nil
+}
+
+// render writes the lines that hold text, in order, up to the cap.
+func (c referenceCaps) render(lines []*outlineLine) string {
+	var (
+		out   strings.Builder
+		runes int
+	)
+	for _, line := range lines {
+		content := cleanedText(line.text.String())
+		if content == "" {
+			continue
+		}
+		rendered := fmt.Sprintf("%s %q\n", line.kind, content)
+		n := utf8.RuneCountInString(rendered)
+		if runes+n > c.maxOutlineChars {
+			fmt.Fprintf(&out, "(the outline was cut at %d characters)\n",
+				c.maxOutlineChars)
+			break
+		}
+		runes += n
+		out.WriteString(rendered)
 	}
-	return out.String(), nil
+	return out.String()
+}
+
+// cleanedText is s as a person reads it: invisible characters dropped
+// (cleaned) and white space collapsed.
+func cleanedText(s string) string {
+	return strings.Join(strings.Fields(cleaned(s)), " ")
 }
 
 // cleaned drops what a person cannot see or read as text: control
 // characters (other than spaces), format characters (zero-width text,
-// bidirectional controls, the Unicode tag block that hides instructions)
-// and private-use characters.
+// bidirectional controls, the Unicode tag block), variation selectors
+// (which carry a byte each without showing), the other default-ignorable
+// code points (Hangul fillers, the Braille blank), and private-use
+// characters.
 func cleaned(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
 			return ' '
 		case unicode.IsControl(r), unicode.Is(unicode.Cf, r),
-			unicode.Is(unicode.Co, r):
+			unicode.Is(unicode.Co, r), unicode.Is(unicode.Variation_Selector, r),
+			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r),
+			r == brailleBlank:
 			return -1
 		}
 		return r
 	}, s)
 }
+
+// brailleBlank is U+2800, which is blank and not default-ignorable.
+const brailleBlank = '\u2800'

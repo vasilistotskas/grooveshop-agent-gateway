@@ -49,6 +49,8 @@ func TestInClusterRoutesBypassTheRateLimiter(t *testing.T) {
 			status("/internal/events/order-status"))
 		assert.Equal(t, http.StatusNoContent,
 			status(builderassistant.Path))
+		assert.Equal(t, http.StatusNoContent,
+			status(builderassistant.PlanPath))
 	}
 	assert.Equal(t, http.StatusNoContent, status("/mcp"))
 	assert.Equal(t, http.StatusTooManyRequests, status("/mcp"))
@@ -59,14 +61,16 @@ func TestInClusterRoutesBypassTheRateLimiter(t *testing.T) {
 // the unknown store's 404 before the assistant's handler runs.
 func TestTheAssistantIsNoRouteOnThePaymentsHost(t *testing.T) {
 	h := gateway(t)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, builderassistant.Path,
-		strings.NewReader(`{}`))
-	req.Host = ucp.HandlerDocsHost
-	req.Header.Set("Authorization", "StaffBearer tok")
-	h.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-	assert.JSONEq(t, `{"error":"unknown store"}`, rec.Body.String())
+	for _, path := range []string{builderassistant.Path, builderassistant.PlanPath} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path,
+			strings.NewReader(`{}`))
+		req.Host = ucp.HandlerDocsHost
+		req.Header.Set("Authorization", "StaffBearer tok")
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code, path)
+		assert.JSONEq(t, `{"error":"unknown store"}`, rec.Body.String(), path)
+	}
 }
 
 // A handler panic still leaves the request's access line and metric, and
