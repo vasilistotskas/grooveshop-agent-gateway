@@ -276,8 +276,7 @@ what the page can hold), the ordinary cap for every other.
   walked, in time linear in its bytes, before it is decoded, and one that
   is not baseline or extended sequential (`reference_image_jpeg_kind`:
   save it as PNG) or that scans more often than it has components is
-  refused, because the decoder's cost grows with the scans of a file,
-  `image/jpeg` does not bound them and `image.Decode` takes no context.
+  refused (`TestOnlyBaselineJPEGsOfFewScansAreRead`).
   The image is then decoded and re-encoded as JPEG on white
   (`BUILDER_REFERENCE_JPEG_QUALITY`) with the standard library, which drops
   EXIF, ancillary chunks and anything appended. Nothing is stored; the

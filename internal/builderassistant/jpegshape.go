@@ -3,12 +3,9 @@ package builderassistant
 import "bytes"
 
 // A JPEG is read only in the shape a screenshot has: one baseline or
-// extended sequential frame, each of its scans a pass over the image at most
-// once per component. The decoder's cost is the image's blocks times its
-// scans, and image/jpeg bounds neither the scans nor, once it is decoding,
-// the time (image.Decode takes no context), so the file's marker segments
-// are walked first, in time linear in its bytes, and a file of any other
-// shape is refused before it is decoded.
+// extended sequential frame, scanned at most once per component. The file's
+// marker segments are walked before it is decoded, in time linear in its
+// bytes, and a file of any other shape is refused.
 
 // The JPEG markers the walk knows (ITU-T T.81, table B.1; the names are
 // image/jpeg's).

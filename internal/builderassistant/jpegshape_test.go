@@ -12,8 +12,7 @@ import (
 
 // scannedJPEG is a JPEG of edge x edge pixels with the given frame marker
 // (SOF0 baseline, SOF2 progressive) and components, filled up to size bytes
-// with extra scans of almost no data. Each scan, were it decoded, would walk
-// every 8x8 block of the image.
+// with extra, nearly empty scans.
 func scannedJPEG(sof byte, edge, components, size int) []byte {
 	var b bytes.Buffer
 	b.Write([]byte{0xFF, 0xD8})
@@ -53,9 +52,9 @@ func scannedJPEG(sof byte, edge, components, size int) []byte {
 }
 
 // A JPEG is read only as a screenshot has it: baseline or extended
-// sequential, never scanned more often than it has components. The shapes
-// the decoder would spend its time on are refused from the file's segments,
-// at the byte cap and the edge cap, before any of it is decoded.
+// sequential, never scanned more often than it has components. Any other
+// shape is refused from the file's segments, at the byte cap and the edge
+// cap, before any of it is decoded.
 func TestOnlyBaselineJPEGsOfFewScansAreRead(t *testing.T) {
 	caps := referenceCaps{maxImages: 3, maxImageBytes: 3 << 20, maxEdge: 1540,
 		jpegQuality: 85, maxHTMLBytes: 1 << 10, maxOutlineChars: 100}
