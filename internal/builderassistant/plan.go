@@ -244,16 +244,18 @@ func (e *unreadableError) Error() string {
 	return "builderassistant: the model did not take the reference's images"
 }
 
-// providerRefusedImages: the statuses a provider answers a request it
-// rejects as a whole with. A model without vision answers an image part
-// with 400 (OpenAI: "image_url is only supported by certain models";
-// Cerebras: "does not support image inputs"), and Mistral rejects a
-// request its schema does not take with 422. Only a request that carries
-// images is read this way, and the provider's own answer is logged for
+// providerRefusedImages is the status a provider answers a request it
+// cannot take images in: 400. OpenAI answers an image part sent to a model
+// without vision "Invalid content type. image_url is only supported by
+// certain models" (community.openai.com, "Invalid content type. image_url
+// is only supported by certain models") and Cerebras "Model {model} does
+// not support image inputs" (inference-docs.cerebras.ai/support/error),
+// both 400. Mistral's 422 is its generic schema validation
+// (docs.mistral.ai/resources/error-glossary), no evidence it means images,
+// so it is not read this way. Only a request that carries images is read
+// as a refusal of them, and the provider's own answer is logged for
 // whoever triages it.
-var providerRefusedImages = []int{
-	http.StatusBadRequest, http.StatusUnprocessableEntity,
-}
+const providerRefusedImages = http.StatusBadRequest
 
 // planCall is the model's side of a plan turn: the one call that reads the
 // reference, and the one repair of a plan that fails the checks. It
@@ -330,7 +332,7 @@ func (c *planCall) run(ctx context.Context) (pagePlan, ai.Usage, error) {
 // request carrying images has not read them.
 func (c *planCall) classify(err error) error {
 	if f := modelloop.Describe(err); c.hasImages && f.Provider &&
-		slices.Contains(providerRefusedImages, f.Status) {
+		f.Status == providerRefusedImages {
 		return errors.Join(&unreadableError{model: c.profile.Model}, err)
 	}
 	return err

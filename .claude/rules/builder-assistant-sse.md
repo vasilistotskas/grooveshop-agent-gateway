@@ -288,10 +288,15 @@ design" is its consumer). It writes nothing and runs no loop.
   failure is the `plan_invalid` error. A call that did not propose a plan
   at all (words only, another tool) is the same failure.
 - **`reference_unreadable`**: a provider that answers a request carrying
-  images with 400 (a model without vision) or 422 (Mistral's schema
-validation) has not read them (`providerRefusedImages`);
-  the error names the store's model. An explicit refusal, never a
-  fallback. The same status without images is `provider_error`.
+  images with 400 has not read them (`providerRefusedImages`: OpenAI and
+  Cerebras answer a model without vision so, sources in the code's
+  comment); the error names the store's model. An explicit refusal, never a
+  fallback. Another status, 422 included (Mistral's generic validation,
+  no source ties it to images), or the same 400 without images, is
+  `provider_error`. Mistral's own vision docs pass `image_url` as a plain
+  string, where the OpenAI shape sends an object: whether its OpenAI-
+  compatible endpoint takes both is not verified (gateway#273's quality set
+  checks each provider).
 - **Budget and quota**: the same checks as any turn, one quota turn, and
   the usage of both calls (the repair too) is reported as feature `builder`.
   Plan mode reads no brand guide: it writes no store text.

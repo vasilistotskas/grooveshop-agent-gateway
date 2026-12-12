@@ -335,7 +335,12 @@ func TestAProviderThatRefusesImagesIsNamed(t *testing.T) {
 	evs = events(t, h.post(t, acme(), "owner-tok", htmlOnly))
 	assert.Equal(t, codeProviderError, evs[len(evs)-1].data["code"])
 
-	// Another failure of a request with images is not a refusal of them.
+	// Another failure of a request with images is not a refusal of them:
+	// 422 is Mistral's generic validation, not evidence of images.
+	h = newHarness(t, failing(http.StatusUnprocessableEntity, `{"detail":[]}`))
+	evs = events(t, h.post(t, acme(), "owner-tok", planBody(t, nil)))
+	assert.Equal(t, codeProviderError, evs[len(evs)-1].data["code"])
+
 	h = newHarness(t, failing(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 	evs = events(t, h.post(t, acme(), "owner-tok", planBody(t, nil)))
 	assert.Equal(t, codeProviderError, evs[len(evs)-1].data["code"])
