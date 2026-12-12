@@ -32,9 +32,8 @@ func MinReferenceBodyBytes(cfg config.Config) int {
 	}
 	framing, err := json.Marshal(assistantRequest{
 		Mode: modePlan,
-		References: &references{
-			Images: images, TextsAreMine: true,
-		},
+		// false, which JSON writes in one byte more than true.
+		References: &references{Images: images, TextsAreMine: false},
 	})
 	if err != nil { // plain strings and booleans always marshal
 		panic(fmt.Sprintf("builderassistant: marshaling a request: %v", err))

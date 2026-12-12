@@ -25,8 +25,8 @@ func referenceConfig(images, imageBytes, htmlBytes, ordinary int) config.Config 
 
 // maximalPlanRequest is the largest request a configuration lets in: every
 // image at its byte cap, the HTML at its cap and as long as JSON can write
-// it, and the request's own texts filling the room the ordinary cap gives
-// them.
+// it, the flag at the value JSON writes longest (false), and the request's
+// own texts filling the room the ordinary cap gives them.
 func maximalPlanRequest(t *testing.T, cfg config.Config) []byte {
 	t.Helper()
 	const key, locale = "page:about", "en"
@@ -38,7 +38,7 @@ func maximalPlanRequest(t *testing.T, cfg config.Config) []byte {
 	raw, err := json.Marshal(assistantRequest{
 		DocumentKey: key, Mode: modePlan, Locale: locale,
 		Message: strings.Repeat("a", cfg.BuilderAssistantMaxBodyBytes-len(key)-len(locale)),
-		References: &references{Images: images, TextsAreMine: true,
+		References: &references{Images: images, TextsAreMine: false,
 			HTML: strings.Repeat("\x01", cfg.BuilderReferenceMaxHTMLBytes)},
 	})
 	require.NoError(t, err)
