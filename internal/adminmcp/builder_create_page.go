@@ -149,7 +149,7 @@ func (h *handlers) createPage(
 				Code:    "too_many_blocks",
 				Message: fmt.Sprintf("a page holds at most %d sections", limit),
 			}},
-			Hint: "start with fewer sections and add the rest with add_section",
+			Hint: "a page cannot hold more sections than this, however they are added: combine or drop sections",
 		}
 	}
 	used := map[string]struct{}{}

@@ -230,6 +230,9 @@ func TestCreatePageRefusesMoreSectionsThanAPageHolds(t *testing.T) {
 	require.Len(t, e.Problems, 1)
 	assert.Equal(t, "/sections", e.Problems[0].Path)
 	assert.Equal(t, "too_many_blocks", e.Problems[0].Code)
+	// add_section refuses past the same limit: the hint never sends the
+	// caller there.
+	assert.NotContains(t, e.Hint, "add_section")
 	assert.Empty(t, putsTo(f))
 }
 
