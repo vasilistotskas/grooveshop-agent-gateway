@@ -507,7 +507,7 @@ A store's owner and staff connect their own AI app to `https://<store>/mcp/admin
 **Label:** Smoke. It is part of `scripts/agent-smoke.sh`. A store with the switch off must answer 404 on both `/mcp/admin` and its metadata. For each store that has it on:
 - an anonymous call and a bogus token both get 401;
 - the challenge names `/.well-known/oauth-protected-resource/mcp/admin`;
-- that document names the store's `/mcp/admin` as the resource and the connect host as the authorization server;
+- that document names the store's `/mcp/admin` as the resource and the connect host as the authorization server, and as `scopes_supported` the staff issuer's own list, which the gateway reads from it (up to 5 minutes old, so it can trail a Django release that adds a scope);
 - the connect host serves the staff issuer's metadata (the staff scopes, no device flow), and on production, nothing else (`/admin/` is 404).
 
 No one signs in and no token is minted.
@@ -535,10 +535,11 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 - A STAFF role is never offered sales or profit; an ADMIN is never offered profit.
 - `list_orders`, `get_order`, `list_products`, `find_customers`, `list_reviews` and `list_messages` answer.
 - Review comments and messages come back as `{"untrusted": true, …}`.
+- Each store action that the app was granted and the person's role allows (Django's `GET /api/v1/agent/staff/actions`) is a tool too, with Django's hints. A run answers with its change record and the result as `{"untrusted": true, …}`. A lost answer is `outcome_unknown`: look in the store's admin before running it again.
 
 **Real-stack test** (`internal/realstack/staff_test.go`), against a real Django:
 - **End to end:** discovery, DCR, staff sign-in, a consent cut to a STAFF role, PKCE, then reads. `sales_report` is `not_allowed` and an area not approved is `not_granted`.
-- **Refused:** an anonymous call is challenged with every read scope. A customer's token from the store's own issuer gets `invalid_token`. Someone off the store's team gets 403 at consent.
+- **Refused:** an anonymous call is challenged with the scopes the staff issuer publishes, less `offline_access`. A customer's token from the store's own issuer gets `invalid_token`. Someone off the store's team gets 403 at consent.
 
 **Refusals Django proves** (`tests_mt/test_staff_agent_schema_binding.py`, real schemas):
 - a customer token bound to the staff resource;

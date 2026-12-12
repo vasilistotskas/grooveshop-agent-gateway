@@ -139,9 +139,10 @@ func New(d Deps) http.Handler {
 	// only. A separate server with its own tools and authorization server
 	// (Django's staff issuer on the platform's connect host); every call
 	// needs a staff bearer bound to this store (internal/adminmcp).
+	staffIssuer := adminmcp.NewStaffIssuer(d.Django, d.Cfg.StaffConnectHost)
 	mux.Handle(adminmcp.Path,
 		tenantMW(adminmcp.RequireStaff(
-			adminmcp.NewVerifier(d.Django, d.Log), d.Log)(
+			adminmcp.NewVerifier(d.Django, d.Log), staffIssuer, d.Log)(
 			adminmcp.Handler(adminmcp.Deps{
 				Django:  d.Django,
 				Site:    site,
@@ -151,7 +152,7 @@ func New(d Deps) http.Handler {
 				Version: d.Version,
 			}))))
 	mux.Handle("GET /.well-known/oauth-protected-resource"+adminmcp.Path,
-		tenantMW(adminmcp.ResourceMetadataHandler(d.Cfg.StaffConnectHost)))
+		tenantMW(adminmcp.ResourceMetadataHandler(staffIssuer, d.Log)))
 	// Public documents describing the MCP endpoint, readable cross-origin
 	// (OPTIONS answers the CORS preflight). They share its gate: a store
 	// without an MCP endpoint has nothing to describe.

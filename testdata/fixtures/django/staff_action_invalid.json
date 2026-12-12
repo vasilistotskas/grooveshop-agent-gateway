@@ -1,0 +1,36 @@
+{
+  "product": [
+    "This field is required."
+  ],
+  "level": [
+    "Ensure this value is greater than or equal to 0."
+  ],
+  "alertWindow": {
+    "startsAt": [
+      "Datetime has wrong format. Use one of these formats instead: YYYY-MM-DDThh:mm[:ss[.uuuuuu]][+HH:MM|-HH:MM|Z]."
+    ]
+  },
+  "code": "invalid",
+  "fields": {
+    "product": [
+      {
+        "message": "This field is required.",
+        "code": "required"
+      }
+    ],
+    "level": [
+      {
+        "message": "Ensure this value is greater than or equal to 0.",
+        "code": "min_value"
+      }
+    ],
+    "alertWindow": {
+      "startsAt": [
+        {
+          "message": "Datetime has wrong format. Use one of these formats instead: YYYY-MM-DDThh:mm[:ss[.uuuuuu]][+HH:MM|-HH:MM|Z].",
+          "code": "invalid"
+        }
+      ]
+    }
+  }
+}

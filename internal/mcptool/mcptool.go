@@ -100,6 +100,11 @@ const (
 	// recorded; completing the checkout again asks the store, which
 	// answers the order it placed, if it placed one.
 	CodeOrderOutcomeUnknown = "order_outcome_unknown"
+	// CodeOutcomeUnknown: a write was sent and its answer lost (a
+	// timeout, a dropped connection, a 5xx, a body that could not be
+	// read), so whether the store made the change is not known; check the
+	// store before sending it again.
+	CodeOutcomeUnknown = "outcome_unknown"
 	// CodePaymentLinkFailed: the order exists and awaits a payment page
 	// that could not be opened.
 	CodePaymentLinkFailed = "payment_link_failed"
@@ -147,6 +152,7 @@ var gatewayCodes = []string{
 	CodeInvalid, CodeUnavailable, CodeMissing, CodeCheckoutClosed,
 	CodeUnsupported,
 	CodeOutOfStock, CodeOrderPlaced, CodeOrderOutcomeUnknown,
+	CodeOutcomeUnknown,
 	CodePaymentLinkFailed, CodeOutsideSelection, CodeNoCart,
 }
 

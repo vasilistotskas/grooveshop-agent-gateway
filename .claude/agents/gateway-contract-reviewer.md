@@ -62,7 +62,8 @@ reading the whole tree.
   second ToolError type or code list, and a tool registered with a bare
   `mcp.AddTool`, whose panic would end the process.
 - Each server's `upstreamErr` is its own policy. `/mcp` reports a 403 as
-  `not_found`, and `/mcp/admin` reports it as `not_allowed`. Flag a change
+  `not_found`, and `/mcp/admin` reports it as `not_allowed` (a store
+  action's refusals keep Django's own code, `actionErr`). Flag a change
   that merges them.
 - A list a tool has nothing for is `[]`, never `null`, on `/mcp` and
   `/mcp/admin` alike. Flag a Django slice passed straight into a tool's
@@ -81,9 +82,15 @@ reading the whole tree.
 - A Django 404 is checked against `/agent/staff/me` first, so a store
   that switched access off answers `access_off`, never "no data". Flag
   a 404 passed on without that check.
-- Every tool only reads (`mcptool.ReadOnly`); customer-written text comes
-  back `mcptool.Untrusted`. Flag a write tool (it needs the owner's
-  approval first) and customer text returned bare.
+- The server's own tools read (`mcptool.ReadOnly`) or write page-builder
+  drafts (owner approved 2026-11-26); every other write is a store action
+  from Django's catalogue (`actions.go`), run through Django's
+  `POST /agent/staff/actions/<name>` with the hints Django declares, its
+  result returned `mcptool.Untrusted`, and an answer lost after the run
+  was sent reported `outcome_unknown`, never "retry". Customer-written
+  text comes back `mcptool.Untrusted`. Flag any other write tool (it needs
+  the owner's approval first), customer text or an action result
+  returned bare, and a lost write answer told to retry.
 - The route is not behind `tenant.RequireAgentCommerce`; its gate is the
   store's `staffAiAccess` feature, in `RequireStaff` and the resource
   metadata. Flag a route that serves without it.
