@@ -205,25 +205,47 @@ func hidden(n *html.Node) bool {
 		func(a html.Attribute) bool { return a.Key == "open" })
 }
 
-// styleHides is whether an inline style declares display: none or
-// visibility: hidden (or collapse). Declarations are read by name: a custom
-// property such as --display is none of them.
+// styleHides is whether an inline style hides its element: display: none, or
+// visibility: hidden (or collapse), as the cascade resolves it. Declarations
+// are read by name, so a custom property such as --display is none of them;
+// of one property's declarations an !important one wins, else the last.
 func styleHides(style string) bool {
+	type declared struct {
+		value     string
+		important bool
+	}
+	winners := map[string]declared{}
 	for declaration := range strings.SplitSeq(style, ";") {
 		name, value, found := strings.Cut(declaration, ":")
 		if !found {
 			continue
 		}
 		name = strings.ToLower(strings.TrimSpace(name))
-		value = strings.ToLower(strings.TrimSpace(value))
-		value = strings.TrimSpace(strings.TrimSuffix(value, "!important"))
-		switch {
-		case name == "display" && value == "none",
-			name == "visibility" && (value == "hidden" || value == "collapse"):
-			return true
+		if name != "display" && name != "visibility" {
+			continue
 		}
+		value, priority, important := strings.Cut(strings.ToLower(value), "!")
+		important = important && strings.TrimSpace(priority) == "important"
+		if prev, seen := winners[name]; seen && prev.important && !important {
+			continue
+		}
+		winners[name] = declared{strings.TrimSpace(value), important}
 	}
-	return false
+	visibility := winners["visibility"].value
+	return winners["display"].value == "none" ||
+		visibility == "hidden" || visibility == "collapse"
+}
+
+// inlineElements are the elements whose text runs on with the text around
+// them; the text of any other element is set apart from its neighbours.
+var inlineElements = map[string]bool{
+	"a": true, "abbr": true, "b": true, "bdi": true, "bdo": true,
+	"button": true, "cite": true, "code": true, "data": true, "dfn": true,
+	"em": true, "font": true, "i": true, "ins": true, "del": true,
+	"kbd": true, "label": true, "mark": true, "q": true, "s": true,
+	"samp": true, "small": true, "span": true, "strike": true,
+	"strong": true, "sub": true, "sup": true, "time": true, "tt": true,
+	"u": true, "var": true, "wbr": true,
 }
 
 // lineKinds are the elements whose text is a line of the outline, by the
@@ -307,9 +329,6 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 				}
 				descend = false
 			default:
-				if n.Data == "br" && len(open) > 0 {
-					open[len(open)-1].text.WriteByte(' ')
-				}
 				kind, ok := lineKinds[n.Data]
 				if !ok {
 					break
@@ -331,6 +350,11 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 			continue
 		}
 		for n != nil {
+			// A block element, a rule or a break sets what follows it apart.
+			if n.Type == html.ElementNode && !inlineElements[n.Data] &&
+				len(open) > 0 && open[len(open)-1].node != n {
+				open[len(open)-1].text.WriteByte(' ')
+			}
 			if len(open) > 0 && open[len(open)-1].node == n {
 				open = open[:len(open)-1]
 				if len(open) > 0 {

@@ -375,6 +375,13 @@ func TestTheOutlineKeepsTheWhitespaceOfItsText(t *testing.T) {
 	assert.Equal(t, "text \"before after\"\nlink \"in\"\n",
 		outlineOf(t, `<div>before<a href="/">in</a>after</div>`))
 	assert.Equal(t, "paragraph \"a b c\"\n", outlineOf(t, "<p>a \n\t b   c</p>"))
+	// The break of a block element or a rule sets its neighbours apart; an
+	// inline element does not.
+	assert.Equal(t, "text \"before after\"\n", outlineOf(t, `<div>before<hr>after</div>`))
+	assert.Equal(t, "text \"one two three\"\n",
+		outlineOf(t, `<div>one<ul><li></li></ul>two<table><tr></tr></table>three</div>`))
+	assert.Equal(t, "paragraph \"Hello world\"\n",
+		outlineOf(t, `<p>Hel<span>lo</span> <em>wor<sup></sup>ld</em></p>`))
 }
 
 // A declaration hides an element by its name and value: a custom property
@@ -398,4 +405,27 @@ func TestAnInlineStyleHidesByDeclaration(t *testing.T) {
 	}
 	assert.Equal(t, "h1 \"Welcome\"\n",
 		outlineOf(t, `<div style="--display:none"><h1>Welcome</h1></div>`))
+}
+
+// Of an element's declarations of one property, an !important one wins,
+// else the last; the priority may have white space inside it.
+func TestInlineStyleDeclarationsAreResolved(t *testing.T) {
+	for style, hides := range map[string]bool{
+		"display:none ! important":                           true,
+		"display:none ! important; display:block":            true,
+		"display:none !IMPORTANT":                            true,
+		"display:none; display:block":                        false,
+		"display:block; display:none":                        true,
+		"display:none !important; display:block":             true,
+		"display:none; display:block !important":             false,
+		"display:none ! important; display:block !important": false,
+		"visibility:hidden; visibility:visible":              false,
+		"display:none; visibility:visible":                   true,
+		"display:block; visibility:hidden":                   true,
+	} {
+		assert.Equal(t, hides, styleHides(style), "style %q", style)
+	}
+	assert.Equal(t, "h1 \"Welcome\"\n",
+		outlineOf(t, `<h1 style="display:none; display:block">Welcome</h1>`))
+	assert.Empty(t, outlineOf(t, `<h1 style="display:block; display:none ! important">Welcome</h1>`))
 }

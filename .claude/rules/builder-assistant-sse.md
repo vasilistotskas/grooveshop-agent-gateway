@@ -293,8 +293,11 @@ what the page can hold), the ordinary cap for every other.
   heading, paragraph or item is part of its sentence, in a container a line
   of its own). `script`, `style`, `iframe`, `svg`, `form`, `noscript`,
   `noembed`, `noframes` and the like are dropped with what they hold, and so
-  is what a browser does not show (`hidden`, `aria-hidden="true"`, inline
-  `display:none` or `visibility:hidden`, a dialog not open). No address or
+  is what a browser does not show (`hidden`, `aria-hidden="true"`, an inline
+  style whose winning declarations (`!important` first, else the last) are
+  `display:none` or `visibility:hidden`, a dialog not open). A block
+  element, a rule or a break sets the text after it apart; an inline element
+  does not. No address or
   attribute but an alt is kept. Control, format (zero-width, bidirectional,
   the Unicode tag block), variation-selector, other default-ignorable
   (Hangul fillers) and private-use characters and U+2800 are removed
