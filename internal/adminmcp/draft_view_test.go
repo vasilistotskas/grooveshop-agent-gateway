@@ -23,7 +23,7 @@ func TestThePageToolsShowTheirDraftInTheView(t *testing.T) {
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 
-	withView := []string{"preview_link", "add_section", "update_section",
+	withView := []string{"preview_link", "create_page", "add_section", "update_section",
 		"move_section", "remove_section", "set_texts", "set_theme",
 		"restore_version"}
 	for _, tool := range listed.Tools {

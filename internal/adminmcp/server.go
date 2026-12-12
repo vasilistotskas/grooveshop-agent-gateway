@@ -195,6 +195,9 @@ func instructions(reviews bool) string {
 		"reviews and contact messages, and edits drafts of its pages, " +
 		"as the connected person's role allows. Call get_brand_guide " +
 		"before writing or changing any store text. " + facts +
+		"To build a new page from a design, call create_page with its " +
+		"key and title, then add_section for each part of the design, " +
+		"then check_page, then preview_link. " +
 		"Nothing here publishes; a person publishes in the editor."
 }
 
@@ -394,6 +397,27 @@ func addTools(
 			"pages behind a short-lived shareable preview URL. Does not " +
 			"publish anything to shoppers.",
 	}, h.previewLink)
+	add(srv, rec, keep, &mcp.Tool{
+		Name:        "create_page",
+		Meta:        h.surface.draftView(),
+		Annotations: mcptool.Adds("Create a page"),
+		Description: "Create a new page of the store as a draft: its key " +
+			"(page: and a slug), its title in every language get_page " +
+			"lists, and optionally its first sections, each as add_section " +
+			"takes one, checked against the catalogue and placed in order. " +
+			"Once a person publishes it, the page is served at /<slug> on " +
+			"the store: the slug is the key after page:, of lowercase " +
+			"letters, digits and hyphens (a key the storefront cannot " +
+			"serve is refused), and not a name the store already answers " +
+			"(its own routes such as blog, cart or products, a page type " +
+			"such as home, or a language code). A key already in use is " +
+			"refused, naming that page's revision, and so is a store " +
+			"at its page limit. Never publishes: the result is the draft's " +
+			"revision; call preview_link with it to see the page, and a " +
+			"person publishes it in the editor. To build a page from a " +
+			"design: create_page, then add_section for each part, then " +
+			"check_page." + builderUntrustedNote,
+	}, h.createPage)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "add_section",
 		Meta:        h.surface.draftView(),

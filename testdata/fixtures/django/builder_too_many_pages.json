@@ -1,0 +1,13 @@
+{
+  "detail": "The document has problems that must be fixed first.",
+  "code": "invalid_document",
+  "errors": [
+    {
+      "document": null,
+      "params": null,
+      "path": "",
+      "code": "too_many_pages",
+      "message": "A store can have at most 100 pages."
+    }
+  ]
+}
