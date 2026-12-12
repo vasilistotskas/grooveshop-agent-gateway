@@ -103,6 +103,8 @@ func TestCreatePageRefusesAKeyTheStorefrontCannotServe(t *testing.T) {
 		"a template with a hyphen":       "page:blog-post",
 		"a template of one design":       "page:what-is-microlearning",
 		"an upper case letter":           "page:Launch",
+		"a leading hyphen":               "page:-launch",
+		"65 characters":                  "page:" + strings.Repeat("a", 65),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newBuilderFake(t)
@@ -269,6 +271,8 @@ func TestCreatePageSaysWhenTheStoreIsAtItsPageLimit(t *testing.T) {
 	assert.Contains(t, e.Hint, "nothing was saved")
 }
 
+// A key Django refuses all the same (its rule drifting from the gateway's)
+// comes back as Django's refusal with the key rule as the hint.
 func TestCreatePagePassesOnAKeyDjangoRefuses(t *testing.T) {
 	f := newBuilderFake(t)
 	f.putStatus = http.StatusBadRequest
@@ -278,7 +282,7 @@ func TestCreatePagePassesOnAKeyDjangoRefuses(t *testing.T) {
 	session := connect(t, stack(f.serve(t), acme()))
 
 	e := toolError(t, createPageCall(t, session, map[string]any{
-		"key": "page:-launch", "title": launchTitle}))
+		"key": "page:launch", "title": launchTitle}))
 	assert.Equal(t, django.CodeInvalidDocument, e.Code)
 	assert.Contains(t, e.Hint, "lowercase letters, digits and hyphens")
 }

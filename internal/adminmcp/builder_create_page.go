@@ -28,9 +28,10 @@ const (
 	codeInvalidKey   = "invalid_key"
 )
 
-// servedSlug is the slug the storefront serves a page at: a plain
-// lowercase-kebab segment.
-var servedSlug = regexp.MustCompile(`^[a-z0-9-]+$`)
+// servedSlug is a slug the storefront serves and Django keeps: lowercase
+// letters, digits and hyphens (customPageSlug.ts), starting with a letter or
+// digit and 1 to 64 long (Django's document key), checked before any call.
+var servedSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 // answeredSegments are the first path segments something other than a
 // custom page answers on a storefront host: a page keyed after one is
