@@ -270,8 +270,9 @@ func confirmedPlanBlock(p *pagePlan) string {
 	}
 	b.WriteString("--- END CONFIRMED PAGE PLAN ---\n")
 	b.WriteString(`
-Build the page from this plan:
-- Add the plan's sections in order with add_section, each of its type (read the block with get_block first), then fill its settings and its texts as the intent and the layout say. Pass the revision from your last write.
+Build the page from this plan, when the person asks for it:
+- First call get_page. Add the plan's sections in order with add_section, each of its type (read the block with get_block first), then fill its settings and its texts as the intent and the layout say. Pass the revision from your last write.
+- Never add a section the page already holds: when get_page shows the plan's sections already built, the plan is only background to what the person asks now, and you change only what they asked.
 `)
 	if p.TextsAreMine {
 		b.WriteString("- The person says the reference's texts are theirs: " +

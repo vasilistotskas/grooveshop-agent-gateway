@@ -334,8 +334,13 @@ func (c *planCall) run(ctx context.Context) (pagePlan, ai.Usage, error) {
 	// The repair is text only: the images are not sent again, the problems
 	// are about the plan's shape.
 	repair := []openai.ChatCompletionMessageParamUnion{c.text}
-	if calls := first.Message.ToolCalls; len(calls) > 0 {
+	calls := first.Message.ToolCalls
+	if len(calls) > 0 || first.Message.Content != "" {
+		// What the model said of the reference is all the repair has of
+		// it: the images are not sent again.
 		repair = append(repair, first.Assistant)
+	}
+	if len(calls) > 0 {
 		for _, tc := range calls {
 			repair = append(repair, openai.ToolMessage(
 				"ERROR: "+strings.Join(problems, "; ")+". Call "+

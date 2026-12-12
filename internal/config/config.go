@@ -386,15 +386,20 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	// A plan request carries every image as base64 (4 bytes for 3) and the
-	// HTML file: a body cap below that refuses a reference inside every
-	// cap as a generic bad request, so such a setting does not boot.
+	// HTML file, which JSON can write at up to 6 bytes a character (a
+	// control character as \u00XX), and its other fields in the room the
+	// ordinary request cap gives them: a body cap below that refuses a
+	// reference inside every cap as a generic bad request, so such a
+	// setting does not boot.
 	imageBase64 := (cfg.BuilderReferenceMaxImageBytes + 2) / 3 * 4
 	if least := cfg.BuilderReferenceMaxImages*imageBase64 +
-		cfg.BuilderReferenceMaxHTMLBytes; cfg.BuilderReferenceMaxBodyBytes < least {
+		6*cfg.BuilderReferenceMaxHTMLBytes +
+		cfg.BuilderAssistantMaxBodyBytes; cfg.BuilderReferenceMaxBodyBytes < least {
 		return Config{}, fmt.Errorf("config: BUILDER_REFERENCE_MAX_BODY_BYTES "+
 			"(%d) is below what BUILDER_REFERENCE_MAX_IMAGES images of "+
-			"BUILDER_REFERENCE_MAX_IMAGE_BYTES plus BUILDER_REFERENCE_MAX_HTML_BYTES "+
-			"need (%d)", cfg.BuilderReferenceMaxBodyBytes, least)
+			"BUILDER_REFERENCE_MAX_IMAGE_BYTES, BUILDER_REFERENCE_MAX_HTML_BYTES "+
+			"of HTML and the other fields of a request need (%d)",
+			cfg.BuilderReferenceMaxBodyBytes, least)
 	}
 	if cfg.BuilderReferenceJPEGQuality > 100 {
 		return Config{}, fmt.Errorf(

@@ -583,13 +583,16 @@ func TestLoadRefusesAReferenceBodyCapBelowWhatTheReferenceCapsNeed(t *testing.T)
 	t.Setenv("BUILDER_REFERENCE_MAX_IMAGES", "3")
 	t.Setenv("BUILDER_REFERENCE_MAX_IMAGE_BYTES", "3145728")
 	t.Setenv("BUILDER_REFERENCE_MAX_HTML_BYTES", "524288")
-	// 3 images of 3 MiB are 12 MiB of base64, and the file 0.5 MiB more.
-	t.Setenv("BUILDER_REFERENCE_MAX_BODY_BYTES", "13107199")
+	t.Setenv("BUILDER_ASSISTANT_MAX_BODY_BYTES", "1048576")
+	// 3 images of 3 MiB are 12 MiB of base64, the file written at 6 bytes a
+	// character 3 MiB more, and a request's other fields 1 MiB.
+	const least = 12<<20 + 3<<20 + 1<<20
+	t.Setenv("BUILDER_REFERENCE_MAX_BODY_BYTES", strconv.Itoa(least-1))
 	_, err := Load()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "BUILDER_REFERENCE_MAX_BODY_BYTES")
 
-	t.Setenv("BUILDER_REFERENCE_MAX_BODY_BYTES", "13107200")
+	t.Setenv("BUILDER_REFERENCE_MAX_BODY_BYTES", strconv.Itoa(least))
 	_, err = Load()
 	require.NoError(t, err)
 }

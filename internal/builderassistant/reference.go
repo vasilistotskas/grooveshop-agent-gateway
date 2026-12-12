@@ -126,12 +126,19 @@ func (c referenceCaps) prepare(refs *references) (reference, error) {
 // declare (image.DecodeConfig), which must be the media type the request
 // named.
 func (c referenceCaps) image(img referenceImage) (string, error) {
-	if base64.StdEncoding.DecodedLen(len(img.Data)) > c.maxImageBytes {
+	// The encoded length is bounded before anything is allocated for the
+	// bytes (the padded length of a file at the cap), and their own length
+	// after: a padded text decodes to up to two bytes under what its length
+	// says, so the first bound alone would refuse a file at the cap.
+	if len(img.Data) > base64.StdEncoding.EncodedLen(c.maxImageBytes) {
 		return "", &referenceError{reason: refImageBytes, limit: c.maxImageBytes}
 	}
 	raw, err := base64.StdEncoding.DecodeString(img.Data)
 	if err != nil {
 		return "", &referenceError{reason: refImageEncoded}
+	}
+	if len(raw) > c.maxImageBytes {
+		return "", &referenceError{reason: refImageBytes, limit: c.maxImageBytes}
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || mediaTypes[format] == "" || mediaTypes[format] != img.MediaType {
@@ -189,15 +196,34 @@ func hidden(n *html.Node) bool {
 				return true
 			}
 		case "style":
-			css := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
-			if strings.Contains(css, "display:none") ||
-				strings.Contains(css, "visibility:hidden") {
+			if styleHides(a.Val) {
 				return true
 			}
 		}
 	}
 	return n.Data == "dialog" && !slices.ContainsFunc(n.Attr,
 		func(a html.Attribute) bool { return a.Key == "open" })
+}
+
+// styleHides is whether an inline style declares display: none or
+// visibility: hidden (or collapse). Declarations are read by name: a custom
+// property such as --display is none of them.
+func styleHides(style string) bool {
+	for declaration := range strings.SplitSeq(style, ";") {
+		name, value, found := strings.Cut(declaration, ":")
+		if !found {
+			continue
+		}
+		name = strings.ToLower(strings.TrimSpace(name))
+		value = strings.ToLower(strings.TrimSpace(value))
+		value = strings.TrimSpace(strings.TrimSuffix(value, "!important"))
+		switch {
+		case name == "display" && value == "none",
+			name == "visibility" && (value == "hidden" || value == "collapse"):
+			return true
+		}
+	}
+	return false
 }
 
 // lineKinds are the elements whose text is a line of the outline, by the
@@ -263,9 +289,9 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 		switch n.Type {
 		case html.TextNode:
 			if len(open) > 0 {
-				top := open[len(open)-1]
-				top.text.WriteString(n.Data)
-				top.text.WriteByte(' ')
+				// As written: "Wel<b>come</b>" is one word, and the white
+				// space a file has is collapsed when the line is rendered.
+				open[len(open)-1].text.WriteString(n.Data)
 			}
 		case html.ElementNode:
 			switch {
@@ -281,6 +307,9 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 				}
 				descend = false
 			default:
+				if n.Data == "br" && len(open) > 0 {
+					open[len(open)-1].text.WriteByte(' ')
+				}
 				kind, ok := lineKinds[n.Data]
 				if !ok {
 					break
@@ -291,6 +320,9 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 				}
 				line := &outlineLine{kind: kind, node: n}
 				lines = append(lines, line)
+				if len(open) > 0 { // the text around it is not run together
+					open[len(open)-1].text.WriteByte(' ')
+				}
 				open = append(open, line)
 			}
 		}
@@ -301,6 +333,9 @@ func (c referenceCaps) htmlOutline(src string) (string, error) {
 		for n != nil {
 			if len(open) > 0 && open[len(open)-1].node == n {
 				open = open[:len(open)-1]
+				if len(open) > 0 {
+					open[len(open)-1].text.WriteByte(' ')
+				}
 			}
 			if n.NextSibling != nil {
 				n = n.NextSibling

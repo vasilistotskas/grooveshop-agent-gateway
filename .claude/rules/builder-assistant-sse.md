@@ -260,7 +260,8 @@ what the page can hold), the ordinary cap for every other.
   1540 px) are what every supported provider reads through Chat
   Completions. A body cap that cannot carry a reference inside every other
   cap (`MAX_IMAGES` images of `MAX_IMAGE_BYTES` as base64, plus
-  `MAX_HTML_BYTES`) does not boot (`config.Load`).
+  `MAX_HTML_BYTES` at JSON's 6 bytes a character, plus the ordinary
+  request cap for its other fields) does not boot (`config.Load`).
 - **Bounded per pod**: at most `BUILDER_REFERENCE_MAX_CONCURRENT`
   references are read and prepared at once (`Service.preparing`; their
   bodies and decoded images are the memory guard, and decoding is CPU).
@@ -318,8 +319,8 @@ what the page can hold), the ordinary cap for every other.
   text of a plan is cleaned of invisible characters (`pagePlan.cleaned`),
   the model's and the plan a change turn sends back, so a plan is
   confirmed as it is built from. A plan that fails gets **one repair**: the
-  same conversation without the images (they go in once) with the problems
-  as the tool result; a second failure is the `plan_invalid` error. A call
+  same conversation without the images (they go in once, so what the model
+  said of them stays in it) with the problems as the tool result; a second failure is the `plan_invalid` error. A call
   that did not propose a plan at all (words only, another tool) is the same
   failure.
 - **`reference_unreadable`**: a provider that answers a request carrying
@@ -337,4 +338,6 @@ what the page can hold), the ordinary cap for every other.
   Plan mode reads no brand guide: it writes no store text.
 - **`plan` event**: `{textsAreMine, sections, unmatched}`, `textsAreMine`
   the request's, set by the gateway. The person edits it in the editor and
-  confirms it into a `change` turn's `plan`.
+  confirms it into a `change` turn's `plan`. A turn that carries the plan
+  builds it when asked and never adds a section `get_page` shows built, so
+  a later edit that still carries it does not repeat the sections.

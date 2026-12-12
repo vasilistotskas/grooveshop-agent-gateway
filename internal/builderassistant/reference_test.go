@@ -347,3 +347,55 @@ func TestTheOutlineDropsEverySkippedElementWhole(t *testing.T) {
 	// head is in the parse tree whatever the file says.
 	assert.NotContains(t, outlineOf(t, "<head><title>DROPPED</title></head><p>kept</p>"), "DROPPED")
 }
+
+// The cap on an image's bytes is on the file: one of exactly the cap is read,
+// whatever padding its base64 has, and one byte over is not.
+func TestAnImageAtTheByteCapIsRead(t *testing.T) {
+	base := pngBytes(t, solid(8, 8, color.White))
+	for _, size := range []int{len(base), len(base) + 1, len(base) + 2, len(base) + 3} {
+		file := append(append([]byte{}, base...), make([]byte, size-len(base))...)
+		caps := testCaps
+		caps.maxImageBytes = size
+		_, err := caps.image(pngImage(file))
+		require.NoError(t, err, "a file of %d bytes at a cap of %d", size, size)
+
+		caps.maxImageBytes = size - 1
+		_, err = caps.image(pngImage(file))
+		assert.Equal(t, refImageBytes, refusedBy(t, err).reason,
+			"a file of %d bytes over a cap of %d", size, size-1)
+	}
+}
+
+// Text is kept as written: inline elements split no word, and the lines
+// around a nested one are not run together.
+func TestTheOutlineKeepsTheWhitespaceOfItsText(t *testing.T) {
+	assert.Equal(t, "h1 \"Welcome\"\n", outlineOf(t, `<h1>Wel<strong>come</strong></h1>`))
+	assert.Equal(t, "paragraph \"Hello world!\"\n", outlineOf(t, `<p>Hello <b>world</b>!</p>`))
+	assert.Equal(t, "paragraph \"one two\"\n", outlineOf(t, `<p>one<br>two</p>`))
+	assert.Equal(t, "text \"before after\"\nlink \"in\"\n",
+		outlineOf(t, `<div>before<a href="/">in</a>after</div>`))
+	assert.Equal(t, "paragraph \"a b c\"\n", outlineOf(t, "<p>a \n\t b   c</p>"))
+}
+
+// A declaration hides an element by its name and value: a custom property
+// that merely ends in one does not.
+func TestAnInlineStyleHidesByDeclaration(t *testing.T) {
+	for style, hides := range map[string]bool{
+		"display:none":                true,
+		"DISPLAY : None !important":   true,
+		"color:red;visibility:hidden": true,
+		"visibility: collapse":        true,
+		"--display:none":              false,
+		"--visibility: hidden":        false,
+		"display:block":               false,
+		"color:red; background:none":  false,
+		"content:'display:none'":      false,
+		"":                            false,
+		"display":                     false,
+		"display:none-ish":            false,
+	} {
+		assert.Equal(t, hides, styleHides(style), "style %q", style)
+	}
+	assert.Equal(t, "h1 \"Welcome\"\n",
+		outlineOf(t, `<div style="--display:none"><h1>Welcome</h1></div>`))
+}
