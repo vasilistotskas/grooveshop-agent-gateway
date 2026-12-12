@@ -48,9 +48,40 @@ Loads when working on the staff server. It must not import
   except `check_page` which checks `admin:builder:write` because Django's
   `POST /builder/publish/check` is not a safe method while keeping its
   `ReadOnly` annotation) and draft-writing tools (`admin:builder:write`,
-  ADMIN/OWNER only; `add_section`, `update_section`, `move_section`,
-  `remove_section`, `set_texts`, `set_theme`, `restore_version`, plus
-  `preview_link`).
+  ADMIN/OWNER only; `create_page`, `add_section`, `update_section`,
+  `move_section`, `remove_section`, `set_texts`, `set_theme`,
+  `restore_version`, plus `preview_link`).
+  - **A new page** (`create_page`, gateway#274, `builder_create_page.go`):
+    its key (always `page:<slug>`: the theme, groups and templates are
+    fixed, never created by an app, and `template:*` is refused), its title in every language a text is
+    owed in (`requiredLanguages`; written as the page's `seoTitle`, the
+    editor's new-page form's own field) and optionally first sections in
+    `add_section`'s shape (`NewSectionIn`, one `newSection` for both,
+    checked against the catalogue; their problems are named
+    `/sections/<i>/...`). It saves the first draft through the draft
+    endpoint with `If-Match: "0"` (Django's `NEW_DOCUMENT_REVISION`),
+    which creates the document. Django's answers, read from its code
+    (`builder/services/drafts.py`): a key in use is a 409
+    `revision_conflict`, reported as `conflict` with the page's revision
+    and the way on (`createPageErr`); the page limit is a 400
+    `invalid_document` whose problem is `too_many_pages`; a key it
+    refuses is `invalid_key`. **A page's address**: the storefront serves
+    a published `page:<slug>` at `/<slug>` (`app/pages/[slug].vue`,
+    `isCustomPageSlug`: `^[a-z0-9-]+$`, not a route or language code it
+    already answers; `STATIC_LAYOUT_ROUTES` page types have their own
+    routes). Django's key pattern admits an underscore, `page:cart` or
+    `page:home`, none of which any address serves, so `create_page`
+    refuses a slug failing that rule (`slugServed`: `answeredSegments` mirrors the storefront's
+    `RESERVED_SEGMENTS` and `SUPPORTED_LOCALES`, which the gateway cannot
+    read: change it with them; the `STATIC_LAYOUT_ROUTES` page types are
+    the catalogue's `templates`, read from it; Django's own refusal is
+    django#1011, after which this check can go) with `invalid` on
+    `/key`, and the result always names `path`. The
+    result does not make a preview link (the draft view makes one on
+    demand, and the store's open links are capped): it names
+    `preview_link` and the revision. Not offered to the editor's
+    assistant, which cannot create a document. Guards:
+    `TestCreatePage*`, `TestAnAppCreatesAPageAsADraft` (real stack).
   - **A block's purpose** (gateway#280): the storefront's `defineBlock`
     requires a `purpose` per block (what it looks like and when to use
     it), which the catalogue carries and Django passes on;
@@ -131,8 +162,8 @@ Loads when working on the staff server. It must not import
   - **No presence**: the gateway never sends builder presence heartbeats.
   - **The draft view** (MCP Apps, `io.modelcontextprotocol/ui`, spec
     2026-01-26, `draft_view.go`, `draft_view.html`): the tools that change
-    or share a draft (`preview_link`, the six content writes and
-    `restore_version`) carry `_meta.ui.resourceUri` `ui://admin/draft-preview`,
+    or share a draft (`preview_link`, `create_page`, the six content writes
+    and `restore_version`) carry `_meta.ui.resourceUri` `ui://admin/draft-preview`,
     visibility left at the default (model and app), through the surface's
     `draftView` (nil on the editor's servers, which serve no view). The
     resource is `text/html;profile=mcp-app`, and its `resources/read`
@@ -203,7 +234,7 @@ Each step names the guard that fails when it is skipped.
 `/api/v1/agent/staff/*` or `/api/v1/builder/*`; customer-written text,
 page copy, link labels, media alt text and brand guide text come back
 `mcptool.Untrusted`.
-**A draft-writing builder tool** (approved by the owner, 2026-11-26):
+**A draft-writing builder tool** (approved by the owner, 2026-11-26; `create_page` is the one that makes a document, against `If-Match: "0"`):
 `mcptool.Adds` or `mcptool.Changes`, gated on `ScopeBuilderWrite`,
 validating against the store's `GET /builder/catalogue` schema before
 sending `If-Match` with the caller's revision (never retrying 409, never

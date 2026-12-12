@@ -355,7 +355,8 @@ func TestTheDraftViewUndoesExactlyTheAppsWrite(t *testing.T) {
 			named[tool.Name] = ui["resourceUri"] == view
 		}
 	}
-	assert.Equal(t, map[string]bool{"preview_link": true, "add_section": true,
+	assert.Equal(t, map[string]bool{"preview_link": true, "create_page": true,
+		"add_section":    true,
 		"update_section": true, "move_section": true, "remove_section": true,
 		"set_texts": true, "set_theme": true, "restore_version": true}, named)
 
@@ -535,4 +536,61 @@ func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
 	require.Equal(t, http.StatusOK, answer.status, answer.text)
 	require.True(t, answer.isError, answer.text)
 	assert.Contains(t, answer.text, `"code":"access_off"`)
+}
+
+// An ADMIN's app makes a page the store does not have: its title and first
+// sections are saved as a draft against revision 0 and read back, the key
+// is then taken, and nothing is released (check_page still lists it as
+// changed, and Django answers a person's publish only).
+func TestAnAppCreatesAPageAsADraft(t *testing.T) {
+	const key = "page:realstack-new"
+	s, _ := builderSession(t, "create-admin@realstack.test", builderScopes)
+
+	tools, err := s.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var described string
+	for _, tool := range tools.Tools {
+		if tool.Name == "create_page" {
+			described = tool.Description
+		}
+	}
+	require.NotEmpty(t, described, "create_page is offered to an ADMIN's app")
+
+	title := byLanguage("Νέα σελίδα", "New page")
+	created := structured(t, call(t, s, "create_page", map[string]any{
+		"key": key, "title": title,
+		"sections": []any{map[string]any{
+			"type":  "faq",
+			"texts": map[string]any{"/heading": byLanguage("Ερωτήσεις", "Questions")},
+			"blocks": []any{map[string]any{
+				"type": "faq_item",
+				"texts": map[string]any{
+					"/question": byLanguage("Πότε;", "When?"),
+					"/answer":   byLanguage("Αύριο.", "Tomorrow."),
+				},
+			}},
+		}},
+	}))
+	assert.Equal(t, key, created["page"])
+	assert.Equal(t, "/realstack-new", created["path"])
+	revision := revisionOf(t, created)
+	require.Positive(t, revision)
+	require.Len(t, created["sections"], 1)
+
+	page := getPage(t, s, key)
+	assert.Equal(t, revision, revisionOf(t, page))
+	require.Len(t, page["sections"], 1)
+	titles := page["texts"].(map[string]any)["/seoTitle"].(map[string]any)
+	assert.Equal(t, title["el"], untrustedText(t, titles["el"]))
+
+	taken := errorText(t, call(t, s, "create_page", map[string]any{
+		"key": key, "title": title}))
+	assert.Contains(t, taken, `"code":"conflict"`)
+	assert.Contains(t, taken, "already exists")
+	assert.Equal(t, revision, revisionOf(t, getPage(t, s, key)),
+		"a taken key changes nothing")
+
+	checked := structured(t, call(t, s, "check_page",
+		map[string]any{"pages": []string{key}}))
+	assert.Contains(t, checked["changed"], key)
 }

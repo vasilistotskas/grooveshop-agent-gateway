@@ -312,7 +312,7 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		"review_summary": true, "check_page": true, "list_versions": true,
 	}
 	addsTools := map[string]bool{
-		"add_section": true, "preview_link": true,
+		"add_section": true, "preview_link": true, "create_page": true,
 	}
 	changesTools := map[string]bool{
 		"update_section": true, "move_section": true, "remove_section": true,
@@ -534,6 +534,16 @@ func TestAScopeNotGrantedIsRefusedWithoutAskingTheStore(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("this connection was not given %q; to use it, disconnect and connect the store again, and approve it on the consent page", ScopeBuilderWrite), e.Hint)
 
 	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "create_page",
+		Arguments: map[string]any{"key": "page:launch",
+			"title": map[string]any{"el": "Έναρξη", "en": "Launch"}},
+	})
+	require.NoError(t, err)
+	e = toolError(t, res)
+	assert.Equal(t, mcptool.CodeNotGranted, e.Code)
+	assert.Contains(t, e.Hint, ScopeBuilderWrite)
+
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      "check_page",
 		Arguments: map[string]any{"pages": []string{"page:about"}},
 	})
@@ -602,7 +612,7 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 27)
+	assert.Len(t, listed.Tools, 28)
 	for _, tool := range listed.Tools {
 		assert.NotEqual(t, "review_summary", tool.Name)
 	}
