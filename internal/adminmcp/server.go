@@ -320,13 +320,14 @@ func addTools(
 		Name:        "list_blocks",
 		Annotations: mcptool.ReadOnly("List allowed blocks"),
 		Description: "Block and section types allowed in one page-builder " +
-			"document, with their child rules, limits, translatable " +
-			"pointers, reference kinds and preset names.",
+			"document, with each one's purpose (what it looks like and " +
+			"when to use it: choose by it), child rules, limits, " +
+			"translatable pointers, reference kinds and preset names.",
 	}, h.listBlocks)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_block",
 		Annotations: mcptool.ReadOnly("Get a block schema"),
-		Description: "Full JSON Schema, version, translatable pointers, " +
+		Description: "Purpose, full JSON Schema, version, translatable pointers, " +
 			"references, link references, data props, default preset " +
 			"and fixed parts (parts: slot to block type) for one block type.",
 	}, h.getBlock)

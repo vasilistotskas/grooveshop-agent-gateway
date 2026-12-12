@@ -82,6 +82,15 @@ Loads when working on the staff server. It must not import
     `preview_link` and the revision. Not offered to the editor's
     assistant, which cannot create a document. Guards:
     `TestCreatePage*`, `TestAnAppCreatesAPageAsADraft` (real stack).
+  - **A block's purpose** (gateway#280): the storefront's `defineBlock`
+    requires a `purpose` per block (what it looks like and when to use
+    it), which the catalogue carries and Django passes on;
+    `catalogueBlock.Purpose` decodes it and `list_blocks` and `get_block`
+    show it (so does the editor's assistant, which runs the same tools).
+    The gateway never refuses a block without one: a catalogue from before
+    that release carries none and the tools omit the field; the storefront
+    enforces it. Guards: `TestBlocksShowTheirPurpose`,
+    `TestABlockWithoutAPurposeShowsNone`.
   - **Languages**: a text is written in `base` (where the draft's settings
     live) and in each overlay the store serves (`overlays` ∩ `served`,
     `parsedCatalogue.requiredLanguages`); `get_page` lists them as
