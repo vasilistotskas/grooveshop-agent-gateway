@@ -404,3 +404,51 @@ func TestDecodeProductWithoutCategory(t *testing.T) {
 	assert.Nil(t, o.Items[0].Product.Category)
 	assert.Equal(t, "64.17", o.PricingBreakdown.GrandTotal.String())
 }
+
+func TestDecodeStaffActions(t *testing.T) {
+	c := decodeFixture[StaffActionCatalogue](t, "staff_actions.json")
+
+	assert.Equal(t, "5f0c3a9e1b7d2c48", c.Version)
+	require.Len(t, c.Actions, 1)
+	a := c.Actions[0]
+	assert.Equal(t, "set_alert_level", a.Name)
+	assert.Equal(t, ActionTierA, a.Tier)
+	assert.Equal(t, "admin:test:write", a.Scope)
+	assert.JSONEq(t, `"object"`, string(a.InputSchema["type"]))
+	assert.Contains(t, a.InputSchema, "$defs")
+}
+
+func TestDecodeStaffActionApplied(t *testing.T) {
+	r := decodeFixture[StaffActionResult](t, "staff_action_applied.json")
+
+	assert.Equal(t, ActionStateApplied, r.State)
+	assert.Equal(t, "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c12", r.Change)
+	assert.JSONEq(t, `2`, string(r.Result["lowStockThreshold"]))
+}
+
+func TestDecodeStaffIssuerMetadata(t *testing.T) {
+	m := decodeFixture[issuerMetadata](t, "staff_issuer_metadata.json")
+
+	assert.Contains(t, m.ScopesSupported, "admin:orders:read")
+	assert.Contains(t, m.ScopesSupported, "offline_access")
+}
+
+// A validation error's fields are each at its JSON pointer, nested where
+// the serializer nests, with Django's code and message.
+func TestAValidationErrorsFieldsAreReadAtTheirPaths(t *testing.T) {
+	e := &APIError{Status: 400,
+		Body: fixture(t, "staff_action_invalid.json")}
+
+	var got []string
+	for _, f := range e.FieldErrors() {
+		got = append(got, f.Code+" "+f.Path)
+		assert.NotEmpty(t, f.Message)
+	}
+	assert.Equal(t, []string{"invalid /alertWindow/startsAt",
+		"min_value /level", "required /product"}, got)
+	assert.Empty(t, (&APIError{Body: []byte(`{"detail":"x"}`)}).FieldErrors())
+	whole := &APIError{Body: []byte(`{"fields":{"nonFieldErrors":` +
+		`[{"message":"Pick one.","code":"invalid"}]}}`)}
+	assert.Equal(t, []FieldError{{Code: "invalid", Message: "Pick one."}},
+		whole.FieldErrors())
+}

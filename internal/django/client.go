@@ -26,8 +26,11 @@ import (
 // travels on X-Forwarded-Host (django-tenants resolves the schema from it),
 // so every tenant-scoped call passes the tenant's domain explicitly.
 type Client struct {
-	hc             *http.Client
-	baseURL        string
+	hc      *http.Client
+	baseURL string
+	// origin is baseURL's scheme and host: the root a well-known
+	// document is read from (request.atRoot).
+	origin         string
 	publicHost     string
 	internalSecret string
 	log            *slog.Logger
@@ -57,11 +60,23 @@ func New(
 			},
 		},
 		baseURL:        baseURL,
+		origin:         originOf(baseURL),
 		publicHost:     publicHost,
 		internalSecret: internalSecret,
 		log:            log,
 		metrics:        metrics,
 	}
+}
+
+// originOf is base's scheme and host. config.Load refuses a base that is
+// not an absolute http(s) URL, so one that does not parse cannot reach
+// here; it would leave the origin empty and every root call failing.
+func originOf(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // Timeout is the longest one call waits for Django.
@@ -84,6 +99,17 @@ type request struct {
 	// once: a GET Django may write on (a guest cart it creates), so
 	// get sends it a single time.
 	once bool
+	// atRoot: path is from the host's root (a well-known document), not
+	// from the API root.
+	atRoot bool
+}
+
+// base is what r's path is relative to.
+func (c *Client) base(r request) string {
+	if r.atRoot {
+		return c.origin
+	}
+	return c.baseURL
 }
 
 // Ping reports Django reachability for /readyz's informational field.
@@ -197,7 +223,7 @@ func (c *Client) do(ctx context.Context, r request) error {
 	if path == "" {
 		path = r.path
 	}
-	u := c.baseURL + path
+	u := c.base(r) + path
 	if len(r.query) > 0 {
 		u += "?" + r.query.Encode()
 	}
@@ -253,7 +279,7 @@ func (c *Client) do(ctx context.Context, r request) error {
 			code = "canceled"
 			return callerGone(r)
 		}
-		return c.unavailable(ctx, r, atRoute(err, c.baseURL+r.path), start)
+		return c.unavailable(ctx, r, atRoute(err, c.base(r)+r.path), start)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	code = strconv.Itoa(resp.StatusCode)
@@ -432,37 +458,75 @@ func parseAPIError(resp *http.Response, body []byte) *APIError {
 		var fields any
 		if json.Unmarshal(parsed["fields"], &fields) == nil {
 			apiErr.Detail = text.Ellipsize(
-				strings.Join(fieldMessages("", fields), "; "), 512)
+				strings.Join(fieldMessages(fields), "; "), 512)
 		}
 	}
 	return apiErr
 }
 
-// fieldMessages flattens a validation error's `fields` ({field:
-// [{message, code}]}, nested where the serializer nests) into
-// "field: message" lines, the nested path dotted.
-func fieldMessages(path string, v any) []string {
-	var out []string
+// FieldError is one message of a validation error's `fields`: the
+// field's JSON pointer (a nested serializer's field nested, a list's row
+// by its position; empty for an error of the whole body), Django's code
+// and its message, in the request's language.
+type FieldError struct {
+	Path    string
+	Code    string
+	Message string
+}
+
+// FieldErrors are the messages of the body's `fields` ({field: [{message,
+// code}]}, nested where the serializer nests), in the order of their
+// paths, so a refusal reads the same every time; none when the body has
+// no fields.
+func (e *APIError) FieldErrors() []FieldError {
+	var parsed struct {
+		Fields any `json:"fields"`
+	}
+	if json.Unmarshal(e.Body, &parsed) != nil {
+		return nil
+	}
+	return fieldErrors("", parsed.Fields)
+}
+
+// wholeBody are the keys Django gives an error that is no one field's.
+var wholeBody = []string{"nonFieldErrors", "detail"}
+
+func fieldErrors(path string, v any) []FieldError {
+	var out []FieldError
 	switch v := v.(type) {
 	case map[string]any:
 		if msg, ok := v["message"].(string); ok {
-			if path == "" || path == "nonFieldErrors" || path == "detail" {
-				return []string{msg}
-			}
-			return []string{path + ": " + msg}
+			code, _ := v["code"].(string)
+			return []FieldError{{Path: path, Code: code, Message: msg}}
 		}
-		keys := slices.Sorted(maps.Keys(v))
-		for _, k := range keys {
-			p := k
-			if path != "" {
-				p = path + "." + k
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			p := path + "/" + k
+			if path == "" && slices.Contains(wholeBody, k) {
+				p = ""
 			}
-			out = append(out, fieldMessages(p, v[k])...)
+			out = append(out, fieldErrors(p, v[k])...)
 		}
 	case []any:
 		for _, item := range v {
-			out = append(out, fieldMessages(path, item)...)
+			out = append(out, fieldErrors(path, item)...)
 		}
+	}
+	return out
+}
+
+// fieldMessages flattens a validation error's `fields` into "field:
+// message" lines, the nested path dotted; an error of the whole body is
+// its message alone.
+func fieldMessages(fields any) []string {
+	errs := fieldErrors("", fields)
+	out := make([]string, 0, len(errs))
+	for _, f := range errs {
+		if f.Path == "" {
+			out = append(out, f.Message)
+			continue
+		}
+		out = append(out, strings.ReplaceAll(
+			strings.TrimPrefix(f.Path, "/"), "/", ".")+": "+f.Message)
 	}
 	return out
 }

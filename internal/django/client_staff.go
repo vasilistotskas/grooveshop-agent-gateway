@@ -18,14 +18,17 @@ import (
 
 // StaffProfile is who is connected, to which store, and what the app may
 // read: each scope, whether it was granted at consent and whether the
-// person's role opens it today.
+// person's role opens it today. ActionsVersion is the version of the
+// store's action catalogue (StaffActions), which changes whenever an
+// action does.
 type StaffProfile struct {
-	Email       string       `json:"email"`
-	Role        string       `json:"role"`
-	RoleDisplay string       `json:"roleDisplay"`
-	StoreName   string       `json:"storeName"`
-	StoreDomain string       `json:"storeDomain"`
-	Scopes      []StaffScope `json:"scopes"`
+	Email          string       `json:"email"`
+	Role           string       `json:"role"`
+	RoleDisplay    string       `json:"roleDisplay"`
+	StoreName      string       `json:"storeName"`
+	StoreDomain    string       `json:"storeDomain"`
+	Scopes         []StaffScope `json:"scopes"`
+	ActionsVersion string       `json:"actionsVersion"`
 }
 
 type StaffScope struct {

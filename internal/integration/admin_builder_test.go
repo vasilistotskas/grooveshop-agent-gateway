@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,17 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	checkRaw, err := os.ReadFile(fixturePath("builder_publish_check.json"))
 	require.NoError(t, err)
+	actionsRaw, err := os.ReadFile(fixturePath("staff_actions.json"))
+	require.NoError(t, err)
+	appliedRaw, err := os.ReadFile(fixturePath("staff_action_applied.json"))
+	require.NoError(t, err)
+	issuerRaw, err := os.ReadFile(fixturePath("staff_issuer_metadata.json"))
+	require.NoError(t, err)
+	var issuer struct {
+		ScopesSupported []string `json:"scopes_supported"`
+	}
+	require.NoError(t, json.Unmarshal(issuerRaw, &issuer))
+	var ran []string
 
 	var mu sync.Mutex
 	var currentRev int64 = 7
@@ -63,6 +75,12 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(cfg)
 			return
 		}
+		if r.URL.Path == "/.well-known/oauth-authorization-server" {
+			assert.Equal(t, "connect.grooveshop.test",
+				r.Header.Get("X-Forwarded-Host"))
+			_, _ = w.Write(issuerRaw)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+staffToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"detail":"Invalid token."}`))
@@ -70,8 +88,11 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agent/staff/me":
-			scopes := make([]map[string]any, 0, len(adminmcp.Scopes))
-			for _, s := range adminmcp.Scopes {
+			// The recorded catalogue's action is under Django's test
+			// scope, which a test patches into its scope tables.
+			scopes := make([]map[string]any, 0, len(issuer.ScopesSupported)+1)
+			for _, s := range slices.Concat(issuer.ScopesSupported,
+				[]string{"admin:test:write"}) {
 				scopes = append(scopes, map[string]any{
 					"scope": s, "description": s, "granted": true, "allowed": true,
 				})
@@ -80,7 +101,16 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 				"email": "owner@demostore.test", "role": "owner",
 				"roleDisplay": "Owner", "storeName": "Demo Store",
 				"storeDomain": "demostore.test", "scopes": scopes,
+				"actionsVersion": "5f0c3a9e1b7d2c48",
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agent/staff/actions":
+			_, _ = w.Write(actionsRaw)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agent/staff/actions/set_alert_level":
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			ran = append(ran, string(body))
+			mu.Unlock()
+			_, _ = w.Write(appliedRaw)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents":
 			_, _ = w.Write(docsRaw)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/page:about":
@@ -209,4 +239,39 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 	var prev adminmcp.PreviewLinkOut
 	require.NoError(t, json.Unmarshal(rawPrev, &prev))
 	assert.Contains(t, prev.URL, "/_builder/preview/int-tok?page=about")
+
+	// 5. Run one of the store's own actions, listed from its catalogue
+	actRes, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "set_alert_level",
+		Arguments: map[string]any{"product": 4, "level": 2},
+	})
+	require.NoError(t, err)
+	require.False(t, actRes.IsError, "%s",
+		actRes.Content[0].(*mcp.TextContent).Text)
+	mu.Lock()
+	assert.Equal(t, []string{`{"level":2,"product":4}`}, ran)
+	mu.Unlock()
+
+	// 6. An anonymous call is challenged with the issuer's scopes, and
+	// the metadata names them
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		gw.URL+adminmcp.Path, strings.NewReader(`{}`))
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.Contains(t, resp.Header.Get("WWW-Authenticate"),
+		`scope="`+strings.Join(issuer.ScopesSupported, " ")+`"`)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet,
+		gw.URL+"/.well-known/oauth-protected-resource"+adminmcp.Path, nil)
+	require.NoError(t, err)
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	var doc struct {
+		ScopesSupported []string `json:"scopes_supported"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&doc))
+	_ = resp.Body.Close()
+	assert.Equal(t, issuer.ScopesSupported, doc.ScopesSupported)
 }

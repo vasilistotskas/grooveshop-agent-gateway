@@ -50,11 +50,13 @@ func quietLog() *slog.Logger {
 // scopes granted (each allowed), and counts the /me probes. It records
 // the Authorization header each data call carried.
 type fakeDjango struct {
-	granted  []string
-	off      atomic.Bool
-	meCalls  atomic.Int32
-	dataAuth atomic.Value
-	hits     map[string]*atomic.Int32
+	// issuerHost is the host the staff issuer's metadata was read on.
+	issuerHost atomic.Value
+	granted    []string
+	off        atomic.Bool
+	meCalls    atomic.Int32
+	dataAuth   atomic.Value
+	hits       map[string]*atomic.Int32
 }
 
 func (f *fakeDjango) serve(t *testing.T) *django.Client {
@@ -65,6 +67,11 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == issuerMetadataPath {
+				f.issuerHost.Store(r.Header.Get("X-Forwarded-Host"))
+				serveIssuerMetadata(w)
+				return
+			}
 			if r.Header.Get("Authorization") != "Bearer "+goodToken {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="agent-staff"`)
 				w.WriteHeader(http.StatusUnauthorized)
@@ -77,6 +84,9 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 				// surface at all.
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+				return
+			}
+			if serveEmptyCatalogue(w, r) {
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, "/api/v1/builder/") {
@@ -116,7 +126,7 @@ func (f *fakeDjango) serve(t *testing.T) *django.Client {
 			case "me":
 				f.meCalls.Add(1)
 				scopes := []map[string]any{}
-				for _, s := range Scopes {
+				for _, s := range testScopes {
 					granted := false
 					for _, g := range f.granted {
 						granted = granted || g == s
@@ -171,7 +181,8 @@ const listTTL = 5 * time.Minute
 // stack is /mcp/admin as routes.go mounts it, with the tenant already
 // resolved.
 func stack(dj *django.Client, tn *tenant.Tenant) http.Handler {
-	inner := RequireStaff(NewVerifier(dj, quietLog()), quietLog())(
+	inner := RequireStaff(NewVerifier(dj, quietLog()),
+		NewStaffIssuer(dj, testConnectHost), quietLog())(
 		Handler(Deps{Django: dj, Site: storefront.NewSite("el"),
 			Log: quietLog(), ListTTL: listTTL, Version: "test"}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,7 +212,10 @@ func connect(t *testing.T, h http.Handler) *mcp.ClientSession {
 	return session
 }
 
-func TestAnAnonymousCallIsChallengedWithEveryReadScope(t *testing.T) {
+// The challenge names the scopes Django's staff issuer offers, read from
+// its metadata on the connect host, a scope no gateway tool needs
+// included: a scope Django adds needs no gateway release.
+func TestAnAnonymousCallIsChallengedWithTheIssuersScopes(t *testing.T) {
 	f := &fakeDjango{}
 	h := stack(f.serve(t), acme())
 
@@ -210,11 +224,12 @@ func TestAnAnonymousCallIsChallengedWithEveryReadScope(t *testing.T) {
 		strings.NewReader(`{}`)))
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer scope="`+strings.Join(Scopes, " ")+`", `+
+	assert.Equal(t, `Bearer scope="`+strings.Join(issuerScopes, " ")+`", `+
 		`resource_metadata="https://shop.acme.test`+
 		`/.well-known/oauth-protected-resource/mcp/admin"`,
 		rec.Header().Get("WWW-Authenticate"))
 	assert.Zero(t, f.meCalls.Load())
+	assert.Equal(t, testConnectHost, f.issuerHost.Load())
 }
 
 func TestAnInvalidTokenIsChallengedAndTheVerdictCachedPerStore(t *testing.T) {
@@ -294,7 +309,7 @@ func TestAStaffVerdictForOneStoreIsNotAnothersVerdict(t *testing.T) {
 // kept by the person's own client only: every request carries their
 // credential.
 func TestEveryToolReadsOrWritesADraft(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	listed, err := session.ListTools(t.Context(), nil)
@@ -431,7 +446,7 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 }
 
 func TestCustomerTextComesBackMarkedUntrusted(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	res, err := session.CallTool(t.Context(),
@@ -555,29 +570,36 @@ func TestAScopeNotGrantedIsRefusedWithoutAskingTheStore(t *testing.T) {
 	assert.Zero(t, f.hits["builder"].Load())
 }
 
-func TestTheResourceMetadataNamesTheStaffIssuer(t *testing.T) {
+func TestTheResourceMetadataNamesTheStaffIssuerAndItsScopes(t *testing.T) {
+	f := &fakeDjango{}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet,
 		"/.well-known/oauth-protected-resource"+Path, nil)
-	ResourceMetadataHandler("connect.platform.test").ServeHTTP(rec,
+	ResourceMetadataHandler(NewStaffIssuer(f.serve(t), testConnectHost),
+		quietLog()).ServeHTTP(rec,
 		req.WithContext(tenant.NewContext(req.Context(), acme())))
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	var doc map[string]any
+	var doc struct {
+		Resource             string   `json:"resource"`
+		AuthorizationServers []string `json:"authorization_servers"`
+		ScopesSupported      []string `json:"scopes_supported"`
+	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
-	assert.Equal(t, "https://shop.acme.test/mcp/admin", doc["resource"])
-	assert.Equal(t, []any{"https://connect.platform.test"},
-		doc["authorization_servers"])
-	assert.Len(t, doc["scopes_supported"], len(Scopes))
+	assert.Equal(t, "https://shop.acme.test/mcp/admin", doc.Resource)
+	assert.Equal(t, []string{"https://" + testConnectHost},
+		doc.AuthorizationServers)
+	assert.Equal(t, issuerScopes, doc.ScopesSupported)
 }
 
 // A store that has not let its team connect an AI app has no /mcp/admin
 // and no metadata for it, whatever the token.
 func TestAStoreWithAccessOffServesNothing(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	off := acme()
 	off.Features.StaffAIAccess = false
-	h := stack(f.serve(t), off)
+	dj := f.serve(t)
+	h := stack(dj, off)
 
 	for _, token := range []string{"", goodToken} {
 		rec := httptest.NewRecorder()
@@ -593,7 +615,8 @@ func TestAStoreWithAccessOffServesNothing(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet,
 		"/.well-known/oauth-protected-resource"+Path, nil)
-	ResourceMetadataHandler("connect.platform.test").ServeHTTP(rec,
+	ResourceMetadataHandler(NewStaffIssuer(dj, testConnectHost),
+		quietLog()).ServeHTTP(rec,
 		req.WithContext(tenant.NewContext(req.Context(), off)))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
@@ -603,12 +626,13 @@ func TestAStoreWithAccessOffServesNothing(t *testing.T) {
 // staff issuer. Django folds customer accounts into product reviews, so
 // review_summary is the one tool it does not list.
 func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	store := acme()
 	store.Features = django.StoreFeatures{
 		CustomerAccounts: false, StaffAIAccess: true,
 	}
-	session := connect(t, stack(f.serve(t), store))
+	dj := f.serve(t)
+	session := connect(t, stack(dj, store))
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
@@ -625,7 +649,8 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet,
 		"/.well-known/oauth-protected-resource"+Path, nil)
-	ResourceMetadataHandler("connect.platform.test").ServeHTTP(rec,
+	ResourceMetadataHandler(NewStaffIssuer(dj, testConnectHost),
+		quietLog()).ServeHTTP(rec,
 		req.WithContext(tenant.NewContext(req.Context(), store)))
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
@@ -654,7 +679,7 @@ func TestDjangosNotFoundIsPassedOn(t *testing.T) {
 // Django renders a decimal as a JSON number (COERCE_DECIMAL_TO_STRING is
 // off there); a tool answers with two-place decimal strings.
 func TestAmountsArriveAsNumbersAndLeaveAsDecimalStrings(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 
 	res, err := session.CallTool(t.Context(),
@@ -688,7 +713,7 @@ func TestAmountsArriveAsNumbersAndLeaveAsDecimalStrings(t *testing.T) {
 // reaches Django, which answers 404. That is reported as access switched
 // off, never as "no orders".
 func TestAToolAfterTheSwitchGoesOffSaysSo(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "whoami"})
@@ -710,7 +735,7 @@ func TestAToolAfterTheSwitchGoesOffSaysSo(t *testing.T) {
 
 // With access on, a 404 is what the tool says it is: no such order.
 func TestAnOrderThatIsNotThereIsNotFound(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	session := connect(t, stack(f.serve(t), acme()))
 	res, err := session.CallTool(t.Context(),
 		&mcp.CallToolParams{Name: "get_order",
@@ -775,10 +800,11 @@ func (l *toolServers) WithGroup(string) slog.Handler      { return l }
 // A staff tool call's log line names /mcp/admin: /mcp has a get_order
 // too.
 func TestAToolCallIsLoggedAsTheAdminServers(t *testing.T) {
-	f := &fakeDjango{granted: Scopes}
+	f := &fakeDjango{granted: testScopes}
 	dj := f.serve(t)
 	lines := &toolServers{}
-	inner := RequireStaff(NewVerifier(dj, quietLog()), quietLog())(
+	inner := RequireStaff(NewVerifier(dj, quietLog()),
+		NewStaffIssuer(dj, testConnectHost), quietLog())(
 		Handler(Deps{Django: dj, Log: slog.New(lines), Version: "test"}))
 	session := connect(t, http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {

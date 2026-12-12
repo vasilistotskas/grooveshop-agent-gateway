@@ -3148,6 +3148,84 @@
         ],
         "type": "object"
       },
+      "StaffAction": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "inputSchema": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "inputSchema",
+          "name",
+          "scope",
+          "tier",
+          "title"
+        ],
+        "type": "object"
+      },
+      "StaffActionCatalogue": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/StaffAction"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "actions",
+          "version"
+        ],
+        "type": "object"
+      },
+      "StaffActionResult": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "result": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "state": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "change",
+          "result",
+          "state",
+          "tier"
+        ],
+        "type": "object"
+      },
       "StaffCustomer": {
         "properties": {
           "email": {
@@ -3185,6 +3263,9 @@
       },
       "StaffMe": {
         "properties": {
+          "actionsVersion": {
+            "type": "string"
+          },
           "email": {
             "type": "string"
           },
@@ -3208,6 +3289,7 @@
           }
         },
         "required": [
+          "actionsVersion",
           "email",
           "role",
           "roleDisplay",
@@ -4040,6 +4122,61 @@
           }
         },
         "summary": "django.Client.AgentOrders"
+      }
+    },
+    "/api/v1/agent/staff/actions": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionCatalogue"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.StaffActions"
+      }
+    },
+    "/api/v1/agent/staff/actions/{name}": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionResult"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.RunStaffAction"
       }
     },
     "/api/v1/agent/staff/customers": {

@@ -19,8 +19,9 @@ Loads when working on the staff server. It must not import
   app reads goes to its provider. Without it `RequireStaff` and the
   resource metadata answer 404 (`TestAStoreWithAccessOffServesNothing`),
   and a store without customer accounts still serves its staff. `RequireStaff` refuses a call without a staff
-  bearer (401 + RFC 9728 challenge naming every scope in `Scopes` and
-  `/.well-known/oauth-protected-resource/mcp/admin`), verifies one against
+  bearer (401 + RFC 9728 challenge naming every scope the staff issuer
+  offers and `/.well-known/oauth-protected-resource/mcp/admin`, whose
+  `scopes_supported` is the same list), verifies one against
   Django `/agent/staff/me` (`identity.Verifier`, refused through
   `identity.Refuse`) and
   forwards it to `/api/v1/agent/staff/*` and `/api/v1/builder/*`, which check
@@ -28,7 +29,8 @@ Loads when working on the staff server. It must not import
   open to the role is refused before Django is asked; a 403 from Django is
   reported as `agent_cannot_publish` when Django's code is
   `agent_cannot_publish`, else `not_allowed` here (the person needs to know
-  it is their role), unlike `/mcp`. A 404 is checked against
+  it is their role), unlike `/mcp`; a store action's refusals keep
+  Django's own code (below). A 404 is checked against
   `/agent/staff/me` first, so a store that switched access off answers
   `access_off`, never "no data".
   Customer-written text, page copy, link labels, media alt text, brand guide
@@ -37,6 +39,65 @@ Loads when working on the staff server. It must not import
   come from Django's staff issuer, never the store's own (that one signs in
   customers), and are bound to the store's `/mcp/admin` on its primary
   domain.
+- **The scopes a client asks for are Django's** (`StaffIssuer`,
+  `issuer.go`): the staff issuer's RFC 8414 metadata's
+  `scopes_supported` (Django's `STAFF_CLIENT_SCOPES`, `offline_access`
+  included), read in the cluster from the root of `DJANGO_BASE_URL`'s
+  host with `X-Forwarded-Host: <STAFF_CONNECT_HOST>`
+  (`django.StaffIssuerScopes`) and kept 5 minutes (`issuerScopesTTL`). The
+  gateway holds no list: a scope Django adds is asked for with no gateway
+  release. Unreadable or empty, the challenge and the metadata answer 503,
+  never a list made up here (`TestTheIssuersScopesAreReadOnceAndNeverMadeUp`,
+  `TestAnAnonymousCallIsChallengedWithTheIssuersScopes`). The
+  `Scope*` constants name only the scopes the gateway's own tools check.
+  allauth fixes a token's scopes at consent, so a person connected before
+  a scope was added connects again to grant it.
+- **The store's actions** (gateway#275, django#986, `actions.go`): every
+  write beside the builder's drafts is declared once in Django's action
+  registry (its `docs/agent-actions.md`); the server lists each action
+  `GET /agent/staff/actions` returns for the token as a tool, so a new
+  write is a Django-only change. The tool is the action's name, Django's
+  title and description (in the request's language), its `inputSchema`
+  as Django wrote it (JSON Schema 2020-12, resolved first as the SDK
+  resolves it; the SDK checks the arguments against it), and
+  `mcptool.Adds` hints. A call goes through `handlers.call` with the
+  action's scope (refused before Django is asked), then
+  `POST /agent/staff/actions/<name>` once with the arguments as given
+  (`django.RunStaffAction`), answering `ActionOut` (action, state, the
+  change's record id, the action's output). Django's refusals keep its
+  code and detail (`actionErr`): `scope_not_granted` (connect again),
+  `permission_denied` (the role), `unknown_action` (drops the cached
+  set), a 400's `fields` as problems at their JSON pointers with the
+  message marked untrusted, a 409's code; a 401, 429 or outage as
+  `upstreamErr`. A run Django did not apply (`state` other than
+  `applied`) is never reported as done.
+  - **What is listed**: `withActions` reads the set before the SDK picks
+    the request's server, so `serverCache` keys a server on the set too
+    (the catalogue's version and the names). The set is cached per store,
+    language, `actionsVersion` (from `/agent/staff/me`, which the verifier
+    already reads), role and the scopes the token holds and the role opens,
+    which decide what Django lists, for 5 minutes (`actionSetTTL`: a store
+    feature an action needs is not in the key). A catalogue that cannot be
+    read is refused as an unverifiable token is (`refuseActions`: 401
+    challenge, 404, 429, else 503).
+  - **Tier A only**: a tier B or C action is a proposal a person confirms
+    (django#987), not built yet, so such an entry is left out and logged,
+    as is one named like one of the server's own tools (`ownToolNames`) or
+    whose schema is not an object or does not resolve.
+  - **Confirmation, when #987 lands**: the server stays stateless and
+    confirms with the multi-round-trip result (`CallToolResult{InputRequests,
+    RequestState}`, SEP-2322), only when the call declares `elicitation`
+    (`req.ClientCapabilities()`); any other client gets the proposal and the
+    admin link. `ServerSession.Elicit` is refused on 2026-07-28 and cannot
+    reach a 2025-11-25 client from a stateless server (decision and
+    sources: gateway#275).
+  - Guards: `TestTheStoresActionsAreListedAsTools`,
+    `TestACatalogueEntryThisServerCannotServeIsNotListed`,
+    `TestATokenWithoutTheActionsScopeHasNoToolForIt`,
+    `TestAnActionRunsThroughDjangoWithItsArguments`,
+    `TestDjangosRefusalsOfARunArePassedOn`,
+    `TestActionSetsAreCachedPerStoreVersionRoleAndScopes`,
+    `TestACatalogueThatCannotBeReadIsRefused`.
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,
@@ -171,9 +232,11 @@ Loads when working on the staff server. It must not import
     (`storefront.Origin(t.PrimaryHost())`, where `preview_link` builds the
     share link) as `frameDomains`, and nothing else: the view's script and
     style are inline. A client without MCP Apps ignores the `_meta` and reads
-    the same results as before; the stateless server cannot see a client's
-    `initialize` capabilities, so the tools always carry it, which the spec
-    allows ("Resource Discovery", text-only fallback). The view calls only
+    the same results as before. A client on protocol 2025-11-25 or earlier
+    states its capabilities only in `initialize`, which a stateless server
+    never sees (one on 2026-07-28 states them on every call,
+    `req.ClientCapabilities()`), so the tools always carry it, which the
+    spec allows ("Resource Discovery", text-only fallback). The view calls only
     `preview_link`, `list_versions` and `restore_version`
     (`TestTheDraftViewCallsOnlyOurDraftTools`), and calls `preview_link` only
     when the person presses Show preview
@@ -193,8 +256,9 @@ Loads when working on the staff server. It must not import
     never undone. Undo is not offered after `restore_version` (a restore of
     what the draft held records no version) or when the host names no tool
     (`hostContext.toolInfo`).
-  - Any other write tool outside page-builder drafts still needs the owner's
-    approval first (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
+  - Any other write the gateway itself would serve, outside page-builder
+    drafts and the store's actions, still needs the owner's approval first
+    (`grooveshop-docs/src/dev/flows/staff-mcp.md`).
 - **The page editor's assistant** (`POST /builder/assistant`,
   `.claude/rules/builder-assistant-sse.md`) runs the same page tools, one
   tool layer: every tool reaches documents, drafts, the catalogue, link
@@ -248,3 +312,5 @@ owner's approval first. Guards: `TestEveryToolReadsOrWritesADraft`,
 `TestCustomerTextComesBackMarkedUntrusted`,
 `TestBuilderTextComesBackMarkedUntrusted`, the admin
 `TestToolOutputsListNothingAsEmptyArrays`.
+**A store action** needs no gateway code: it is declared in Django's
+action registry, and the server lists it from the catalogue (above).

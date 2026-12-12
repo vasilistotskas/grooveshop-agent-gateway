@@ -1,0 +1,57 @@
+{
+  "authorization_endpoint": "https://connect.grooveshop.test/identity/o/authorize",
+  "code_challenge_methods_supported": [
+    "S256"
+  ],
+  "end_session_endpoint": "https://connect.grooveshop.test/identity/o/logout",
+  "id_token_signing_alg_values_supported": [
+    "RS256"
+  ],
+  "issuer": "https://connect.grooveshop.test",
+  "jwks_uri": "https://connect.grooveshop.test/.well-known/jwks.json",
+  "revocation_endpoint": "https://connect.grooveshop.test/identity/o/api/revoke",
+  "token_endpoint": "https://connect.grooveshop.test/identity/o/api/token",
+  "token_endpoint_auth_methods_supported": [
+    "client_secret_basic",
+    "client_secret_post",
+    "none"
+  ],
+  "userinfo_endpoint": "https://connect.grooveshop.test/identity/o/api/userinfo",
+  "subject_types_supported": [
+    "public"
+  ],
+  "scopes_supported": [
+    "admin:orders:read",
+    "admin:sales:read",
+    "admin:profit:read",
+    "admin:catalog:read",
+    "admin:customers:read",
+    "admin:reviews:read",
+    "admin:messages:read",
+    "admin:builder:read",
+    "admin:builder:write",
+    "admin:blog:read",
+    "admin:blog:write",
+    "admin:catalog:write",
+    "admin:reviews:write",
+    "admin:orders:write",
+    "admin:promotions:read",
+    "admin:promotions:write",
+    "offline_access"
+  ],
+  "grant_types_supported": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types_supported": [
+    "code",
+    "code id_token",
+    "code id_token token",
+    "code token",
+    "id_token",
+    "id_token token",
+    "none",
+    "token"
+  ],
+  "registration_endpoint": "https://connect.grooveshop.test/identity/o/api/clients"
+}

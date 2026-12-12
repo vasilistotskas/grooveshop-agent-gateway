@@ -79,13 +79,16 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			if serveEmptyCatalogue(w, r) {
+				return
+			}
 			if r.URL.Path == "/api/v1/agent/staff/me" {
 				profile := map[string]any{"email": "owner@acme.test",
 					"role": "owner", "roleDisplay": "Owner",
 					"storeName": "Acme", "storeDomain": "shop.acme.test"}
 				if auth == "Bearer "+goodToken {
 					scopes := []map[string]any{}
-					for _, s := range Scopes {
+					for _, s := range testScopes {
 						scopes = append(scopes, map[string]any{"scope": s,
 							"description": s, "granted": true, "allowed": true})
 					}

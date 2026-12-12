@@ -507,7 +507,7 @@ A store's owner and staff connect their own AI app to `https://<store>/mcp/admin
 **Label:** Smoke. It is part of `scripts/agent-smoke.sh`. A store with the switch off must answer 404 on both `/mcp/admin` and its metadata. For each store that has it on:
 - an anonymous call and a bogus token both get 401;
 - the challenge names `/.well-known/oauth-protected-resource/mcp/admin`;
-- that document names the store's `/mcp/admin` as the resource and the connect host as the authorization server;
+- that document names the store's `/mcp/admin` as the resource and the connect host as the authorization server, and as `scopes_supported` the staff issuer's own list, which the gateway reads from it (up to 5 minutes old, so it can trail a Django release that adds a scope);
 - the connect host serves the staff issuer's metadata (the staff scopes, no device flow), and on production, nothing else (`/admin/` is 404).
 
 No one signs in and no token is minted.

@@ -62,7 +62,8 @@ reading the whole tree.
   second ToolError type or code list, and a tool registered with a bare
   `mcp.AddTool`, whose panic would end the process.
 - Each server's `upstreamErr` is its own policy. `/mcp` reports a 403 as
-  `not_found`, and `/mcp/admin` reports it as `not_allowed`. Flag a change
+  `not_found`, and `/mcp/admin` reports it as `not_allowed` (a store
+  action's refusals keep Django's own code, `actionErr`). Flag a change
   that merges them.
 - A list a tool has nothing for is `[]`, never `null`, on `/mcp` and
   `/mcp/admin` alike. Flag a Django slice passed straight into a tool's
