@@ -2,10 +2,10 @@ package adminmcp
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
-	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
@@ -21,26 +21,33 @@ type resourceMetadata struct {
 }
 
 // ResourceMetadataHandler serves the document at
-// /.well-known/oauth-protected-resource/mcp/admin; connectHost is the
-// staff issuer's host (config StaffConnectHost).
-func ResourceMetadataHandler(connectHost string) http.Handler {
-	issuer := storefront.Origin(connectHost)
+// /.well-known/oauth-protected-resource/mcp/admin: the staff issuer, and
+// the scopes it offers as scopes_supported.
+func ResourceMetadataHandler(
+	issuer *StaffIssuer, log *slog.Logger,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t, ok := tenant.FromContext(r.Context())
 		if !ok || !t.Features.StaffAIAccess {
 			httpmw.WriteJSONError(w, http.StatusNotFound, "not found")
 			return
 		}
+		scopes, err := issuer.Scopes(r.Context())
+		if err != nil {
+			refuseWithoutScopes(w, r, log, err)
+			return
+		}
 		doc := resourceMetadata{
 			Resource:               Resource(t),
-			AuthorizationServers:   []string{issuer},
+			AuthorizationServers:   []string{issuer.Origin()},
 			BearerMethodsSupported: []string{"header"},
-			ScopesSupported:        Scopes,
+			ScopesSupported:        scopes,
 			ResourceName:           identityFor(t).Title,
 		}
 		w.Header().Set("Content-Type", "application/json")
 		// No shared cache, and no longer than the tenant cache: the
 		// document must answer 404 soon after the store switches off.
+		// The scopes are kept as long by the issuer (issuerScopesTTL).
 		w.Header().Set("Cache-Control", "private, max-age=300")
 		_ = json.NewEncoder(w).Encode(doc)
 	})

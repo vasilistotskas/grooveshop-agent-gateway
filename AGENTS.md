@@ -15,7 +15,7 @@ cluster-only internal endpoints and the operational routes:
 | Path | Surface |
 |---|---|
 | `POST /mcp` | MCP server (stateless streamable HTTP): the UCP checkout capability's five canonical tools + `get_order` + ergonomic commerce tools + account tools (`my_orders`, `my_loyalty_points`, `my_favourites`); a tool whose store feature is off is neither listed nor callable. A platform's RFC 9421 signature is verified on any request that carries one, and `get_order` takes only signed ones (`mcpsrv.VerifyPlatformSignature`) |
-| `POST /mcp/admin` | Store-admin MCP server (`internal/adminmcp`): the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages, and edits page-builder drafts (never publishes), by role; the page tools name an MCP Apps view (`ui://admin/draft-preview`) that shows the draft with Keep and Undo. Every call needs a staff bearer from Django's staff issuer on `STAFF_CONNECT_HOST`; `GET /.well-known/oauth-protected-resource/mcp/admin` names it |
+| `POST /mcp/admin` | Store-admin MCP server (`internal/adminmcp`): the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages, and edits page-builder drafts (never publishes), by role; the page tools name an MCP Apps view (`ui://admin/draft-preview`) that shows the draft with Keep and Undo. Each write the store declares in Django's action registry is a tool too, listed from `GET /api/v1/agent/staff/actions`, so a new one needs no gateway release. Every call needs a staff bearer from Django's staff issuer on `STAFF_CONNECT_HOST`; `GET /.well-known/oauth-protected-resource/mcp/admin` names it and the scopes it offers, read from the issuer |
 | `GET /mcp/server-card` | MCP Server Card (SEP-2127): identity and remotes only — no tools, which clients read from `tools/list`. Name/title/version match `initialize` (`mcpsrv.IdentityFor`) |
 | `GET /.well-known/ard.json` | Agentic Resource Discovery manifest (ARD v0.91, `application/json`): one entry for the MCP server, with the card's title/description, the tool names the store's `tools/list` serves as `capabilities` and `representativeQueries` |
 | `GET /.well-known/ai-catalog.json` | AI Catalog (`application/ai-catalog+json`): the same entry as `ard.json`, name and description included, because Lighthouse validates this document against the ARD schema |
@@ -105,7 +105,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/config` | Env config, fail-fast `Load()`: a value that would boot and then misbehave refuses to boot. Per-tenant values come from Django `tenant/resolve` at request time, never env | `config.md` |
 | `internal/server` | Mux assembly; new route groups register here | `httpmw-obs.md`, `acp.md` |
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
-| `internal/adminmcp` | `/mcp/admin`, the store's own team (reads + page-builder draft writes, never publishes); the same page tools on a turn's copy for the editor's assistant (`Editor`) | `adminmcp.md` |
+| `internal/adminmcp` | `/mcp/admin`, the store's own team (reads, page-builder draft writes, never publishes, and the store's own actions from Django's catalogue); the same page tools on a turn's copy for the editor's assistant (`Editor`) | `adminmcp.md` |
 | `internal/ai` | Shared OpenAI-compatible model client, per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`) and the Redis turn quota of each AI surface (`Quota`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | `chat-sse-contract.md` |
 | `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), a provider failure's reading (`Describe`) and the usage report (`Reporter`) | `chat-sse-contract.md` |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
@@ -215,7 +215,8 @@ fails when a step is skipped:
 - A per-tenant config field: `.claude/rules/tenant.md`, "How to add a
   per-tenant config field".
 - A staff tool or a draft-writing builder tool:
-  `.claude/rules/adminmcp.md`, "How to add a staff tool". Any other
+  `.claude/rules/adminmcp.md`, "How to add a staff tool". A store write
+  is an action in Django's registry and needs no gateway code; any other
   write tool needs the owner's approval first.
 
 ## Django consumer contract

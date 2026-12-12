@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -367,13 +368,30 @@ func TestAnOwnerReadsAmountsFromTheRealStore(t *testing.T) {
 
 var twoPlaces = regexp.MustCompile(`^-?[0-9]+[.][0-9]{2}$`)
 
-// Anyone without a staff token is sent to sign in, and a customer's token
-// from the store's own issuer is not a staff token.
+// Anyone without a staff token is sent to sign in, asked for the scopes
+// the staff issuer publishes (the gateway reads them from it in the
+// cluster), and a customer's token from the store's own issuer is not a
+// staff token.
 func TestAdminRefusesAnonymousAndCustomerTokens(t *testing.T) {
+	meta, err := browser(t).Get("https://" + connectHost +
+		"/.well-known/oauth-authorization-server")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, meta.StatusCode)
+	var issuer struct {
+		ScopesSupported []string `json:"scopes_supported"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(read(t, meta)), &issuer))
+	require.Contains(t, issuer.ScopesSupported, "admin:orders:read")
+	// The resource names them all but a refresh token's (MCP 2026-07-28,
+	// basic/authorization, "Refresh Tokens").
+	named := slices.DeleteFunc(slices.Clone(issuer.ScopesSupported),
+		func(s string) bool { return s == "offline_access" })
+
 	resp := adminCall(t, "")
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	challenge := resp.Header.Get("WWW-Authenticate")
-	assert.Contains(t, challenge, `scope="admin:orders:read`)
+	assert.Contains(t, challenge,
+		`scope="`+strings.Join(named, " ")+`"`)
 	assert.Contains(t, challenge, `resource_metadata="https://`+storeHost+
 		`/.well-known/oauth-protected-resource/mcp/admin"`)
 

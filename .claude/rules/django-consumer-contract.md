@@ -36,7 +36,9 @@ contract files. The code wins over this page.
   `POST /builder/documents/{key}/versions/{number}/restore`) and share
   links (`POST /builder/preview-links`) are sent once through `c.send`
   with no `Idempotency-Key`: `If-Match` (or the `revisions` map) is the
-  concurrency guard. Whether to send it again is the checkout flow's
+  concurrency guard. A store action's run (`POST
+  /agent/staff/actions/{name}`, `RunStaffAction`) is sent once the same
+  way: a write the app asked for once. Whether to send it again is the checkout flow's
   (`checkout.Flow`, `ORDER_CREATE_ATTEMPTS`), never the transport's. A redirect is never followed: it is `ErrUpstreamDown`, not
   retried, as in `internal/ucp/fetch.go`. Errors unwrap to the
   sentinels of `internal/django/errors.go` (`ErrNotFound`,
@@ -110,6 +112,13 @@ release that drops, loosens or retypes one of those properties.
   from the registry or differs from it (path, method, query keys and
   whether each is always sent, body and response types). Paths must be
   templated string literals (`/product/{id}`, concrete one in `rawPath`).
+  A method calling a Django endpoint its OpenAPI document does not
+  describe is listed in `outsideOpenAPI` with why: `Ping` (the liveness
+  probe) and `StaffIssuerScopes` (the staff issuer's RFC 8414 metadata,
+  allauth's, read with `request.atRoot` from the root of
+  `DJANGO_BASE_URL`'s host instead of the API root). A body that is a
+  free-form object (an action's arguments, `StaffActionArgs`) is a named
+  map type and needs no component name.
 - **Required/nullable** come from the Go type: a value field is required
   and non-null; a pointer is optional, and nullable unless `omitempty`;
   `omitempty` is optional. Where Django's schema is looser than the Go type,

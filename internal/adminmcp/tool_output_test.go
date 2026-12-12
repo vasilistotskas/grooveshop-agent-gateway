@@ -79,13 +79,16 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
+			if serveEmptyCatalogue(w, r) {
+				return
+			}
 			if r.URL.Path == "/api/v1/agent/staff/me" {
 				profile := map[string]any{"email": "owner@acme.test",
 					"role": "owner", "roleDisplay": "Owner",
 					"storeName": "Acme", "storeDomain": "shop.acme.test"}
 				if auth == "Bearer "+goodToken {
 					scopes := []map[string]any{}
-					for _, s := range Scopes {
+					for _, s := range testScopes {
 						scopes = append(scopes, map[string]any{"scope": s,
 							"description": s, "granted": true, "allowed": true})
 					}
@@ -140,16 +143,7 @@ func nullLists(path string, schema map[string]any, value any) []string {
 
 func connectAs(t *testing.T, dj *django.Client, token string) *mcp.ClientSession {
 	t.Helper()
-	srv := httptest.NewServer(stack(dj, acme()))
-	t.Cleanup(srv.Close)
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).
-		Connect(t.Context(), &mcp.StreamableClientTransport{
-			Endpoint:   srv.URL + Path,
-			HTTPClient: &http.Client{Transport: bearer{token}},
-		}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	return connectTo(t, stack(dj, acme()), token)
 }
 
 // A list a tool has nothing for is [], never null, as on /mcp: an app
