@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,10 +32,14 @@ var testScopes = []string{
 // is: its actions come from Django's catalogue alone.
 const actionScope = "admin:test:write"
 
-// issuerScopes are what the tests' staff issuer publishes: the gateway's
-// own, a scope none of its tools needs, and offline_access.
-var issuerScopes = append(append([]string{}, testScopes...),
-	actionScope, "offline_access")
+// resourceScopes are the scopes /mcp/admin names: the gateway's own and
+// a scope none of its tools needs.
+var resourceScopes = append(append([]string{}, testScopes...), actionScope)
+
+// issuerScopes are what the tests' staff issuer publishes: resourceScopes
+// and offline_access, which a resource never names.
+var issuerScopes = append(append([]string{}, resourceScopes...),
+	"offline_access")
 
 const (
 	testConnectHost    = "connect.platform.test"
@@ -71,20 +76,32 @@ func recordedFixture(t *testing.T, name string) []byte {
 	return b
 }
 
+// scopelessToken is a second person's token, granted the same scopes as
+// goodToken but actionScope.
+const scopelessToken = "scopeless-staff-token"
+
 // actionsDjango verifies goodToken as an owner whose token holds the
-// scopes in granted, lists catalogue while the token holds actionScope
-// (none otherwise, as Django filters it), and answers a run with
-// runStatus and runBody. It records each run and counts the catalogue
-// reads.
+// scopes in granted, and scopelessToken as one whose token holds them
+// but actionScope. It lists catalogue to a token that holds actionScope
+// and an empty one to any other, as Django filters it (staleListing: to
+// every token, as a list read before a change would), and answers a run
+// with runStatus and runBody, or runAnswer when set. It records each run
+// and counts the catalogue reads.
 type actionsDjango struct {
 	granted []string
 	// barred: the role no longer opens actionScope, though the catalogue
 	// still lists its action (a role changed since it was read).
-	barred    bool
-	catalogue []byte
-	version   string
-	runStatus int
-	runBody   []byte
+	barred       bool
+	staleListing bool
+	catalogue    []byte
+	version      string
+	runStatus    int
+	runBody      []byte
+	runAnswer    func(http.ResponseWriter)
+	// timeout is the client's; 5 s when zero.
+	timeout time.Duration
+	// catalogueGate, when set, holds every catalogue read until closed.
+	catalogueGate chan struct{}
 
 	mu             sync.Mutex
 	runs           []string
@@ -92,11 +109,24 @@ type actionsDjango struct {
 	catalogueReads atomic.Int32
 }
 
+// grantedTo is what the token holds; nil for a token Django refuses.
+func (f *actionsDjango) grantedTo(auth string) []string {
+	switch auth {
+	case "Bearer " + goodToken:
+		return f.granted
+	case "Bearer " + scopelessToken:
+		return slices.DeleteFunc(slices.Clone(f.granted),
+			func(s string) bool { return s == actionScope })
+	}
+	return nil
+}
+
 func (f *actionsDjango) serve(t *testing.T) *django.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer "+goodToken {
+			granted := f.grantedTo(r.Header.Get("Authorization"))
+			if granted == nil {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -104,13 +134,11 @@ func (f *actionsDjango) serve(t *testing.T) *django.Client {
 			switch {
 			case r.URL.Path == "/api/v1/agent/staff/me":
 				scopes := []map[string]any{}
-				for _, s := range append(append([]string{}, testScopes...),
-					actionScope) {
+				for _, s := range resourceScopes {
 					scopes = append(scopes, map[string]any{
 						"scope": s, "description": s,
 						"allowed": !f.barred || s != actionScope,
-						"granted": strings.Contains(
-							" "+strings.Join(f.granted, " ")+" ", " "+s+" "),
+						"granted": slices.Contains(granted, s),
 					})
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -121,8 +149,10 @@ func (f *actionsDjango) serve(t *testing.T) *django.Client {
 				})
 			case r.Method == http.MethodGet && r.URL.Path == actionsPath:
 				f.catalogueReads.Add(1)
-				if !strings.Contains(strings.Join(f.granted, " "),
-					actionScope) {
+				if f.catalogueGate != nil {
+					<-f.catalogueGate
+				}
+				if !f.staleListing && !slices.Contains(granted, actionScope) {
 					_, _ = w.Write([]byte(emptyCatalogue))
 					return
 				}
@@ -135,6 +165,10 @@ func (f *actionsDjango) serve(t *testing.T) *django.Client {
 				f.runs = append(f.runs, string(body))
 				f.runPaths = append(f.runPaths, r.URL.Path)
 				f.mu.Unlock()
+				if f.runAnswer != nil {
+					f.runAnswer(w)
+					return
+				}
 				w.WriteHeader(f.runStatus)
 				_, _ = w.Write(f.runBody)
 			default:
@@ -143,8 +177,29 @@ func (f *actionsDjango) serve(t *testing.T) *django.Client {
 			}
 		}))
 	t.Cleanup(srv.Close)
+	timeout := f.timeout
+	if timeout == 0 {
+		timeout = 5 * time.Second
+	}
 	return django.New(srv.URL+"/api/v1", "api.acme.test", "secret",
-		5*time.Second, quietLog(), obs.NewMetrics())
+		timeout, quietLog(), obs.NewMetrics())
+}
+
+// connectTo connects to h with token.
+func connectTo(
+	t *testing.T, h http.Handler, token string,
+) *mcp.ClientSession {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).
+		Connect(t.Context(), &mcp.StreamableClientTransport{
+			Endpoint:   srv.URL + Path,
+			HTTPClient: &http.Client{Transport: bearer{token}},
+		}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return session
 }
 
 // adminSession connects to /mcp/admin served by dj, as routes.go mounts
@@ -173,15 +228,16 @@ func alertLevelDjango(t *testing.T) *actionsDjango {
 	return &actionsDjango{
 		granted:   []string{ScopeCatalog, actionScope},
 		catalogue: recordedFixture(t, "staff_actions.json"),
-		version:   "5f0c3a9e1b7d2c48",
+		version:   "73e657ef04d70b4f",
 		runStatus: http.StatusOK,
 		runBody:   recordedFixture(t, "staff_action_applied.json"),
 	}
 }
 
 // Each action of the catalogue is a tool: its name, Django's title and
-// description, its arguments' JSON Schema as Django wrote it, and a tier A
-// action's hints (it adds, destroys nothing, reaches no one outside).
+// description, its arguments' JSON Schema as Django wrote it, and the
+// hints Django declares for it (the recorded action changes what exists,
+// and again changes nothing more); a tier A action reaches no one outside.
 func TestTheStoresActionsAreListedAsTools(t *testing.T) {
 	f := alertLevelDjango(t)
 	session := adminSession(t, f.serve(t))
@@ -194,7 +250,8 @@ func TestTheStoresActionsAreListedAsTools(t *testing.T) {
 	require.NotNil(t, tool.Annotations)
 	assert.Equal(t, tool.Title, tool.Annotations.Title)
 	assert.False(t, tool.Annotations.ReadOnlyHint)
-	assert.Equal(t, new(false), tool.Annotations.DestructiveHint)
+	assert.Equal(t, new(true), tool.Annotations.DestructiveHint)
+	assert.True(t, tool.Annotations.IdempotentHint)
 	assert.Equal(t, new(false), tool.Annotations.OpenWorldHint)
 
 	var listed, recorded struct {
@@ -220,22 +277,90 @@ func TestTheStoresActionsAreListedAsTools(t *testing.T) {
 	assert.NotNil(t, toolNamed(t, session, "whoami"))
 }
 
-// Django lists only what the token's scopes and the person's role allow:
-// a token without the action's scope sees no tool for it, and a call
-// to it is refused as an unknown tool, Django never asked to run it.
-func TestATokenWithoutTheActionsScopeHasNoToolForIt(t *testing.T) {
+// The hints are Django's, as declared, and open-world follows the tier:
+// an action that only adds says so, one that changes says so. A
+// catalogue whose action lacks a hint is not read at all: a hint read as
+// false where none was sent would say the action destroys nothing.
+func TestAnActionsHintsAreDjangos(t *testing.T) {
+	entry := func(name string, destructive, idempotent bool) map[string]any {
+		return map[string]any{"name": name, "title": name,
+			"description": name, "tier": django.ActionTierA,
+			"scope": actionScope, "destructiveHint": destructive,
+			"idempotentHint": idempotent,
+			"inputSchema":    map[string]any{"type": "object"}}
+	}
+	cat, err := json.Marshal(map[string]any{"version": "v3",
+		"actions": []any{
+			entry("tag_product", false, false),
+			entry("rename_tag", true, true),
+		}})
+	require.NoError(t, err)
 	f := alertLevelDjango(t)
-	f.granted = []string{ScopeCatalog}
+	f.catalogue = cat
 	session := adminSession(t, f.serve(t))
 
-	assert.Nil(t, toolNamed(t, session, "set_alert_level"))
-	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+	adds := toolNamed(t, session, "tag_product")
+	require.NotNil(t, adds)
+	assert.Equal(t, new(false), adds.Annotations.DestructiveHint)
+	assert.False(t, adds.Annotations.IdempotentHint)
+	assert.Equal(t, new(false), adds.Annotations.OpenWorldHint)
+	changes := toolNamed(t, session, "rename_tag")
+	require.NotNil(t, changes)
+	assert.Equal(t, new(true), changes.Annotations.DestructiveHint)
+	assert.True(t, changes.Annotations.IdempotentHint)
+
+	unstated := entry("unstated", false, false)
+	delete(unstated, "destructiveHint")
+	cat, err = json.Marshal(map[string]any{"version": "v4",
+		"actions": []any{unstated}})
+	require.NoError(t, err)
+	g := alertLevelDjango(t)
+	g.catalogue = cat
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, Path,
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	req.Header.Set("Authorization", "Bearer "+goodToken)
+	stack(g.serve(t), acme()).ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// Two people on one pod: the set read for a token that holds the
+// action's scope is never served to one that does not, whose own read
+// lists nothing, and whose call to the action never reaches the store.
+func TestATokenWithoutTheActionsScopeIsNeverServedAnotherTokensSet(
+	t *testing.T,
+) {
+	f := alertLevelDjango(t)
+	h := stack(f.serve(t), acme())
+	owner := connectTo(t, h, goodToken)
+	other := connectTo(t, h, scopelessToken)
+
+	require.NotNil(t, toolNamed(t, owner, "set_alert_level"))
+	assert.Nil(t, toolNamed(t, other, "set_alert_level"))
+	assert.Equal(t, int32(2), f.catalogueReads.Load(), "one read each")
+	res, err := other.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      "set_alert_level",
 		Arguments: map[string]any{"product": 4, "level": 2},
 	})
 	if err == nil {
 		assert.True(t, res.IsError)
 	}
+	assert.Empty(t, f.runs)
+}
+
+// A list read before the token lost the scope still names the action:
+// the call is refused before the store is asked.
+func TestAnActionsScopeNotGrantedIsRefusedFirst(t *testing.T) {
+	f := alertLevelDjango(t)
+	f.staleListing = true
+	session := connectTo(t, stack(f.serve(t), acme()), scopelessToken)
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_alert_level", Arguments: map[string]any{
+			"product": 4, "level": 2}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Equal(t, mcptool.CodeNotGranted, toolError(t, res).Code)
 	assert.Empty(t, f.runs)
 }
 
@@ -247,6 +372,7 @@ func TestACatalogueEntryThisServerCannotServeIsNotListed(t *testing.T) {
 	entry := func(name, tier, schemaType string) map[string]any {
 		return map[string]any{"name": name, "title": name,
 			"description": name, "tier": tier, "scope": actionScope,
+			"destructiveHint": true, "idempotentHint": false,
 			"inputSchema": map[string]any{"type": schemaType}}
 	}
 	cat, err := json.Marshal(map[string]any{"version": "v2",
@@ -306,8 +432,10 @@ func TestAnActionRunsThroughDjangoWithItsArguments(t *testing.T) {
 	assert.Equal(t, "set_alert_level", out.Action)
 	assert.Equal(t, django.ActionStateApplied, out.State)
 	assert.Equal(t, "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c12", out.Change)
-	assert.Equal(t, map[string]any{"id": float64(4),
-		"lowStockThreshold": float64(2)}, out.Result)
+	require.NotNil(t, out.Result)
+	assert.True(t, out.Result.Untrusted, "the store's data, marked")
+	assert.Equal(t, "store", out.Result.Source)
+	assert.JSONEq(t, `{"id":4,"lowStockThreshold":2}`, out.Result.Text)
 }
 
 // Arguments that do not fit the action's schema are refused before
@@ -377,6 +505,16 @@ func TestDjangosRefusalsOfARunArePassedOn(t *testing.T) {
 				assert.True(t, p.Detail.Untrusted)
 			}
 			assert.Equal(t, tc.problems, problems)
+			if len(e.Problems) > 0 {
+				// The store's messages appear only in the problems,
+				// marked: nowhere else in the answer.
+				outside := e
+				outside.Problems = nil
+				text := outside.Error()
+				for _, p := range e.Problems {
+					assert.NotContains(t, text, p.Detail.Text)
+				}
+			}
 			assert.Len(t, f.runs, 1, "sent once, never again")
 		})
 	}
@@ -439,6 +577,101 @@ func TestActionSetsAreCachedPerStoreVersionRoleAndScopes(t *testing.T) {
 	assert.Equal(t, int32(5), f.catalogueReads.Load())
 }
 
+// A set dropped while it was being read is not kept: the read may have
+// started before Django lost the action.
+func TestASetDroppedWhileReadIsNotKept(t *testing.T) {
+	f := alertLevelDjango(t)
+	f.catalogueGate = make(chan struct{})
+	dj := f.serve(t)
+	cache := newActionCache(quietLog())
+	p := &django.StaffProfile{Role: "owner", ActionsVersion: "v1",
+		Scopes: []django.StaffScope{{Scope: actionScope, Granted: true,
+			Allowed: true}}}
+	staff := &Staff{Bearer: goodToken, Profile: p}
+
+	done := make(chan error)
+	go func() {
+		_, err := cache.get(t.Context(), dj, acme(), staff)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		return f.catalogueReads.Load() == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	cache.drop(actionSetKey(acme(), "el", p))
+	close(f.catalogueGate)
+	require.NoError(t, <-done)
+
+	_, err := cache.get(t.Context(), dj, acme(), staff)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), f.catalogueReads.Load(), "read again")
+}
+
+// The key counts a scope only while the token holds it AND the role
+// opens it, as Django's catalogue does: a granted scope the role does not
+// open lists what no scope lists.
+func TestTheActionSetKeyCountsOnlyScopesTheRoleOpens(t *testing.T) {
+	profile := func(scopes ...django.StaffScope) *django.StaffProfile {
+		return &django.StaffProfile{Role: "staff", ActionsVersion: "v1",
+			Scopes: scopes}
+	}
+	open := django.StaffScope{Scope: actionScope, Granted: true,
+		Allowed: true}
+	closed := django.StaffScope{Scope: actionScope, Granted: true}
+	notGranted := django.StaffScope{Scope: actionScope, Allowed: true}
+
+	none := actionSetKey(acme(), "el", profile())
+	assert.Equal(t, none, actionSetKey(acme(), "el", profile(closed)))
+	assert.Equal(t, none, actionSetKey(acme(), "el", profile(notGranted)))
+	assert.NotEqual(t, none, actionSetKey(acme(), "el", profile(open)))
+	assert.NotEqual(t, actionSetKey(acme(), "el", profile(open)),
+		actionSetKey(acme(), "en", profile(open)), "the language")
+}
+
+// A run whose answer was lost may have changed the store, since Django
+// commits before it answers: a timeout, a dropped connection, a 5xx or a
+// 200 that cannot be read is outcome_unknown, never "retry", and the run
+// is sent once.
+func TestARunWhoseAnswerWasLostIsOutcomeUnknown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		answer  func(http.ResponseWriter)
+	}{
+		{name: "timeout", timeout: 200 * time.Millisecond,
+			answer: func(http.ResponseWriter) { time.Sleep(time.Second) }},
+		{name: "connection reset", answer: func(w http.ResponseWriter) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}},
+		{name: "5xx", answer: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusBadGateway)
+		}},
+		{name: "a 200 that cannot be read", answer: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"action":`))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := alertLevelDjango(t)
+			f.timeout, f.runAnswer = tc.timeout, tc.answer
+			session := adminSession(t, f.serve(t))
+
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+				Name: "set_alert_level", Arguments: map[string]any{
+					"product": 4, "level": 2}})
+			require.NoError(t, err)
+			require.True(t, res.IsError)
+			e := toolError(t, res)
+			assert.Equal(t, mcptool.CodeOutcomeUnknown, e.Code)
+			assert.Contains(t, e.Hint, "check the store")
+			assert.NotContains(t, e.Hint, "retry")
+			assert.Zero(t, e.RetryAfter)
+			assert.Len(t, f.runs, 1, "sent once")
+		})
+	}
+}
+
 // The catalogue unreadable leaves the request unanswered as a token
 // Django could not verify is: an outage is 503, a token Django no longer
 // takes the challenge.
@@ -487,12 +720,15 @@ func TestACatalogueThatCannotBeReadIsRefused(t *testing.T) {
 	}
 }
 
-// The issuer's scopes are read once and kept; an issuer that cannot be
-// read, or that publishes no scope, leaves the challenge unanswered for
-// now rather than send a client to consent to a list the gateway made up.
+// The issuer's scopes are read once and kept, less offline_access, which
+// a resource never names (MCP 2026-07-28, "Refresh Tokens"); an issuer
+// that cannot be read, or that publishes no other scope, leaves the
+// challenge unanswered for now rather than send a client to consent to a
+// list the gateway made up.
 func TestTheIssuersScopesAreReadOnceAndNeverMadeUp(t *testing.T) {
 	var reads atomic.Int32
-	body := `{"scopes_supported":["admin:orders:read","admin:blog:write"]}`
+	body := `{"scopes_supported":["admin:orders:read","offline_access",` +
+		`"admin:blog:write"]}`
 	status := http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -522,6 +758,8 @@ func TestTheIssuersScopesAreReadOnceAndNeverMadeUp(t *testing.T) {
 		status     int
 	}{
 		{"no scopes", `{"scopes_supported":[]}`, http.StatusOK},
+		{"only a refresh token's", `{"scopes_supported":["offline_access"]}`,
+			http.StatusOK},
 		{"outage", `{}`, http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

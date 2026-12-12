@@ -1,5 +1,5 @@
 {
-  "version": "5f0c3a9e1b7d2c48",
+  "version": "73e657ef04d70b4f",
   "actions": [
     {
       "name": "set_alert_level",
@@ -7,6 +7,8 @@
       "description": "Sets the stock level at which the team is alerted.",
       "tier": "a",
       "scope": "admin:test:write",
+      "destructiveHint": true,
+      "idempotentHint": true,
       "inputSchema": {
         "type": "object",
         "properties": {

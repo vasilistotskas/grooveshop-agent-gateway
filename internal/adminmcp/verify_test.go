@@ -148,7 +148,7 @@ func TestAnEmptyBearerIsChallengedWithTheIssuersScopes(t *testing.T) {
 		NewStaffIssuer(dj, testConnectHost), quietLog(), "")
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer scope="`+strings.Join(issuerScopes, " ")+`", `+
+	assert.Equal(t, `Bearer scope="`+strings.Join(resourceScopes, " ")+`", `+
 		`resource_metadata="https://shop.acme.test`+
 		`/.well-known/oauth-protected-resource/mcp/admin"`,
 		rec.Header().Get("WWW-Authenticate"))

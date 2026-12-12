@@ -143,16 +143,7 @@ func nullLists(path string, schema map[string]any, value any) []string {
 
 func connectAs(t *testing.T, dj *django.Client, token string) *mcp.ClientSession {
 	t.Helper()
-	srv := httptest.NewServer(stack(dj, acme()))
-	t.Cleanup(srv.Close)
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).
-		Connect(t.Context(), &mcp.StreamableClientTransport{
-			Endpoint:   srv.URL + Path,
-			HTTPClient: &http.Client{Transport: bearer{token}},
-		}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	return connectTo(t, stack(dj, acme()), token)
 }
 
 // A list a tool has nothing for is [], never null, as on /mcp: an app

@@ -58,6 +58,10 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 		ScopesSupported []string `json:"scopes_supported"`
 	}
 	require.NoError(t, json.Unmarshal(issuerRaw, &issuer))
+	// What /mcp/admin names: the issuer's scopes but a refresh token's,
+	// which a resource never names (MCP 2026-07-28, "Refresh Tokens").
+	resourceScopes := slices.DeleteFunc(slices.Clone(issuer.ScopesSupported),
+		func(s string) bool { return s == "offline_access" })
 	var ran []string
 
 	var mu sync.Mutex
@@ -101,7 +105,7 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 				"email": "owner@demostore.test", "role": "owner",
 				"roleDisplay": "Owner", "storeName": "Demo Store",
 				"storeDomain": "demostore.test", "scopes": scopes,
-				"actionsVersion": "5f0c3a9e1b7d2c48",
+				"actionsVersion": "73e657ef04d70b4f",
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agent/staff/actions":
 			_, _ = w.Write(actionsRaw)
@@ -262,7 +266,7 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assert.Contains(t, resp.Header.Get("WWW-Authenticate"),
-		`scope="`+strings.Join(issuer.ScopesSupported, " ")+`"`)
+		`scope="`+strings.Join(resourceScopes, " ")+`"`)
 	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet,
 		gw.URL+"/.well-known/oauth-protected-resource"+adminmcp.Path, nil)
 	require.NoError(t, err)
@@ -273,5 +277,5 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&doc))
 	_ = resp.Body.Close()
-	assert.Equal(t, issuer.ScopesSupported, doc.ScopesSupported)
+	assert.Equal(t, resourceScopes, doc.ScopesSupported)
 }

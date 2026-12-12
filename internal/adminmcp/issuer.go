@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -46,13 +47,21 @@ func (s *StaffIssuer) Origin() string {
 	return storefront.Origin(s.host)
 }
 
-// errNoScopes: the issuer published no scope, so a client would be sent
-// to consent to nothing.
+// offlineAccess is OpenID Connect's scope for a refresh token (OIDC Core
+// 1.0, section 11). The issuer offers it, but a refresh token is no
+// resource requirement, so a protected resource SHOULD NOT name it in its
+// challenge or its scopes_supported; a client adds it itself when the
+// issuer lists it (MCP 2026-07-28, basic/authorization, "Refresh Tokens").
+const offlineAccess = "offline_access"
+
+// errNoScopes: the issuer published no scope /mcp/admin can name, so a
+// client would be sent to consent to nothing.
 var errNoScopes = errors.New("adminmcp: the staff issuer publishes no scopes")
 
-// Scopes are the scopes a staff client may ask for, in Django's order.
-// Concurrent reads after the list expired share one fetch, which outlives
-// a caller that gives up but ends at the shutdown cut.
+// Scopes are the scopes a staff client asks for to use /mcp/admin: the
+// issuer's, in Django's order, less offlineAccess. Concurrent reads after
+// the list expired share one fetch, which outlives a caller that gives up
+// but ends at the shutdown cut.
 func (s *StaffIssuer) Scopes(ctx context.Context) ([]string, error) {
 	s.mu.Lock()
 	if s.scopes != nil && time.Now().Before(s.expires) {
@@ -64,10 +73,13 @@ func (s *StaffIssuer) Scopes(ctx context.Context) ([]string, error) {
 	v, err, _ := s.flight.Do("scopes", func() (any, error) {
 		fetchCtx, stop := httpmw.UntilShutdown(context.WithoutCancel(ctx))
 		defer stop()
-		scopes, err := s.dj.StaffIssuerScopes(fetchCtx, s.host)
+		offered, err := s.dj.StaffIssuerScopes(fetchCtx, s.host)
 		if err != nil {
 			return nil, err
 		}
+		scopes := slices.DeleteFunc(offered, func(scope string) bool {
+			return scope == offlineAccess
+		})
 		if len(scopes) == 0 {
 			return nil, errNoScopes
 		}

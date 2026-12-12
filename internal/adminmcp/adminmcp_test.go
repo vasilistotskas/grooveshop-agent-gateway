@@ -200,16 +200,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func connect(t *testing.T, h http.Handler) *mcp.ClientSession {
 	t.Helper()
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).
-		Connect(t.Context(), &mcp.StreamableClientTransport{
-			Endpoint:   srv.URL + Path,
-			HTTPClient: &http.Client{Transport: bearer{goodToken}},
-		}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	return connectTo(t, h, goodToken)
 }
 
 // The challenge names the scopes Django's staff issuer offers, read from
@@ -224,7 +215,7 @@ func TestAnAnonymousCallIsChallengedWithTheIssuersScopes(t *testing.T) {
 		strings.NewReader(`{}`)))
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.Equal(t, `Bearer scope="`+strings.Join(issuerScopes, " ")+`", `+
+	assert.Equal(t, `Bearer scope="`+strings.Join(resourceScopes, " ")+`", `+
 		`resource_metadata="https://shop.acme.test`+
 		`/.well-known/oauth-protected-resource/mcp/admin"`,
 		rec.Header().Get("WWW-Authenticate"))
@@ -589,7 +580,7 @@ func TestTheResourceMetadataNamesTheStaffIssuerAndItsScopes(t *testing.T) {
 	assert.Equal(t, "https://shop.acme.test/mcp/admin", doc.Resource)
 	assert.Equal(t, []string{"https://" + testConnectHost},
 		doc.AuthorizationServers)
-	assert.Equal(t, issuerScopes, doc.ScopesSupported)
+	assert.Equal(t, resourceScopes, doc.ScopesSupported)
 }
 
 // A store that has not let its team connect an AI app has no /mcp/admin

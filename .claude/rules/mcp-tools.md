@@ -90,7 +90,9 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   (the person needs to know it is their role, `.claude/rules/adminmcp.md`);
   a store action's refusals keep Django's code (`scope_not_granted`,
   `permission_denied`, `unknown_action`, a 400's own with its `fields` as
-  `problems`, a 409's), `adminmcp.actionErr`.
+  `problems`, a 409's), `adminmcp.actionErr`, and a run whose answer was
+  lost is `outcome_unknown` (`mcptool.CodeOutcomeUnknown`): check the
+  store before calling again, never retry.
   On /mcp/admin, a 409 `revision_conflict` maps `*django.BuilderRevisionConflict`
   to code `revision_conflict` with the current revision and time in the
   hint (never the saver's name, which is store-written text: `get_page` answers

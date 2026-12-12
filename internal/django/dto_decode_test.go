@@ -408,12 +408,14 @@ func TestDecodeProductWithoutCategory(t *testing.T) {
 func TestDecodeStaffActions(t *testing.T) {
 	c := decodeFixture[StaffActionCatalogue](t, "staff_actions.json")
 
-	assert.Equal(t, "5f0c3a9e1b7d2c48", c.Version)
+	assert.Equal(t, "73e657ef04d70b4f", c.Version)
 	require.Len(t, c.Actions, 1)
 	a := c.Actions[0]
 	assert.Equal(t, "set_alert_level", a.Name)
 	assert.Equal(t, ActionTierA, a.Tier)
 	assert.Equal(t, "admin:test:write", a.Scope)
+	assert.True(t, a.DestructiveHint)
+	assert.True(t, a.IdempotentHint)
 	assert.JSONEq(t, `"object"`, string(a.InputSchema["type"]))
 	assert.Contains(t, a.InputSchema, "$defs")
 }
@@ -451,4 +453,20 @@ func TestAValidationErrorsFieldsAreReadAtTheirPaths(t *testing.T) {
 		`[{"message":"Pick one.","code":"invalid"}]}}`)}
 	assert.Equal(t, []FieldError{{Code: "invalid", Message: "Pick one."}},
 		whole.FieldErrors())
+}
+
+// Both hints are required: an action without one is a decode error, never
+// a hint read as false.
+func TestAnActionWithoutAHintIsNotDecoded(t *testing.T) {
+	for _, missing := range []string{"destructiveHint", "idempotentHint"} {
+		entry := map[string]any{"name": "tag_product", "title": "t",
+			"description": "d", "tier": "a", "scope": "admin:test:write",
+			"destructiveHint": false, "idempotentHint": false,
+			"inputSchema": map[string]any{"type": "object"}}
+		delete(entry, missing)
+		raw, err := json.Marshal(entry)
+		require.NoError(t, err)
+		var a StaffAction
+		assert.ErrorContains(t, json.Unmarshal(raw, &a), "lacks "+missing)
+	}
 }

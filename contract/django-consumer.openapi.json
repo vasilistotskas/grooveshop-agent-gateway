@@ -3153,6 +3153,12 @@
           "description": {
             "type": "string"
           },
+          "destructiveHint": {
+            "type": "boolean"
+          },
+          "idempotentHint": {
+            "type": "boolean"
+          },
           "inputSchema": {
             "additionalProperties": {},
             "type": "object"
@@ -3172,6 +3178,8 @@
         },
         "required": [
           "description",
+          "destructiveHint",
+          "idempotentHint",
           "inputSchema",
           "name",
           "scope",

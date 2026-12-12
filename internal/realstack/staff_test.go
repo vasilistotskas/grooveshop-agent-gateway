@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -381,12 +382,16 @@ func TestAdminRefusesAnonymousAndCustomerTokens(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(read(t, meta)), &issuer))
 	require.Contains(t, issuer.ScopesSupported, "admin:orders:read")
+	// The resource names them all but a refresh token's (MCP 2026-07-28,
+	// basic/authorization, "Refresh Tokens").
+	named := slices.DeleteFunc(slices.Clone(issuer.ScopesSupported),
+		func(s string) bool { return s == "offline_access" })
 
 	resp := adminCall(t, "")
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	challenge := resp.Header.Get("WWW-Authenticate")
 	assert.Contains(t, challenge,
-		`scope="`+strings.Join(issuer.ScopesSupported, " ")+`"`)
+		`scope="`+strings.Join(named, " ")+`"`)
 	assert.Contains(t, challenge, `resource_metadata="https://`+storeHost+
 		`/.well-known/oauth-protected-resource/mcp/admin"`)
 

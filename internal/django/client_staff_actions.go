@@ -3,6 +3,7 @@ package django
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -35,14 +36,45 @@ const ActionStateApplied = "applied"
 
 // StaffAction is one action the connected AI app may run now: its MCP
 // tool name, title and description in the request's language, tier, the
-// consent scope it needs and the JSON Schema (2020-12) of its arguments.
+// consent scope it needs, the MCP hints only Django knows (whether it
+// changes or removes what exists, whether calling it again changes
+// nothing more) and the JSON Schema (2020-12) of its arguments.
 type StaffAction struct {
-	Name        string                     `json:"name"`
-	Title       string                     `json:"title"`
-	Description string                     `json:"description"`
-	Tier        string                     `json:"tier"`
-	Scope       string                     `json:"scope"`
-	InputSchema map[string]json.RawMessage `json:"inputSchema"`
+	Name            string                     `json:"name"`
+	Title           string                     `json:"title"`
+	Description     string                     `json:"description"`
+	Tier            string                     `json:"tier"`
+	Scope           string                     `json:"scope"`
+	DestructiveHint bool                       `json:"destructiveHint"`
+	IdempotentHint  bool                       `json:"idempotentHint"`
+	InputSchema     map[string]json.RawMessage `json:"inputSchema"`
+}
+
+// UnmarshalJSON refuses an action without either hint: Django declares
+// both on every action, and a hint read as false where it was never sent
+// would tell a client an action destroys nothing.
+func (a *StaffAction) UnmarshalJSON(b []byte) error {
+	type plain StaffAction
+	var raw struct {
+		plain
+		DestructiveHint *bool `json:"destructiveHint"`
+		IdempotentHint  *bool `json:"idempotentHint"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	for name, hint := range map[string]*bool{
+		"destructiveHint": raw.DestructiveHint,
+		"idempotentHint":  raw.IdempotentHint,
+	} {
+		if hint == nil {
+			return fmt.Errorf("django: action %q lacks %s", raw.Name, name)
+		}
+	}
+	*a = StaffAction(raw.plain)
+	a.DestructiveHint, a.IdempotentHint = *raw.DestructiveHint,
+		*raw.IdempotentHint
+	return nil
 }
 
 // StaffActionCatalogue is the store's catalogue filtered to what the token

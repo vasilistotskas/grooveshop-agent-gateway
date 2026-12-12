@@ -41,12 +41,16 @@ Loads when working on the staff server. It must not import
   domain.
 - **The scopes a client asks for are Django's** (`StaffIssuer`,
   `issuer.go`): the staff issuer's RFC 8414 metadata's
-  `scopes_supported` (Django's `STAFF_CLIENT_SCOPES`, `offline_access`
-  included), read in the cluster from the root of `DJANGO_BASE_URL`'s
+  `scopes_supported` (Django's `STAFF_CLIENT_SCOPES`) less
+  `offline_access`, which a protected resource SHOULD NOT name (a refresh
+  token is no resource requirement; the client adds it itself when the
+  issuer lists it: MCP 2026-07-28, basic/authorization, "Refresh
+  Tokens"), read in the cluster from the root of `DJANGO_BASE_URL`'s
   host with `X-Forwarded-Host: <STAFF_CONNECT_HOST>`
   (`django.StaffIssuerScopes`) and kept 5 minutes (`issuerScopesTTL`). The
   gateway holds no list: a scope Django adds is asked for with no gateway
-  release. Unreadable or empty, the challenge and the metadata answer 503,
+  release. Unreadable or empty (`offline_access` alone included), the
+  challenge and the metadata answer 503,
   never a list made up here (`TestTheIssuersScopesAreReadOnceAndNeverMadeUp`,
   `TestAnAnonymousCallIsChallengedWithTheIssuersScopes`). The
   `Scope*` constants name only the scopes the gateway's own tools check.
@@ -59,25 +63,39 @@ Loads when working on the staff server. It must not import
   write is a Django-only change. The tool is the action's name, Django's
   title and description (in the request's language), its `inputSchema`
   as Django wrote it (JSON Schema 2020-12, resolved first as the SDK
-  resolves it; the SDK checks the arguments against it), and
-  `mcptool.Adds` hints. A call goes through `handlers.call` with the
+  resolves it; the SDK checks the arguments against it), and the hints
+  only Django knows, `destructiveHint` and `idempotentHint`, required on
+  every entry and passed on as they are (an entry without one fails the
+  catalogue's decode, `django.StaffAction.UnmarshalJSON`: a hint read as
+  false where none was sent would say the action destroys nothing);
+  `openWorldHint` follows the tier, C alone reaching people outside the
+  store (`actionAnnotations`). A call goes through `handlers.call` with the
   action's scope (refused before Django is asked), then
   `POST /agent/staff/actions/<name>` once with the arguments as given
   (`django.RunStaffAction`), answering `ActionOut` (action, state, the
-  change's record id, the action's output). Django's refusals keep its
-  code and detail (`actionErr`): `scope_not_granted` (connect again),
-  `permission_denied` (the role), `unknown_action` (drops the cached
-  set), a 400's `fields` as problems at their JSON pointers with the
-  message marked untrusted, a 409's code; a 401, 429 or outage as
-  `upstreamErr`. A run Django did not apply (`state` other than
-  `applied`) is never reported as done.
+  change's record id, and the action's output as JSON text marked
+  `mcptool.Untrusted`: the store's data can hold text anyone wrote).
+  Django's refusals, its 4xx answers, keep its code and detail
+  (`actionErr`): `scope_not_granted` (connect again), `permission_denied`
+  (the role), `unknown_action` (drops the set the request was served
+  from), a 400's `fields` as problems at their JSON pointers with the
+  message marked untrusted (the detail is then a fixed sentence, never
+  the messages again unmarked), a 409's code; a 401 or 429 as
+  `upstreamErr`. Any other failure once the run was sent (a timeout, a
+  dropped connection, a 5xx, a 200 that cannot be read) is
+  `outcome_unknown`: Django commits a change before it writes the answer,
+  so the hint says to check the store before calling again, never to
+  retry. A run Django did not apply (`state` other than `applied`) is
+  never reported as done.
   - **What is listed**: `withActions` reads the set before the SDK picks
     the request's server, so `serverCache` keys a server on the set too
     (the catalogue's version and the names). The set is cached per store,
     language, `actionsVersion` (from `/agent/staff/me`, which the verifier
     already reads), role and the scopes the token holds and the role opens,
     which decide what Django lists, for 5 minutes (`actionSetTTL`: a store
-    feature an action needs is not in the key). A catalogue that cannot be
+    feature an action needs is not in the key). A drop during a read keeps
+    that read out of the cache (one counter, `actionCache.drops`). A
+    catalogue that cannot be
     read is refused as an unverifiable token is (`refuseActions`: 401
     challenge, 404, 429, else 503).
   - **Tier A only**: a tier B or C action is a proposal a person confirms
@@ -93,10 +111,15 @@ Loads when working on the staff server. It must not import
     sources: gateway#275).
   - Guards: `TestTheStoresActionsAreListedAsTools`,
     `TestACatalogueEntryThisServerCannotServeIsNotListed`,
-    `TestATokenWithoutTheActionsScopeHasNoToolForIt`,
+    `TestAnActionsHintsAreDjangos`, `TestAnActionWithoutAHintIsNotDecoded`,
+    `TestATokenWithoutTheActionsScopeIsNeverServedAnotherTokensSet`,
+    `TestAnActionsScopeNotGrantedIsRefusedFirst`,
     `TestAnActionRunsThroughDjangoWithItsArguments`,
     `TestDjangosRefusalsOfARunArePassedOn`,
+    `TestARunWhoseAnswerWasLostIsOutcomeUnknown`,
     `TestActionSetsAreCachedPerStoreVersionRoleAndScopes`,
+    `TestTheActionSetKeyCountsOnlyScopesTheRoleOpens`,
+    `TestASetDroppedWhileReadIsNotKept`,
     `TestACatalogueThatCannotBeReadIsRefused`.
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
