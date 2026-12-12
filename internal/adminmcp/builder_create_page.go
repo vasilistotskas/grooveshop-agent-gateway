@@ -33,12 +33,13 @@ const (
 var servedSlug = regexp.MustCompile(`^[a-z0-9-]+$`)
 
 // answeredSegments are the first path segments something other than a
-// custom page answers on a storefront host, and the page types a static
-// route renders (STATIC_LAYOUT_ROUTES): a page keyed after one is never
-// served at /<slug>. Mirrors the storefront's isCustomPageSlug
-// (shared/utils/customPageSlug.ts: RESERVED_SEGMENTS, SUPPORTED_LOCALES)
-// and shared/utils/staticLayoutRoutes.ts (STATIC_LAYOUT_ROUTES); the
-// storefront's code wins, and Django's key pattern does not refuse them.
+// custom page answers on a storefront host: a page keyed after one is
+// never served at /<slug>. Mirrors RESERVED_SEGMENTS and SUPPORTED_LOCALES
+// of the storefront's isCustomPageSlug (shared/utils/customPageSlug.ts),
+// which the gateway cannot read; the storefront's code wins. The page
+// types a static route renders (STATIC_LAYOUT_ROUTES) are not copied: the
+// store's catalogue lists them as its templates, and slugServed reads
+// those. Django's key pattern refuses none of this (django#1011).
 var answeredSegments = map[string]struct{}{
 	// app/pages
 	"about": {}, "alerts": {}, "account": {}, "blog": {}, "cart": {},
@@ -55,15 +56,15 @@ var answeredSegments = map[string]struct{}{
 	"acp": {}, "chat": {}, "feeds": {}, "mcp": {},
 	// the locale prefixes
 	"el": {}, "en": {},
-	// page types a static route renders that no entry above names
-	"home": {}, "blog-post": {},
 }
 
 // slugServed is isCustomPageSlug: whether the storefront serves a page
-// with this slug at /<slug>.
-func slugServed(slug string) bool {
+// with this slug at /<slug>. templates are the catalogue's, the page types
+// that have a route of their own.
+func slugServed(slug string, templates []string) bool {
 	_, taken := answeredSegments[slug]
-	return servedSlug.MatchString(slug) && !taken
+	return servedSlug.MatchString(slug) && !taken &&
+		!slices.Contains(templates, slug)
 }
 
 type CreatePageIn struct {
@@ -87,20 +88,6 @@ func (h *handlers) createPage(
 	if err != nil {
 		return nil, CreatePageOut{}, err
 	}
-	if slug, ok := strings.CutPrefix(in.Key, pageKeyPrefix); ok && !slugServed(slug) {
-		return nil, CreatePageOut{}, &mcptool.ToolError{
-			Code: mcptool.CodeInvalid,
-			Problems: []mcptool.Problem{{
-				Path: "/key",
-				Code: codeInvalidKey,
-				Message: fmt.Sprintf("the storefront cannot serve a page at /%s: "+
-					"a slug is lowercase letters, digits and hyphens only, and "+
-					"not an address the store already answers (its own routes, "+
-					"a language code, or a page type such as home)", slug),
-			}},
-			Hint: invalidKeyHint,
-		}
-	}
 	if !strings.HasPrefix(in.Key, pageKeyPrefix) {
 		return nil, CreatePageOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeInvalid,
@@ -115,6 +102,20 @@ func (h *handlers) createPage(
 	cat, err := h.catalogue(ctx, t, p)
 	if err != nil {
 		return nil, CreatePageOut{}, h.upstreamErr(ctx, err, "catalogue not found")
+	}
+	if slug, ok := strings.CutPrefix(in.Key, pageKeyPrefix); ok && !slugServed(slug, cat.templates) {
+		return nil, CreatePageOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path: "/key",
+				Code: codeInvalidKey,
+				Message: fmt.Sprintf("the storefront cannot serve a page at /%s: "+
+					"a slug is lowercase letters, digits and hyphens only, and "+
+					"not an address the store already answers (its own routes, "+
+					"a language code, or a page type such as home)", slug),
+			}},
+			Hint: invalidKeyHint,
+		}
 	}
 	kind := cat.documentKinds["page"]
 	if kind == nil {

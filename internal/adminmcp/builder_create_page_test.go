@@ -94,14 +94,15 @@ func TestCreatePageSavesTheFirstDraftAgainstRevisionZero(t *testing.T) {
 // serves only isCustomPageSlug slugs, so create_page refuses the rest.
 func TestCreatePageRefusesAKeyTheStorefrontCannotServe(t *testing.T) {
 	for name, key := range map[string]string{
-		"an underscore":                 "page:my_page",
-		"a route of the storefront":     "page:cart",
-		"a route in app/pages":          "page:products",
-		"a gateway path":                "page:mcp",
-		"a language code":               "page:en",
-		"a static layout page type":     "page:home",
-		"a static layout of one design": "page:blog-post",
-		"an upper case letter":          "page:Launch",
+		"an underscore":                  "page:my_page",
+		"a route of the storefront":      "page:cart",
+		"a route in app/pages":           "page:products",
+		"a gateway path":                 "page:mcp",
+		"a language code":                "page:en",
+		"a template the catalogue lists": "page:home",
+		"a template with a hyphen":       "page:blog-post",
+		"a template of one design":       "page:what-is-microlearning",
+		"an upper case letter":           "page:Launch",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newBuilderFake(t)

@@ -53,7 +53,7 @@ Loads when working on the staff server. It must not import
   `restore_version`, plus `preview_link`).
   - **A new page** (`create_page`, gateway#274, `builder_create_page.go`):
     its key (always `page:<slug>`: the theme, groups and templates are
-    fixed, never created by an app), its title in every language a text is
+    fixed, never created by an app, and `template:*` is refused), its title in every language a text is
     owed in (`requiredLanguages`; written as the page's `seoTitle`, the
     editor's new-page form's own field) and optionally first sections in
     `add_section`'s shape (`NewSectionIn`, one `newSection` for both,
@@ -71,9 +71,11 @@ Loads when working on the staff server. It must not import
     already answers; `STATIC_LAYOUT_ROUTES` page types have their own
     routes). Django's key pattern admits an underscore, `page:cart` or
     `page:home`, none of which any address serves, so `create_page`
-    refuses a slug failing that rule (`slugServed`, `answeredSegments`
-    mirror the storefront's `RESERVED_SEGMENTS` and
-    `STATIC_LAYOUT_ROUTES`: change them with those) with `invalid` on
+    refuses a slug failing that rule (`slugServed`: `answeredSegments` mirrors the storefront's
+    `RESERVED_SEGMENTS` and `SUPPORTED_LOCALES`, which the gateway cannot
+    read: change it with them; the `STATIC_LAYOUT_ROUTES` page types are
+    the catalogue's `templates`, read from it; Django's own refusal is
+    django#1011, after which this check can go) with `invalid` on
     `/key`, and the result always names `path`. The
     result does not make a preview link (the draft view makes one on
     demand, and the store's open links are capped): it names
