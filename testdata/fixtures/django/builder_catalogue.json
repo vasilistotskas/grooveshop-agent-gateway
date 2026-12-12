@@ -5,6 +5,7 @@
       {
         "type": "button",
         "version": 1,
+        "purpose": "A button or link button with a label, a destination, an icon and a colour, size and variant. It is the part sections use for their calls to action, one for each button a section has, such as a hero banner's primary and secondary button.",
         "accepts": [
           1
         ],
@@ -74,6 +75,7 @@
       {
         "type": "faq",
         "version": 2,
+        "purpose": "Questions and answers as an accordion where one or several answers can be open, with the heading and subheading beside it on a desk and above it on a phone (a default heading shows when none is set). Use it for common questions on a product, shipping or home page.",
         "accepts": [
           2
         ],
@@ -139,6 +141,7 @@
       {
         "type": "faq_item",
         "version": 1,
+        "purpose": "One question and its answer inside an FAQ section. Add one per question.",
         "accepts": [
           1
         ],
@@ -185,6 +188,7 @@
       {
         "type": "hero_banner",
         "version": 3,
+        "purpose": "The top of a page: a large picture with an eyebrow, a heading, a subheading, up to two buttons and an optional proof row of figures, left or centre aligned on a light or dark theme (in ekfyseosfyteias the dark theme lays the text on a card over the picture's lower edge, and the proof row shows only in its standard layout). Use it as the first section of a home or landing page.",
         "accepts": [
           3
         ],
@@ -663,6 +667,7 @@
       {
         "type": "hero_showcase",
         "version": 2,
+        "purpose": "The top of a page that sells and searches at once: a heading with an accent second line, a sub-line, the store search, two buttons, a picture and one product to buy on the spot. Use it as the first section of a home page that leads with a hero product.",
         "accepts": [
           2
         ],

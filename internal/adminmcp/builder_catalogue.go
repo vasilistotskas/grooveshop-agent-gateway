@@ -42,8 +42,12 @@ type cataloguePreset struct {
 }
 
 type catalogueBlock struct {
-	Type         string            `json:"type"`
-	Version      int               `json:"version"`
+	Type    string `json:"type"`
+	Version int    `json:"version"`
+	// Purpose is what the block looks like and when to use it, in the
+	// storefront's words (its defineBlock's purpose). Shown when the
+	// catalogue carries it; the storefront enforces that it does.
+	Purpose      string            `json:"purpose"`
 	Schema       json.RawMessage   `json:"schema"`
 	Translatable []string          `json:"translatable"`
 	Refs         map[string]string `json:"refs"`

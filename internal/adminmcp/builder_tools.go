@@ -354,6 +354,7 @@ type BlockChildrenSummary struct {
 
 type BlockSummary struct {
 	Type         string               `json:"type"`
+	Purpose      string               `json:"purpose,omitempty" jsonschema:"what the block looks like and when to use it"`
 	Kinds        []string             `json:"kinds"`
 	Children     BlockChildrenSummary `json:"children"`
 	Limits       map[string]int       `json:"limits"`
@@ -449,6 +450,7 @@ func (h *handlers) listBlocks(
 		}
 		blocks = append(blocks, BlockSummary{
 			Type:         b.Type,
+			Purpose:      b.Purpose,
 			Kinds:        kinds,
 			Children:     BlockChildrenSummary{Allowed: allowed, MaxDepth: b.Children.MaxDepth},
 			Limits:       limits,
@@ -476,6 +478,7 @@ type GetBlockIn struct {
 
 type GetBlockOut struct {
 	Type          string            `json:"type"`
+	Purpose       string            `json:"purpose,omitempty" jsonschema:"what the block looks like and when to use it"`
 	Version       int               `json:"version"`
 	Schema        map[string]any    `json:"schema"`
 	Translatable  []string          `json:"translatable"`
@@ -548,6 +551,7 @@ func (h *handlers) getBlock(
 	}
 	return nil, GetBlockOut{
 		Type:          b.Type,
+		Purpose:       b.Purpose,
 		Version:       b.Version,
 		Schema:        schema,
 		Translatable:  translatable,
