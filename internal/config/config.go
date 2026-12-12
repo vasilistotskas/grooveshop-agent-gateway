@@ -371,7 +371,7 @@ func Load() (Config, error) {
 		{"BUILDER_REFERENCE_JPEG_QUALITY", 85, &cfg.BuilderReferenceJPEGQuality},
 		{"BUILDER_REFERENCE_MAX_HTML_BYTES", 512 << 10, &cfg.BuilderReferenceMaxHTMLBytes},
 		{"BUILDER_REFERENCE_MAX_OUTLINE_CHARS", 12000, &cfg.BuilderReferenceMaxOutlineChars},
-		{"BUILDER_REFERENCE_MAX_BODY_BYTES", 16 << 20, &cfg.BuilderReferenceMaxBodyBytes},
+		{"BUILDER_REFERENCE_MAX_BODY_BYTES", 17 << 20, &cfg.BuilderReferenceMaxBodyBytes},
 		{"BUILDER_REFERENCE_MAX_CONCURRENT", 1, &cfg.BuilderReferenceMaxConcurrent},
 		{"BUILDER_REFERENCE_BUILD_MAX_ITERATIONS", 40, &cfg.BuilderReferenceBuildMaxIterations},
 		{"BUILDER_REFERENCE_PLAN_MAX_TOKENS", 8192, &cfg.BuilderReferencePlanMaxTokens},
@@ -384,22 +384,6 @@ func Load() (Config, error) {
 	}
 	if cfg.BuilderReferenceBuildTurnTimeout, err = positiveOr("BUILDER_REFERENCE_BUILD_TURN_TIMEOUT", 5*time.Minute, time.ParseDuration); err != nil {
 		return Config{}, err
-	}
-	// A plan request carries every image as base64 (4 bytes for 3) and the
-	// HTML file, which JSON can write at up to 6 bytes a character (a
-	// control character as \u00XX), and its other fields in the room the
-	// ordinary request cap gives them: a body cap below that refuses a
-	// reference inside every cap as a generic bad request, so such a
-	// setting does not boot.
-	imageBase64 := (cfg.BuilderReferenceMaxImageBytes + 2) / 3 * 4
-	if least := cfg.BuilderReferenceMaxImages*imageBase64 +
-		6*cfg.BuilderReferenceMaxHTMLBytes +
-		cfg.BuilderAssistantMaxBodyBytes; cfg.BuilderReferenceMaxBodyBytes < least {
-		return Config{}, fmt.Errorf("config: BUILDER_REFERENCE_MAX_BODY_BYTES "+
-			"(%d) is below what BUILDER_REFERENCE_MAX_IMAGES images of "+
-			"BUILDER_REFERENCE_MAX_IMAGE_BYTES, BUILDER_REFERENCE_MAX_HTML_BYTES "+
-			"of HTML and the other fields of a request need (%d)",
-			cfg.BuilderReferenceMaxBodyBytes, least)
 	}
 	if cfg.BuilderReferenceJPEGQuality > 100 {
 		return Config{}, fmt.Errorf(

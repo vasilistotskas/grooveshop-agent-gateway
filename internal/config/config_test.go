@@ -144,7 +144,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 85, cfg.BuilderReferenceJPEGQuality)
 	assert.Equal(t, 512<<10, cfg.BuilderReferenceMaxHTMLBytes)
 	assert.Equal(t, 12000, cfg.BuilderReferenceMaxOutlineChars)
-	assert.Equal(t, 16<<20, cfg.BuilderReferenceMaxBodyBytes)
+	assert.Equal(t, 17<<20, cfg.BuilderReferenceMaxBodyBytes)
 	assert.Equal(t, 1, cfg.BuilderReferenceMaxConcurrent)
 	assert.Equal(t, 5*time.Minute, cfg.BuilderReferenceBuildTurnTimeout)
 	assert.Equal(t, 40, cfg.BuilderReferenceBuildMaxIterations)
@@ -574,25 +574,4 @@ func TestLoadFeedStaleTTLIsNotShorterThanFresh(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
-}
-
-// A body cap that cannot carry a reference inside every other cap does not
-// boot: it would refuse that reference as a generic bad request.
-func TestLoadRefusesAReferenceBodyCapBelowWhatTheReferenceCapsNeed(t *testing.T) {
-	setRequired(t)
-	t.Setenv("BUILDER_REFERENCE_MAX_IMAGES", "3")
-	t.Setenv("BUILDER_REFERENCE_MAX_IMAGE_BYTES", "3145728")
-	t.Setenv("BUILDER_REFERENCE_MAX_HTML_BYTES", "524288")
-	t.Setenv("BUILDER_ASSISTANT_MAX_BODY_BYTES", "1048576")
-	// 3 images of 3 MiB are 12 MiB of base64, the file written at 6 bytes a
-	// character 3 MiB more, and a request's other fields 1 MiB.
-	const least = 12<<20 + 3<<20 + 1<<20
-	t.Setenv("BUILDER_REFERENCE_MAX_BODY_BYTES", strconv.Itoa(least-1))
-	_, err := Load()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "BUILDER_REFERENCE_MAX_BODY_BYTES")
-
-	t.Setenv("BUILDER_REFERENCE_MAX_BODY_BYTES", strconv.Itoa(least))
-	_, err = Load()
-	require.NoError(t, err)
 }

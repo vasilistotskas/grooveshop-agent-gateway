@@ -13,6 +13,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/builderassistant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
@@ -59,6 +60,9 @@ type logging struct {
 func (l *logging) configure() (config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
+		return config.Config{}, err
+	}
+	if err := builderassistant.ValidateConfig(cfg); err != nil {
 		return config.Config{}, err
 	}
 	l.level.Set(cfg.LogLevel)

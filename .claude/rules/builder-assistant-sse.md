@@ -259,9 +259,13 @@ what the page can hold), the ordinary cap for every other.
   its outline at most `MAX_OUTLINE_CHARS`. The portable defaults (3 images,
   1540 px) are what every supported provider reads through Chat
   Completions. A body cap that cannot carry a reference inside every other
-  cap (`MAX_IMAGES` images of `MAX_IMAGE_BYTES` as base64, plus
-  `MAX_HTML_BYTES` at JSON's 6 bytes a character, plus the ordinary
-  request cap for its other fields) does not boot (`config.Load`).
+  cap (`MinReferenceBodyBytes`: `MAX_IMAGES` images of `MAX_IMAGE_BYTES`
+  as base64, `MAX_HTML_BYTES` at JSON's 6 bytes a character, the JSON the
+  request marshals as with empty texts, and the ordinary request cap as
+  the room of its own texts) does not boot (`builderassistant.ValidateConfig`,
+  called where the config is loaded). The minimum is held to the largest
+  request those caps allow, byte for byte
+  (`TestTheMinimumReferenceBodyIsTheLargestRequestTheCapsAllow`).
 - **Bounded per pod**: at most `BUILDER_REFERENCE_MAX_CONCURRENT`
   references are read and prepared at once (`Service.preparing`; their
   bodies and decoded images are the memory guard, and decoding is CPU).
