@@ -565,3 +565,45 @@ func TestABuildTurnHasItsOwnIterationBudget(t *testing.T) {
 	assert.Len(t, rec.sent(), 6)
 	assert.Equal(t, "done", evs[len(evs)-1].name)
 }
+
+// A catalogue that states no limit on sections (0, as the write tools read
+// it: no limit) leaves the plan's own cap, not a cap of none.
+func TestAStoreWithoutASectionLimitStillTakesAPlan(t *testing.T) {
+	lim := planLimits{
+		types:       []adminmcp.SectionType{{Type: "hero_banner"}},
+		maxSections: 0, maxItems: 3, maxFieldChars: 100,
+	}
+	assert.Equal(t, 3, lim.sectionCap())
+	assert.Empty(t, lim.check(pagePlan{Sections: []planSection{
+		{Type: "hero_banner", Intent: "the opening"}}}))
+	problems := lim.check(pagePlan{Sections: make4hero()})
+	require.NotEmpty(t, problems)
+	assert.Contains(t, problems[0], "at most 3")
+	assert.Equal(t, 2, planLimits{maxSections: 2, maxItems: 3}.sectionCap())
+}
+
+func make4hero() []planSection {
+	s := planSection{Type: "hero_banner", Intent: "i"}
+	return []planSection{s, s, s, s}
+}
+
+// The repair carries no image: a provider's 400 on it is an ordinary
+// provider error, not a refusal of images the call did not carry.
+func TestAProviderErrorOnTheRepairIsNotAnImageRefusal(t *testing.T) {
+	var calls int
+	model := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return sseResponse(proposalStream(planWith(func(p map[string]any) {
+				p["sections"].([]map[string]any)[0]["type"] = "carousel_of_doom"
+			}))), nil
+		}
+		return &http.Response{StatusCode: http.StatusBadRequest,
+			Header: http.Header{"Content-Type": {"application/json"}},
+			Body:   io.NopCloser(strings.NewReader(`{"error":{"message":"bad"}}`))}, nil
+	})
+	h := newHarness(t, model)
+	evs := events(t, h.post(t, acme(), "owner-tok", planBody(t, nil)))
+	assert.Equal(t, 2, calls)
+	assert.Equal(t, codeProviderError, evs[len(evs)-1].data["code"])
+}

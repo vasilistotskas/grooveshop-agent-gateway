@@ -76,6 +76,16 @@ type planLimits struct {
 	maxFieldChars int
 }
 
+// sectionCap is the most sections a plan may hold: the store's limit on a
+// document's sections (0 when the catalogue states none, as the write tools
+// read it) and the plan's own cap, whichever is lower.
+func (l planLimits) sectionCap() int {
+	if l.maxSections <= 0 {
+		return l.maxItems
+	}
+	return min(l.maxSections, l.maxItems)
+}
+
 func (l planLimits) allows(blockType string) bool {
 	return slices.ContainsFunc(l.types, func(t adminmcp.SectionType) bool {
 		return t.Type == blockType
@@ -99,10 +109,10 @@ func (l planLimits) check(p pagePlan) []string {
 		problems = append(problems,
 			"the plan holds no section and no unmatched part")
 	}
-	if len(p.Sections) > min(l.maxSections, l.maxItems) {
+	if len(p.Sections) > l.sectionCap() {
 		problems = append(problems, fmt.Sprintf(
 			"sections holds %d entries; at most %d", len(p.Sections),
-			min(l.maxSections, l.maxItems)))
+			l.sectionCap()))
 	}
 	for i, s := range p.Sections {
 		at := fmt.Sprintf("sections[%d]", i)
@@ -200,7 +210,7 @@ func planTool(l planLimits) openai.ChatCompletionToolUnionParam {
 			"type": "object",
 			"properties": map[string]any{
 				"sections": list(fmt.Sprintf("The page's sections, top to "+
-					"bottom, at most %d.", min(l.maxSections, l.maxItems)),
+					"bottom, at most %d.", l.sectionCap()),
 					object(map[string]any{
 						"type": map[string]any{"type": "string",
 							"enum":        names,
@@ -290,7 +300,7 @@ func (c *planCall) run(ctx context.Context) (pagePlan, ai.Usage, error) {
 	first, err := call(c.first)
 	usage = usage.Add(first.Usage)
 	if err != nil {
-		return pagePlan{}, usage, c.classify(err)
+		return pagePlan{}, usage, c.classify(err, c.hasImages)
 	}
 	plan, problems := c.read(first.Message)
 	if len(problems) == 0 {
@@ -317,7 +327,8 @@ func (c *planCall) run(ctx context.Context) (pagePlan, ai.Usage, error) {
 	second, err := call(repair...)
 	usage = usage.Add(second.Usage)
 	if err != nil {
-		return pagePlan{}, usage, c.classify(err)
+		// The repair carries no image, so its refusal is not one of them.
+		return pagePlan{}, usage, c.classify(err, false)
 	}
 	plan, problems = c.read(second.Message)
 	if len(problems) > 0 {
@@ -329,9 +340,9 @@ func (c *planCall) run(ctx context.Context) (pagePlan, ai.Usage, error) {
 }
 
 // classify says what a failed call means: a provider that refuses a
-// request carrying images has not read them.
-func (c *planCall) classify(err error) error {
-	if f := modelloop.Describe(err); c.hasImages && f.Provider &&
+// request carrying images (withImages) has not read them.
+func (c *planCall) classify(err error, withImages bool) error {
+	if f := modelloop.Describe(err); withImages && f.Provider &&
 		f.Status == providerRefusedImages {
 		return errors.Join(&unreadableError{model: c.profile.Model}, err)
 	}
