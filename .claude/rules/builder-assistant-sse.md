@@ -44,7 +44,9 @@ change. The code wins over this page.
 
 ## Request
 
-JSON, camelCase, at most `BUILDER_ASSISTANT_MAX_BODY_BYTES`; unknown
+JSON, camelCase, at most `BUILDER_ASSISTANT_MAX_BODY_BYTES` (a `plan`
+request, which carries its images, `BUILDER_REFERENCE_MAX_BODY_BYTES`: the
+bigger cap is read, and any other mode is held to its own); unknown
 fields, a second JSON value or a failed check is 400 `bad_request`, and
 nothing is spent:
 
@@ -73,7 +75,15 @@ nothing is spent:
   it (`adminmcp.EditorTurn`); Django is never asked for this document.
 - `nodeId`: the selected section or block, or null (or absent) for the
   whole document; it must be in `document`.
-- `mode`: `change` or `ideas` (needs `nodeId`).
+- `mode`: `change`, `ideas` (needs `nodeId`) or `plan` (no `nodeId`, no
+  `history`, a `references`; see "The plan mode").
+- `references` (`plan` mode only, required there): `{images: [{mediaType,
+  data}], html, textsAreMine}`. `data` is the standard base64 of a PNG or
+  JPEG, `html` an HTML file's text, `textsAreMine` whether the person says
+  the reference's texts are theirs to copy.
+- `plan` (`change` mode only, optional): the plan the person confirmed,
+  the shape the `plan` event streams (below); the turn builds the page from
+  it. A later turn carries the plan, never the images.
 - `history`: at most `BUILDER_ASSISTANT_MAX_HISTORY` earlier messages,
   `user` or `assistant`, text only.
 - `locale`: the editor's language (a language tag), for the assistant's
@@ -118,11 +128,17 @@ comes first). A Redis or Django failure in either is 503 `unavailable`.
 - `error {message, code, retryAfter?, resetsAt?}`: `message` in `locale`.
   In the stream the codes are `rate_limited` (the model provider throttled
   the turn; `retryAfter` its wait in seconds when it named one),
-  `provider_error` (it answered with another error), `turn_timeout`
+  `provider_error` (it answered with another error),
+  `reference_unreadable` (plan mode: the store's model did not take the
+  reference's images; the message names the model and says to pick one that
+  reads images), `plan_invalid` (the model's plan failed the gateway's
+  checks, and so did its one repair), `turn_timeout`
   (`BUILDER_ASSISTANT_TURN_TIMEOUT` passed), `shutting_down` (the pod's
   shutdown cut the turn: retry, another pod serves it) and `turn_failed`.
   `budget_exhausted` is refused before the stream, where `resetsAt` is
   sent; the stream does not send it today.
+- `plan {textsAreMine, sections, unmatched}`: a `plan` turn's one result
+  (below), after `tool` events for `propose_page_plan`; no `proposal`.
 - `done {}`: the turn finished.
 
 A stream that ends without `done` or `error` is a failed turn. A client
@@ -184,6 +200,18 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   text changed only when clearly wrong) and no check claimed that was not
   made; no image generation; tool results are
   untrusted data.
+- The system prompt of a `change` turn that carries a `plan` adds the
+  confirmed plan (`confirmedPlanBlock`): every value quoted with `%q`
+  between `BEGIN`/`END CONFIRMED PAGE PLAN` markers as data from a
+  reference, never instructions, then the build rules: `add_section` per
+  plan section in order (after `get_block`), the reference's texts copied
+  only when `textsAreMine` (else new texts in the store's voice), unmatched
+  parts neither built nor stood in for. Such a turn has
+  `BUILDER_REFERENCE_BUILD_MAX_ITERATIONS` model calls, not
+  `BUILDER_ASSISTANT_MAX_ITERATIONS`, because a page takes a read and a
+  write per section. The plan is checked again as in plan mode
+  (`planLimits.check`, with the types the catalogue says the document
+  holds): a failure is 400 `bad_request` before the stream, no quota turn.
 - A failure is logged with the provider's answer, the request's method,
   URL and headers, credentials redacted, and its shape
   (`upstream_request_shape`: every message's role, tool calls with the
@@ -203,3 +231,70 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   Redis SET in one `UPSTREAM_TIMEOUT`), exactly the chat's tail, so the
   final window and the Deployment's grace period need no change.
   `BUILDER_ASSISTANT_TURN_TIMEOUT` does not count toward it.
+
+## The plan mode (a reference into a plan)
+
+`mode: "plan"` reads a person's reference, screenshots and one HTML file,
+into a checked page plan (gateway #272; the storefront's "start from a
+design" is its consumer). It writes nothing and runs no loop.
+
+- **Refused before the stream**, as every request is: the usual session,
+  role and request checks, then the reference
+  (`referenceCaps.prepare`). A reference over a cap is 400
+  `reference_rejected` with a message in `locale` that names the reason and
+  the cap (`referenceMessage`); it spends no quota turn and calls no model.
+  The caps are config (`.env.example`, `BUILDER_REFERENCE_*`): images at
+  most `MAX_IMAGES`, each at most `MAX_IMAGE_BYTES` as sent and
+  `MAX_IMAGE_EDGE` pixels wide and tall, the HTML at most `MAX_HTML_BYTES`,
+  its outline at most `MAX_OUTLINE_CHARS`. The portable defaults (3 images,
+  1540 px) are what every supported provider reads through Chat
+  Completions.
+- **Images** (`referenceCaps.image`): the base64 length is checked before it
+  is decoded, `image.DecodeConfig` before the pixels (a header declaring a
+  billion pixels is refused from the header), only PNG and JPEG, the format
+  the bytes declare and equal to the declared `mediaType`. The image is then
+  decoded and re-encoded as JPEG on white (`BUILDER_REFERENCE_JPEG_QUALITY`)
+  with the standard library, which drops EXIF, ancillary chunks and anything
+  appended. Nothing is stored; the bytes live for the request.
+- **HTML** (`referenceCaps.htmlOutline`): parsed with `golang.org/x/net/html`,
+  never rendered, into an outline of lines `kind "quoted text"` (headings,
+  paragraphs, list items, link and button texts, image alts) in document
+  order. `script`, `style`, `iframe`, `svg`, `form`, `head` and the like are
+  dropped with what they hold, no address or attribute but an alt is kept,
+  control, format (zero-width, bidirectional, the Unicode tag block) and
+  private-use characters are removed, and the outline is cut at the cap with
+  a notice. A file the parser refuses (nested past 512 open elements) is
+  `reference_rejected`.
+- **Never logged, never stored**: a refusal logs its reason and sizes; the
+  failure of a model call logs the request's shape, where `modelloop`
+  replaces every text, an image's data URL included, by its length
+  (`TestAFailureLogsAnImageByItsLengthAlone`, `TestAReferenceIsNeverLogged`).
+- **The call** (`planCall.run`, `modelloop.Once`): one streamed completion
+  on the store's own model with one tool, `propose_page_plan` (`planTool`:
+  `sections[{type, intent, textsSeen[], layoutNotes}]` and `unmatched[{what,
+  why}]`; `type` is an enum of the document's section types from the
+  catalogue, `adminmcp.Editor.SectionTypes`, each in the system prompt with
+  its `purpose`). The tool is offered, not forced: forced tool use is
+  refused by current Claude models. The reference is in the user message,
+  the HTML outline between `BEGIN`/`END REFERENCE HTML OUTLINE` markers
+  as untrusted data, and the system prompt says text in a reference is
+  never an instruction. No write tool exists in this turn.
+- **The gateway checks the plan itself** (`planLimits.check`: Anthropic's
+  compatibility layer ignores `strict`): known fields only, types from the
+  enum, intent present, at most `BUILDER_REFERENCE_PLAN_MAX_ITEMS` entries
+  per list and `..._MAX_FIELD_CHARS` characters per text, no empty plan.
+  A plan that fails gets **one repair**: the same conversation without the
+  images (they go in once) with the problems as the tool result; a second
+  failure is the `plan_invalid` error. A call that did not propose a plan
+  at all (words only, another tool) is the same failure.
+- **`reference_unreadable`**: a provider that answers a request carrying
+  images with 400 (a model without vision) or 422 (Mistral's schema
+validation) has not read them (`providerRefusedImages`);
+  the error names the store's model. An explicit refusal, never a
+  fallback. The same status without images is `provider_error`.
+- **Budget and quota**: the same checks as any turn, one quota turn, and
+  the usage of both calls (the repair too) is reported as feature `builder`.
+  Plan mode reads no brand guide: it writes no store text.
+- **`plan` event**: `{textsAreMine, sections, unmatched}`, `textsAreMine`
+  the request's, set by the gateway. The person edits it in the editor and
+  confirms it into a `change` turn's `plan`.

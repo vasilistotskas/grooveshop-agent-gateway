@@ -425,3 +425,25 @@ func TestEditorReviewSummaryRefusedWhenReviewsOff(t *testing.T) {
 	assert.Contains(t, res.Text, "product reviews are switched off in this store")
 	assert.Empty(t, f.recorded())
 }
+
+// The section types a document may hold, which the assistant's plan mode
+// offers the model, are the catalogue's: a block kind that can be a
+// section, placed in this document, not deprecated, each with its purpose
+// and the store's limit on sections.
+func TestSectionTypesAreWhatTheDocumentMayHold(t *testing.T) {
+	f := newBuilderFake(t)
+	ed := NewEditor(Deps{Django: f.serve(t), Log: quietLog(), Version: "test"})
+	types, limit, err := ed.SectionTypes(t.Context(), acme(), editorTurnOn(t, ""))
+	require.NoError(t, err)
+
+	got := map[string]string{}
+	for _, st := range types {
+		got[st.Type] = st.Purpose
+	}
+	assert.Contains(t, got, "hero_banner")
+	assert.Contains(t, got, "faq")
+	assert.NotContains(t, got, "faq_item", "a child block is no section")
+	assert.NotContains(t, got, "button", "an element is no section")
+	assert.Contains(t, got["hero_banner"], "The top of a page")
+	assert.Equal(t, 40, limit)
+}

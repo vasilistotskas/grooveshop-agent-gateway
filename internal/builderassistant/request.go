@@ -31,6 +31,29 @@ type assistantRequest struct {
 	History []historyMessage `json:"history"`
 	// Locale is the editor's language, for the assistant's own words.
 	Locale string `json:"locale"`
+	// References is what plan mode reads: images and one HTML file.
+	References *references `json:"references"`
+	// Plan is the plan the person confirmed, which a change turn builds
+	// from. Later turns carry it; the reference never.
+	Plan *pagePlan `json:"plan"`
+}
+
+// references are what a person gives plan mode to read: screenshots (a tall
+// page cut into tiles, top to bottom) and at most one HTML file.
+type references struct {
+	Images []referenceImage `json:"images"`
+	// HTML is the file's text.
+	HTML string `json:"html"`
+	// TextsAreMine: the person says the reference's texts are theirs to
+	// copy; otherwise the page gets new texts.
+	TextsAreMine bool `json:"textsAreMine"`
+}
+
+// referenceImage is one image: its media type and its base64 (standard
+// alphabet, padded) bytes.
+type referenceImage struct {
+	MediaType string `json:"mediaType"`
+	Data      string `json:"data"`
 }
 
 type assistantDocument struct {
@@ -51,16 +74,32 @@ const (
 // errBadRequest is a body this endpoint refuses (400 bad_request).
 var errBadRequest = errors.New("builderassistant: bad request")
 
-// decodeRequest reads one JSON object of known fields, at most maxBytes,
-// and checks it: every field the turn needs present, mode change or ideas
-// (ideas with a node), at most maxHistory earlier messages, each a
-// user's or the assistant's with text, and a locale that is a language
-// tag.
+// requestLimits are what a request may be: its body (maxBytes, and
+// maxPlanBytes for plan mode alone, which carries the reference) and its
+// history.
+type requestLimits struct {
+	maxBytes, maxPlanBytes, maxHistory int
+}
+
+// decodeRequest reads one JSON object of known fields, at most
+// lim.maxBytes (a plan request's, lim.maxPlanBytes), and checks it: every
+// field the turn needs present, mode change, ideas (with a node) or plan
+// (a reference, no node, no plan), at most lim.maxHistory earlier
+// messages, each a user's or the assistant's with text, and a locale that
+// is a language tag. What the reference and the plan may hold is checked
+// later, where their limits are known.
 func decodeRequest(
-	w http.ResponseWriter, r *http.Request, maxBytes, maxHistory int,
+	w http.ResponseWriter, r *http.Request, lim requestLimits,
 ) (assistantRequest, error) {
 	var req assistantRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(maxBytes)))
+	// The body is read to the larger cap, and held to the mode's own once
+	// the mode is known: a reference is the plan mode's alone.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body,
+		int64(max(lim.maxBytes, lim.maxPlanBytes))))
+	if err != nil {
+		return req, fmt.Errorf("%w: %w", errBadRequest, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		return req, fmt.Errorf("%w: %w", errBadRequest, err)
@@ -82,13 +121,26 @@ func decodeRequest(
 	switch {
 	case req.Mode == adminmcp.EditorChange:
 	case req.Mode == adminmcp.EditorIdeas && req.NodeID != nil:
+	case req.Mode == modePlan && req.NodeID == nil:
 	default:
 		problems = append(problems, "mode")
+	}
+	if len(raw) > lim.maxBytes && req.Mode != modePlan {
+		problems = append(problems, "body")
+	}
+	if (req.Mode == modePlan) != (req.References != nil) {
+		problems = append(problems, "references")
+	}
+	if req.Plan != nil && req.Mode != adminmcp.EditorChange {
+		problems = append(problems, "plan")
+	}
+	if req.Mode == modePlan && len(req.History) > 0 {
+		problems = append(problems, "history")
 	}
 	if req.Message == "" {
 		problems = append(problems, "message")
 	}
-	if len(req.History) > maxHistory {
+	if len(req.History) > lim.maxHistory {
 		problems = append(problems, "history")
 	}
 	for _, m := range req.History {

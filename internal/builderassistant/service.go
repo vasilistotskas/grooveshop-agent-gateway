@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -100,11 +101,21 @@ type refusal struct {
 func refuse(
 	w http.ResponseWriter, status int, lang, code string, resetsAt string,
 ) {
+	refuseWith(w, status, code, messageFor(lang, code), resetsAt)
+}
+
+// refuseWith is refuse with a message of its own: one that says which cap
+// a reference passed.
+func refuseWith(
+	w http.ResponseWriter, status int, code, message string, resetsAt ...string,
+) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(refusal{
-		Error: messageFor(lang, code), Code: code, ResetsAt: resetsAt,
-	})
+	body := refusal{Error: message, Code: code}
+	if len(resetsAt) > 0 {
+		body.ResetsAt = resetsAt[0]
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
@@ -123,8 +134,11 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusNotFound, lang, codeAssistantUnavailable, "")
 		return
 	}
-	req, err := decodeRequest(w, r, s.cfg.BuilderAssistantMaxBodyBytes,
-		s.cfg.BuilderAssistantMaxHistory)
+	req, err := decodeRequest(w, r, requestLimits{
+		maxBytes:     s.cfg.BuilderAssistantMaxBodyBytes,
+		maxPlanBytes: s.cfg.BuilderReferenceMaxBodyBytes,
+		maxHistory:   s.cfg.BuilderAssistantMaxHistory,
+	})
 	if err != nil {
 		s.log.InfoContext(r.Context(), "builder assistant request refused",
 			slog.String("error", err.Error()))
@@ -160,9 +174,52 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, lang, codeBadRequest, "")
 		return
 	}
-	guide, ok := s.brandGuide(w, r, t, lang, auth)
-	if !ok {
-		return
+	// A plan turn reads a reference; a change turn may build from the
+	// person's confirmed plan. Both are held to the section types the
+	// page can hold, which the store's catalogue says.
+	var (
+		lim *planLimits
+		ref reference
+	)
+	if req.Mode == modePlan || req.Plan != nil {
+		got, ok := s.planLimits(w, r, t, lang, turn)
+		if !ok {
+			return
+		}
+		lim = &got
+	}
+	switch {
+	case req.Mode == modePlan:
+		var refErr *referenceError
+		if ref, err = referenceCapsOf(s.cfg).prepare(req.References); err != nil {
+			if !errors.As(err, &refErr) {
+				refuse(w, http.StatusInternalServerError, lang, codeUnavailable, "")
+				return
+			}
+			// Sizes and the reason only: never the reference.
+			s.log.InfoContext(ctx, "builder assistant reference refused",
+				slog.String("reason", refErr.reason),
+				slog.Int("images", len(req.References.Images)),
+				slog.Int("html_bytes", len(req.References.HTML)))
+			refuseWith(w, http.StatusBadRequest, codeReferenceRejected,
+				referenceMessage(lang, refErr))
+			return
+		}
+	case req.Plan != nil:
+		if problems := lim.check(*req.Plan); len(problems) > 0 {
+			s.log.InfoContext(ctx, "builder assistant plan refused",
+				slog.Int("problems", len(problems)))
+			refuse(w, http.StatusBadRequest, lang, codeBadRequest, "")
+			return
+		}
+		*req.Plan = req.Plan.normalized()
+	}
+	// A plan turn writes no text of the store's, so it reads no brand guide.
+	var guide *django.BuilderBrandGuide
+	if req.Mode != modePlan {
+		if guide, ok = s.brandGuide(w, r, t, lang, auth); !ok {
+			return
+		}
 	}
 	if !s.allow(w, r, t, lang, staff) {
 		return
@@ -179,7 +236,12 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	usage, err := s.runTurn(ctx, t, turn, guide, req, sse)
+	var usage ai.Usage
+	if req.Mode == modePlan {
+		usage, err = s.runPlan(ctx, t, turn, req, ref, *lim, sse)
+	} else {
+		usage, err = s.runTurn(ctx, t, turn, guide, req, sse)
+	}
 	if err != nil {
 		s.endFailed(ctx, lang, sse, err)
 	} else {
@@ -324,12 +386,16 @@ func (s *Service) runTurn(
 	}
 	messages = append(messages, openai.UserMessage(req.Message))
 
+	iterations := s.cfg.BuilderAssistantMaxIterations
+	if req.Plan != nil {
+		iterations = s.cfg.BuilderReferenceBuildMaxIterations
+	}
 	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
 		Profile:       t.AIProfile,
-		System:        systemPrompt(t, turn, req.Mode, req.Locale, guide),
+		System:        systemPrompt(t, turn, req.Mode, req.Locale, guide, req.Plan),
 		Messages:      messages,
 		Tools:         tools,
-		MaxIterations: s.cfg.BuilderAssistantMaxIterations,
+		MaxIterations: iterations,
 		MaxTokens:     s.cfg.BuilderAssistantMaxTokens,
 		Timeout:       s.cfg.BuilderAssistantTurnTimeout,
 		Refusal:       messageFor(req.Locale, msgRefusal),
@@ -350,7 +416,20 @@ func (s *Service) endFailed(
 	failure := func(code string) errorEvent {
 		return errorEvent{Message: messageFor(lang, code), Code: code}
 	}
+	var unreadable *unreadableError
 	switch {
+	case errors.As(err, &unreadable) && ctx.Err() == nil:
+		// The store's model did not take the images: say so, naming it.
+		f := modelloop.Describe(err)
+		s.log.WarnContext(ctx,
+			"builder assistant model did not take the reference's images",
+			f.Attrs...)
+		sse.event("error", errorEvent{
+			Message: fmt.Sprintf(messageFor(lang, codeReferenceUnreadable),
+				unreadable.model),
+			Code: codeReferenceUnreadable})
+	case errors.Is(err, errPlanInvalid) && ctx.Err() == nil:
+		sse.event("error", failure(codePlanInvalid))
 	case errors.Is(context.Cause(ctx), httpmw.ErrShuttingDown):
 		// The pod is stopping: the editor offers the retry, which another
 		// pod serves.

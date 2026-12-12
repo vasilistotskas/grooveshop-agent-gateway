@@ -199,6 +199,33 @@ type Config struct {
 	BuilderAssistantMaxHistory        int
 	BuilderAssistantStoreTurnsPerHour int
 	BuilderAssistantStaffTurnsPerDay  int
+
+	// The assistant's plan mode reads a person's reference (screenshots,
+	// one HTML file) into a page plan. Every cap of what a reference may
+	// be: at most BuilderReferenceMaxImages images of up to
+	// BuilderReferenceMaxImageBytes each (as sent, before the gateway
+	// re-encodes them as JPEG at BuilderReferenceJPEGQuality) and
+	// BuilderReferenceMaxImageEdge pixels wide and tall, an HTML file of
+	// up to BuilderReferenceMaxHTMLBytes read into an outline of up to
+	// BuilderReferenceMaxOutlineChars characters. A plan request is up to
+	// BuilderReferenceMaxBodyBytes (this mode only: the images are in it).
+	// A change turn that builds a confirmed plan makes up to
+	// BuilderReferenceBuildMaxIterations model calls (a page of sections
+	// takes a read and a write each). The model's plan is up to
+	// BuilderReferencePlanMaxTokens long, and its
+	// lists hold BuilderReferencePlanMaxItems entries of up to
+	// BuilderReferencePlanMaxFieldChars characters each.
+	BuilderReferenceMaxImages          int
+	BuilderReferenceMaxImageBytes      int
+	BuilderReferenceMaxImageEdge       int
+	BuilderReferenceJPEGQuality        int
+	BuilderReferenceMaxHTMLBytes       int
+	BuilderReferenceMaxOutlineChars    int
+	BuilderReferenceMaxBodyBytes       int
+	BuilderReferenceBuildMaxIterations int
+	BuilderReferencePlanMaxTokens      int
+	BuilderReferencePlanMaxItems       int
+	BuilderReferencePlanMaxFieldChars  int
 }
 
 // Load reads the environment and fails fast on missing or malformed
@@ -327,6 +354,32 @@ func Load() (Config, error) {
 	}
 	if cfg.BuilderAssistantStaffTurnsPerDay, err = positiveOr("BUILDER_ASSISTANT_STAFF_TURNS_PER_DAY", 100, strconv.Atoi); err != nil {
 		return Config{}, err
+	}
+	for _, c := range []struct {
+		key string
+		def int
+		to  *int
+	}{
+		{"BUILDER_REFERENCE_MAX_IMAGES", 3, &cfg.BuilderReferenceMaxImages},
+		{"BUILDER_REFERENCE_MAX_IMAGE_BYTES", 3 << 20, &cfg.BuilderReferenceMaxImageBytes},
+		{"BUILDER_REFERENCE_MAX_IMAGE_EDGE", 1540, &cfg.BuilderReferenceMaxImageEdge},
+		{"BUILDER_REFERENCE_JPEG_QUALITY", 85, &cfg.BuilderReferenceJPEGQuality},
+		{"BUILDER_REFERENCE_MAX_HTML_BYTES", 512 << 10, &cfg.BuilderReferenceMaxHTMLBytes},
+		{"BUILDER_REFERENCE_MAX_OUTLINE_CHARS", 12000, &cfg.BuilderReferenceMaxOutlineChars},
+		{"BUILDER_REFERENCE_MAX_BODY_BYTES", 16 << 20, &cfg.BuilderReferenceMaxBodyBytes},
+		{"BUILDER_REFERENCE_BUILD_MAX_ITERATIONS", 40, &cfg.BuilderReferenceBuildMaxIterations},
+		{"BUILDER_REFERENCE_PLAN_MAX_TOKENS", 8192, &cfg.BuilderReferencePlanMaxTokens},
+		{"BUILDER_REFERENCE_PLAN_MAX_ITEMS", 12, &cfg.BuilderReferencePlanMaxItems},
+		{"BUILDER_REFERENCE_PLAN_MAX_FIELD_CHARS", 500, &cfg.BuilderReferencePlanMaxFieldChars},
+	} {
+		if *c.to, err = positiveOr(c.key, c.def, strconv.Atoi); err != nil {
+			return Config{}, err
+		}
+	}
+	if cfg.BuilderReferenceJPEGQuality > 100 {
+		return Config{}, fmt.Errorf(
+			"config: BUILDER_REFERENCE_JPEG_QUALITY must be at most 100 (got %d)",
+			cfg.BuilderReferenceJPEGQuality)
 	}
 	if cfg.FeedFreshTTL, err = positiveOr("FEED_FRESH_TTL", 6*time.Hour, time.ParseDuration); err != nil {
 		return Config{}, err

@@ -43,9 +43,10 @@ const streamFinal = 5 * time.Second
 // request open for up to completion after its context ends.
 func podTiming(completion time.Duration) timing {
 	return timing{
-		// The largest body is the page editor's assistant turn
-		// (BUILDER_ASSISTANT_MAX_BODY_BYTES, 1 MiB by default, from inside
-		// the cluster); the rest are a few hundred KiB at most. Half of
+		// The largest body is the page editor's assistant plan turn, which
+		// carries a reference's images (BUILDER_REFERENCE_MAX_BODY_BYTES,
+		// 16 MiB by default; its other turns, 1 MiB, BUILDER_ASSISTANT_MAX_BODY_BYTES,
+		// from inside the cluster); the rest are a few hundred KiB at most. Half of
 		// Traefik's entrypoint readTimeout (60s), so ours is never the looser
 		// bound for a proxied client, and in-cluster callers are bounded too.
 		read:  30 * time.Second,

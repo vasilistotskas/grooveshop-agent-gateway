@@ -306,6 +306,18 @@ func newHarness(t *testing.T, model http.RoundTripper) *harness {
 		BuilderAssistantMaxHistory:        2,
 		BuilderAssistantStoreTurnsPerHour: 10,
 		BuilderAssistantStaffTurnsPerDay:  10,
+
+		BuilderReferenceMaxImages:          2,
+		BuilderReferenceMaxImageBytes:      200 << 10,
+		BuilderReferenceMaxImageEdge:       64,
+		BuilderReferenceJPEGQuality:        80,
+		BuilderReferenceMaxHTMLBytes:       4096,
+		BuilderReferenceMaxOutlineChars:    400,
+		BuilderReferenceMaxBodyBytes:       4 << 20,
+		BuilderReferenceBuildMaxIterations: 6,
+		BuilderReferencePlanMaxTokens:      1024,
+		BuilderReferencePlanMaxItems:       3,
+		BuilderReferencePlanMaxFieldChars:  100,
 	}
 	h.svc = New(cfg, dj,
 		adminmcp.NewEditor(adminmcp.Deps{Django: dj, Log: log,
