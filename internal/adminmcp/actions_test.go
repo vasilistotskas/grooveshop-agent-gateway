@@ -109,6 +109,14 @@ type actionsDjango struct {
 	catalogueReads atomic.Int32
 }
 
+// sent is a copy of the runs Django received and their paths, read
+// under the lock the handler writes them with.
+func (f *actionsDjango) sent() (bodies, paths []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.runs), slices.Clone(f.runPaths)
+}
+
 // grantedTo is what the token holds; nil for a token Django refuses.
 func (f *actionsDjango) grantedTo(auth string) []string {
 	switch auth {
@@ -183,6 +191,12 @@ func (f *actionsDjango) serve(t *testing.T) *django.Client {
 	}
 	return django.New(srv.URL+"/api/v1", "api.acme.test", "secret",
 		timeout, quietLog(), obs.NewMetrics())
+}
+
+// runsOf is the bodies of the runs f received.
+func runsOf(f *actionsDjango) []string {
+	runs, _ := f.sent()
+	return runs
 }
 
 // connectTo connects to h with token.
@@ -345,7 +359,7 @@ func TestATokenWithoutTheActionsScopeIsNeverServedAnotherTokensSet(
 	if err == nil {
 		assert.True(t, res.IsError)
 	}
-	assert.Empty(t, f.runs)
+	assert.Empty(t, runsOf(f))
 }
 
 // A list read before the token lost the scope still names the action:
@@ -361,7 +375,7 @@ func TestAnActionsScopeNotGrantedIsRefusedFirst(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.IsError)
 	assert.Equal(t, mcptool.CodeNotGranted, toolError(t, res).Code)
-	assert.Empty(t, f.runs)
+	assert.Empty(t, runsOf(f))
 }
 
 // An entry this server cannot serve is left out: a tier B or C action
@@ -421,10 +435,11 @@ func TestAnActionRunsThroughDjangoWithItsArguments(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.IsError, "%v", res.Content)
 
-	require.Equal(t, []string{actionsPath + "/set_alert_level"}, f.runPaths)
+	runs, paths := f.sent()
+	require.Equal(t, []string{actionsPath + "/set_alert_level"}, paths)
 	assert.JSONEq(t, `{"product":4,"level":2,"alertWindow":`+
 		`{"startsAt":"2026-12-20T00:00:00Z","reasonCode":"season"}}`,
-		f.runs[0])
+		runs[0])
 	var out ActionOut
 	raw, err := json.Marshal(res.StructuredContent)
 	require.NoError(t, err)
@@ -455,7 +470,7 @@ func TestArgumentsOutsideTheActionsSchemaNeverReachTheStore(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, res.IsError, "%v", args)
 	}
-	assert.Empty(t, f.runs)
+	assert.Empty(t, runsOf(f))
 }
 
 // Django's refusals reach the agent with Django's code and detail and
@@ -515,7 +530,7 @@ func TestDjangosRefusalsOfARunArePassedOn(t *testing.T) {
 					assert.NotContains(t, text, p.Detail.Text)
 				}
 			}
-			assert.Len(t, f.runs, 1, "sent once, never again")
+			assert.Len(t, runsOf(f), 1, "sent once, never again")
 		})
 	}
 }
@@ -667,7 +682,7 @@ func TestARunWhoseAnswerWasLostIsOutcomeUnknown(t *testing.T) {
 			assert.Contains(t, e.Hint, "check the store")
 			assert.NotContains(t, e.Hint, "retry")
 			assert.Zero(t, e.RetryAfter)
-			assert.Len(t, f.runs, 1, "sent once")
+			assert.Len(t, runsOf(f), 1, "sent once")
 		})
 	}
 }
@@ -808,5 +823,5 @@ func TestAnActionsScopeTheRoleDoesNotOpenIsRefusedFirst(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.IsError)
 	assert.Equal(t, mcptool.CodeNotAllowed, toolError(t, res).Code)
-	assert.Empty(t, f.runs)
+	assert.Empty(t, runsOf(f))
 }
