@@ -23,7 +23,8 @@ func partOf(section map[string]any, slot string) map[string]any {
 }
 
 // An ADMIN's app adds a hero, which Django refuses without its fixed
-// parts (its picture, search and two buttons), finds "the second button"
+// parts (its picture, search and two buttons, and the open slot the store
+// adds elements into), finds "the second button"
 // by its slot, writes its label and
 // style by its id, and cannot remove it alone, only hide it: the real
 // Django and catalogue agree with the gateway on every part id.
@@ -34,7 +35,7 @@ func TestAnAppEditsAHerosSecondButtonByName(t *testing.T) {
 	block := structured(t, call(t, s, "get_block",
 		map[string]any{"type": "hero_showcase"}))
 	assert.Equal(t, map[string]any{
-		"image": "image", "primaryButton": "button",
+		"extras": "element_group", "image": "image", "primaryButton": "button",
 		"search": "search", "secondaryButton": "button",
 	}, block["parts"])
 
