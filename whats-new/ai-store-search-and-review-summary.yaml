@@ -1,0 +1,14 @@
+kind: new
+area: content
+audience: staff
+feature: null
+guide: /admin/getting-started/ai-apps
+requires:
+- grooveshop-django-api#920
+- grooveshop-django-api#943
+el:
+  title: Το AI σας βρίσκει πληροφορίες μέσα στο κατάστημά σας
+  body: Ο Βοηθός της σελίδας και οι εφαρμογές AI αναζητούν πλέον στα προϊόντα, τα άρθρα Blog και τις σελίδες σας, και συνοψίζουν τις εγκεκριμένες αξιολογήσεις χωρίς προσωπικά στοιχεία πελατών. Οι αξιολογήσεις μπαίνουν μόνο αν το κατάστημα έχει ενεργές τις αξιολογήσεις προϊόντων.
+en:
+  title: Your AI can look things up in your store
+  body: The page assistant and your connected AI apps can now search your own products, Blog posts and pages, and summarise approved product reviews with customers' personal details removed. Reviews are included only when your store has product reviews switched on.

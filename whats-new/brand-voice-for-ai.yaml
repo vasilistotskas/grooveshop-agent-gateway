@@ -1,0 +1,15 @@
+kind: new
+area: content
+audience: admin
+feature: null
+guide: /admin/content/page-builder
+requires:
+- grooveshop-storefront-ui-node-nuxt#586
+- grooveshop-django-api#915
+- grooveshop-storefront-ui-node-nuxt#637
+el:
+  title: Ο Οδηγός επωνυμίας σας λέει στο AI πώς να γράφει
+  body: Ο Οδηγός επωνυμίας, που αποθηκεύουν στο Page Builder ο ιδιοκτήτης και οι διαχειριστές, ορίζει πώς απευθύνεστε στους πελάτες, ποιοι όροι δεν μεταφράζονται και, ανά γλώσσα, το ύφος, τι να αποφεύγεται και παραδείγματα. Ο Βοηθός και οι εφαρμογές AI τον ακολουθούν στα κείμενά σας.
+en:
+  title: Set your brand voice once and your AI writes in it
+  body: 'In the Page Builder, owners and admins save your brand voice: how you address customers, words that are never translated, and for each language the tone, what to avoid and example sentences. The page assistant and your connected AI apps then follow it when they write your texts.'
