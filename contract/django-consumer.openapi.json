@@ -3166,6 +3166,9 @@
           "name": {
             "type": "string"
           },
+          "readOnlyHint": {
+            "type": "boolean"
+          },
           "scope": {
             "type": "string"
           },
@@ -3182,6 +3185,7 @@
           "idempotentHint",
           "inputSchema",
           "name",
+          "readOnlyHint",
           "scope",
           "tier",
           "title"
@@ -3203,6 +3207,22 @@
         "required": [
           "actions",
           "version"
+        ],
+        "type": "object"
+      },
+      "StaffActionReadResult": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "result": {
+            "additionalProperties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "result"
         ],
         "type": "object"
       },
@@ -4185,6 +4205,44 @@
           }
         },
         "summary": "django.Client.RunStaffAction"
+      }
+    },
+    "/api/v1/agent/staff/actions/{name}/read": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionReadResult"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.ReadStaffAction"
       }
     },
     "/api/v1/agent/staff/customers": {

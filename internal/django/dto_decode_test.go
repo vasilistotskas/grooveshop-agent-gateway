@@ -409,15 +409,25 @@ func TestDecodeStaffActions(t *testing.T) {
 	c := decodeFixture[StaffActionCatalogue](t, "staff_actions.json")
 
 	assert.Equal(t, "73e657ef04d70b4f", c.Version)
-	require.Len(t, c.Actions, 1)
+	require.Len(t, c.Actions, 2)
 	a := c.Actions[0]
 	assert.Equal(t, "set_alert_level", a.Name)
 	assert.Equal(t, ActionTierA, a.Tier)
 	assert.Equal(t, "admin:test:write", a.Scope)
 	assert.True(t, a.DestructiveHint)
 	assert.True(t, a.IdempotentHint)
+	assert.False(t, a.ReadOnlyHint)
 	assert.JSONEq(t, `"object"`, string(a.InputSchema["type"]))
 	assert.Contains(t, a.InputSchema, "$defs")
+
+	r := c.Actions[1]
+	assert.Equal(t, "list_posts", r.Name)
+	assert.Equal(t, ActionTierA, r.Tier)
+	assert.Equal(t, "admin:blog:read", r.Scope)
+	assert.False(t, r.DestructiveHint)
+	assert.True(t, r.IdempotentHint)
+	assert.True(t, r.ReadOnlyHint)
+	assert.JSONEq(t, `"object"`, string(r.InputSchema["type"]))
 }
 
 func TestDecodeStaffActionApplied(t *testing.T) {
@@ -426,6 +436,14 @@ func TestDecodeStaffActionApplied(t *testing.T) {
 	assert.Equal(t, ActionStateApplied, r.State)
 	assert.Equal(t, "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c12", r.Change)
 	assert.JSONEq(t, `2`, string(r.Result["lowStockThreshold"]))
+}
+
+func TestDecodeStaffActionRead(t *testing.T) {
+	r := decodeFixture[StaffActionRead](t, "staff_action_read.json")
+
+	assert.Equal(t, "list_posts", r.Action)
+	assert.JSONEq(t, `1`, string(r.Result["count"]))
+	assert.Contains(t, string(r.Result["results"]), `"autumn-roast"`)
 }
 
 func TestDecodeStaffIssuerMetadata(t *testing.T) {
@@ -455,14 +473,17 @@ func TestAValidationErrorsFieldsAreReadAtTheirPaths(t *testing.T) {
 		whole.FieldErrors())
 }
 
-// Both hints are required: an action without one is a decode error, never
-// a hint read as false.
+// All three hints are required: an action without one is a decode error,
+// never a hint read as false.
 func TestAnActionWithoutAHintIsNotDecoded(t *testing.T) {
-	for _, missing := range []string{"destructiveHint", "idempotentHint"} {
+	for _, missing := range []string{
+		"destructiveHint", "idempotentHint", "readOnlyHint",
+	} {
 		entry := map[string]any{"name": "tag_product", "title": "t",
 			"description": "d", "tier": "a", "scope": "admin:test:write",
 			"destructiveHint": false, "idempotentHint": false,
-			"inputSchema": map[string]any{"type": "object"}}
+			"readOnlyHint": false,
+			"inputSchema":  map[string]any{"type": "object"}}
 		delete(entry, missing)
 		raw, err := json.Marshal(entry)
 		require.NoError(t, err)

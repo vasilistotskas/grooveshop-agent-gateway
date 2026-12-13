@@ -83,11 +83,13 @@ reading the whole tree.
   that switched access off answers `access_off`, never "no data". Flag
   a 404 passed on without that check.
 - The server's own tools read (`mcptool.ReadOnly`) or write page-builder
-  drafts (owner approved 2026-11-26); every other write is a store action
-  from Django's catalogue (`actions.go`), run through Django's
-  `POST /agent/staff/actions/<name>` with the hints Django declares, its
-  result returned `mcptool.Untrusted`, and an answer lost after the run
-  was sent reported `outcome_unknown`, never "retry". Customer-written
+  drafts (owner approved 2026-11-26); every other write and every
+  registry read is a store action from Django's catalogue (`actions.go`),
+  writes run through Django's `POST /agent/staff/actions/<name>` and
+  reads through `POST /agent/staff/actions/<name>/read` with the hints
+  Django declares, their results returned `mcptool.Untrusted`, a lost
+  write answer reported `outcome_unknown`, never "retry", and a lost read
+  answer reported `unavailable`. Customer-written
   text comes back `mcptool.Untrusted`. Flag any other write tool (it needs
   the owner's approval first), customer text or an action result
   returned bare, and a lost write answer told to retry.

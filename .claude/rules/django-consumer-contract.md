@@ -37,8 +37,10 @@ contract files. The code wins over this page.
   links (`POST /builder/preview-links`) are sent once through `c.send`
   with no `Idempotency-Key`: `If-Match` (or the `revisions` map) is the
   concurrency guard. A store action's run (`POST
-  /agent/staff/actions/{name}`, `RunStaffAction`) is sent once the same
-  way: a write the app asked for once. Whether to send it again is the checkout flow's
+  /agent/staff/actions/{name}`, `RunStaffAction`) and read (`POST
+  /agent/staff/actions/{name}/read`, `ReadStaffAction`) are sent once
+  through `c.send` the same way: the transport retries only GETs, and a
+  failed read is reported as `unavailable` so the caller may retry. Whether to send it again is the checkout flow's
   (`checkout.Flow`, `ORDER_CREATE_ATTEMPTS`), never the transport's. A redirect is never followed: it is `ErrUpstreamDown`, not
   retried, as in `internal/ucp/fetch.go`. Errors unwrap to the
   sentinels of `internal/django/errors.go` (`ErrNotFound`,

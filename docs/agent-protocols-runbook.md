@@ -535,7 +535,7 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 - A STAFF role is never offered sales or profit; an ADMIN is never offered profit.
 - `list_orders`, `get_order`, `list_products`, `find_customers`, `list_reviews` and `list_messages` answer.
 - Review comments and messages come back as `{"untrusted": true, …}`.
-- Each store action that the app was granted and the person's role allows (Django's `GET /api/v1/agent/staff/actions`) is a tool too, with Django's hints. A run answers with its change record and the result as `{"untrusted": true, …}`. A lost answer is `outcome_unknown`: look in the store's admin before running it again.
+- Each store action that the app was granted and the person's role allows (Django's `GET /api/v1/agent/staff/actions`) is a tool too, with Django's hints. Writes run on `POST /api/v1/agent/staff/actions/<name>` and answer with a change record and the result as `{"untrusted": true, …}`, with a lost answer reported as `outcome_unknown` (look in the store's admin before running it again). Reads (`readOnlyHint` true) run on `POST /api/v1/agent/staff/actions/<name>/read` and answer with the action and the untrusted result, with a lost answer reported as `unavailable`.
 
 **Real-stack test** (`internal/realstack/staff_test.go`), against a real Django:
 - **End to end:** discovery, DCR, staff sign-in, a consent cut to a STAFF role, PKCE, then reads. `sales_report` is `not_allowed` and an area not approved is `not_granted`.

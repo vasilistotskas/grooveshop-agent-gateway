@@ -9,9 +9,10 @@ import (
 )
 
 // The store's actions (/api/v1/agent/staff/actions, Django's
-// agent.actions): every write an AI app may make on /mcp/admin beside the
-// page builder's drafts, declared once in Django, which checks the scope,
-// the role's permissions and the input on every run.
+// agent.actions): every write beside the page builder's drafts and every
+// registry read an AI app may run on /mcp/admin, declared once in Django,
+// which checks the scope, the role's permissions and the input on every
+// call.
 
 // Error codes of the action routes (src/agent/actions/views.py). A role
 // without the action's permissions is DRF's own permission_denied.
@@ -38,7 +39,8 @@ const ActionStateApplied = "applied"
 // tool name, title and description in the request's language, tier, the
 // consent scope it needs, the MCP hints only Django knows (whether it
 // changes or removes what exists, whether calling it again changes
-// nothing more) and the JSON Schema (2020-12) of its arguments.
+// nothing more, whether it only reads and runs on the read route) and
+// the JSON Schema (2020-12) of its arguments.
 type StaffAction struct {
 	Name            string                     `json:"name"`
 	Title           string                     `json:"title"`
@@ -47,33 +49,40 @@ type StaffAction struct {
 	Scope           string                     `json:"scope"`
 	DestructiveHint bool                       `json:"destructiveHint"`
 	IdempotentHint  bool                       `json:"idempotentHint"`
+	ReadOnlyHint    bool                       `json:"readOnlyHint"`
 	InputSchema     map[string]json.RawMessage `json:"inputSchema"`
 }
 
-// UnmarshalJSON refuses an action without either hint: Django declares
-// both on every action, and a hint read as false where it was never sent
-// would tell a client an action destroys nothing.
+// UnmarshalJSON refuses an action without any of the three hints: Django
+// declares all three on every action, and a hint read as false where it
+// was never sent would misstate what the action does or which route it
+// runs on.
 func (a *StaffAction) UnmarshalJSON(b []byte) error {
 	type plain StaffAction
 	var raw struct {
 		plain
 		DestructiveHint *bool `json:"destructiveHint"`
 		IdempotentHint  *bool `json:"idempotentHint"`
+		ReadOnlyHint    *bool `json:"readOnlyHint"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	for name, hint := range map[string]*bool{
-		"destructiveHint": raw.DestructiveHint,
-		"idempotentHint":  raw.IdempotentHint,
+	for _, h := range []struct {
+		name string
+		val  *bool
+	}{
+		{"destructiveHint", raw.DestructiveHint},
+		{"idempotentHint", raw.IdempotentHint},
+		{"readOnlyHint", raw.ReadOnlyHint},
 	} {
-		if hint == nil {
-			return fmt.Errorf("django: action %q lacks %s", raw.Name, name)
+		if h.val == nil {
+			return fmt.Errorf("django: action %q lacks %s", raw.Name, h.name)
 		}
 	}
 	*a = StaffAction(raw.plain)
-	a.DestructiveHint, a.IdempotentHint = *raw.DestructiveHint,
-		*raw.IdempotentHint
+	a.DestructiveHint, a.IdempotentHint, a.ReadOnlyHint =
+		*raw.DestructiveHint, *raw.IdempotentHint, *raw.ReadOnlyHint
 	return nil
 }
 
@@ -96,6 +105,13 @@ type StaffActionResult struct {
 	Tier   string                     `json:"tier"`
 	State  string                     `json:"state"`
 	Change string                     `json:"change"`
+	Result map[string]json.RawMessage `json:"result"`
+}
+
+// StaffActionRead is a read action's answer: no change record and no
+// state, only the action's name and what it found (Result).
+type StaffActionRead struct {
+	Action string                     `json:"action"`
 	Result map[string]json.RawMessage `json:"result"`
 }
 
@@ -130,6 +146,34 @@ func (c *Client) RunStaffAction(
 	err := c.send(ctx, http.MethodPost, request{
 		path:     "/agent/staff/actions/{name}",
 		rawPath:  "/agent/staff/actions/" + url.PathEscape(name),
+		host:     host,
+		language: lang,
+		headers:  bearerHeaders(token),
+		body:     args,
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ReadStaffAction runs the read-only action name with args on Django's
+// read route. Sent once through c.send, as the client's other read-only
+// POSTs are (LookupOrder, Quote, BuilderPublishCheck): the transport
+// retries only GETs, and a failed read is reported as unavailable so the
+// caller may retry.
+func (c *Client) ReadStaffAction(
+	ctx context.Context, host, lang, token, name string,
+	args StaffActionArgs,
+) (*StaffActionRead, error) {
+	if args == nil {
+		args = StaffActionArgs{}
+	}
+	var out StaffActionRead
+	err := c.send(ctx, http.MethodPost, request{
+		path:     "/agent/staff/actions/{name}/read",
+		rawPath:  "/agent/staff/actions/" + url.PathEscape(name) + "/read",
 		host:     host,
 		language: lang,
 		headers:  bearerHeaders(token),

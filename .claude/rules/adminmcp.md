@@ -56,37 +56,50 @@ Loads when working on the staff server. It must not import
   `Scope*` constants name only the scopes the gateway's own tools check.
   allauth fixes a token's scopes at consent, so a person connected before
   a scope was added connects again to grant it.
-- **The store's actions** (gateway#275, django#986, `actions.go`): every
-  write beside the builder's drafts is declared once in Django's action
-  registry (its `docs/agent-actions.md`); the server lists each action
+- **The store's actions** (gateway#275, gateway#287, django#986,
+  `actions.go`): every write beside the builder's drafts and every
+  registry read is declared once in Django's action registry (its
+  `docs/agent-actions.md`); the server lists each action
   `GET /agent/staff/actions` returns for the token as a tool, so a new
-  write is a Django-only change. The tool is the action's name, Django's
+  action is a Django-only change. The tool is the action's name, Django's
   title and description (in the request's language), its `inputSchema`
   as Django wrote it (JSON Schema 2020-12, resolved first as the SDK
   resolves it; the SDK checks the arguments against it), and the hints
-  only Django knows, `destructiveHint` and `idempotentHint`, required on
-  every entry and passed on as they are (an entry without one fails the
-  catalogue's decode, `django.StaffAction.UnmarshalJSON`: a hint read as
-  false where none was sent would say the action destroys nothing);
-  `openWorldHint` follows the tier, C alone reaching people outside the
-  store (`actionAnnotations`). A call goes through `handlers.call` with the
-  action's scope (refused before Django is asked), then
-  `POST /agent/staff/actions/<name>` once with the arguments as given
-  (`django.RunStaffAction`), answering `ActionOut` (action, state, the
-  change's record id, and the action's output as JSON text marked
-  `mcptool.Untrusted`: the store's data can hold text anyone wrote).
+  only Django knows, `destructiveHint`, `idempotentHint` and
+  `readOnlyHint`, all three required on every entry (an entry without one
+  fails the catalogue's decode, `django.StaffAction.UnmarshalJSON`: a
+  hint read as false where none was sent would misstate what the action
+  does or which route it runs on). A read sets `ReadOnlyHint: true`,
+  omits `DestructiveHint` (`*bool` with `omitempty`; meaningful only when
+  `ReadOnlyHint` is false) and keeps Django's `IdempotentHint` (a plain
+  `bool` in the SDK without `omitempty`); a write passes Django's
+  destructive and idempotent hints as they are; `openWorldHint` follows
+  the tier, C alone reaching people outside the store
+  (`actionAnnotations`). A call goes through `handlers.call` with the
+  action's scope (refused before Django is asked), then:
+  - for a read (`readOnlyHint` true), `POST /agent/staff/actions/<name>/read`
+    once with the arguments as given (`django.ReadStaffAction`),
+    answering `ActionReadOut` (action and the action's output as JSON
+    text marked `mcptool.Untrusted`, with no state or change record);
+  - for a write (`readOnlyHint` false), `POST /agent/staff/actions/<name>`
+    once with the arguments as given (`django.RunStaffAction`), answering
+    `ActionOut` (action, state, the change's record id, and the action's
+    output as JSON text marked `mcptool.Untrusted`: the store's data can
+    hold text anyone wrote).
   Django's refusals, its 4xx answers, keep its code and detail
-  (`actionErr`): `scope_not_granted` (connect again), `permission_denied`
-  (the role), `unknown_action` (drops the set the request was served
-  from), a 400's `fields` as problems at their JSON pointers with the
-  message marked untrusted (the detail is then a fixed sentence, never
-  the messages again unmarked), a 409's code; a 401 or 429 as
-  `upstreamErr`. Any other failure once the run was sent (a timeout, a
-  dropped connection, a 5xx, a 200 that cannot be read) is
+  (`actionErr`) on both routes: `scope_not_granted` (connect again),
+  `permission_denied` (the role), `unknown_action` (drops the set the
+  request was served from), a 400's `fields` as problems at their JSON
+  pointers with the message marked untrusted (the detail is then a fixed
+  sentence, never the messages again unmarked), a 409's code; a 401 or
+  429 as `upstreamErr`. Any other failure once a write was sent (a
+  timeout, a dropped connection, a 5xx, a 200 that cannot be read) is
   `outcome_unknown`: Django commits a change before it writes the answer,
   so the hint says to check the store before calling again, never to
-  retry. A run Django did not apply (`state` other than `applied`) is
-  never reported as done.
+  retry. For a read, nothing changed, so a lost answer falls through to
+  `upstreamErr`'s ordinary `unavailable` error with `retryAfter`. A write
+  run Django did not apply (`state` other than `applied`) is never
+  reported as done.
   - **What is listed**: `withActions` reads the set before the SDK picks
     the request's server, so `serverCache` keys a server on the set too
     (the catalogue's version and the names). The set is cached per store,
@@ -115,8 +128,11 @@ Loads when working on the staff server. It must not import
     `TestATokenWithoutTheActionsScopeIsNeverServedAnotherTokensSet`,
     `TestAnActionsScopeNotGrantedIsRefusedFirst`,
     `TestAnActionRunsThroughDjangoWithItsArguments`,
+    `TestAReadActionRunsOnTheReadRouteWithItsArguments`,
     `TestDjangosRefusalsOfARunArePassedOn`,
+    `TestDjangosRefusalsOfAReadActionArePassedOn`,
     `TestARunWhoseAnswerWasLostIsOutcomeUnknown`,
+    `TestAReadActionWhoseAnswerWasLostIsUnavailable`,
     `TestActionSetsAreCachedPerStoreVersionRoleAndScopes`,
     `TestTheActionSetKeyCountsOnlyScopesTheRoleOpens`,
     `TestASetDroppedWhileReadIsNotKept`,
