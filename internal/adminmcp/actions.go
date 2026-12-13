@@ -23,12 +23,13 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
-// The store's actions (django#986): every write beside the page builder's
-// drafts is declared once in Django, which lists the ones a token may run
-// (GET /agent/staff/actions) and runs one (POST
-// /agent/staff/actions/<name>), checking the scope, the role and the
+// The store's actions (django#986, gateway#287): every write beside the
+// page builder's drafts and every registry read is declared once in
+// Django, which lists the ones a token may run (GET /agent/staff/actions)
+// and runs writes at POST /agent/staff/actions/<name> and reads at POST
+// /agent/staff/actions/<name>/read, checking the scope, the role and the
 // input itself. /mcp/admin offers each listed action as a tool, so a new
-// write needs no gateway release.
+// action needs no gateway release.
 //
 // Only tier A is offered (a draft: nothing a customer sees changes). A
 // tier B or C action becomes a proposal a person confirms (django#987),
@@ -40,10 +41,15 @@ const (
 	maxCachedActionSets = 512
 )
 
-// actionResultNote is said by every action tool: its result is the
+// actionResultNote is said by every write action tool: its result is the
 // store's record, which can hold text anyone wrote.
 var actionResultNote = mcptool.UntrustedNote("The action's result " +
 	"(what it made or changed, as the store recorded it)")
+
+// actionReadResultNote is said by every read action tool: its result is
+// the store's data, which can hold text anyone wrote.
+var actionReadResultNote = mcptool.UntrustedNote("The action's result " +
+	"(what it found in the store)")
 
 // actionTool is one catalogue action, its arguments' schema resolved.
 type actionTool struct {
@@ -284,9 +290,9 @@ func refuseActions(
 		"store temporarily unavailable")
 }
 
-// ActionOut is a run's answer: the record of the change and the action's
-// own output, as JSON text marked untrusted: it is the store's data,
-// which can hold text a customer or anyone else wrote.
+// ActionOut is a write run's answer: the record of the change and the
+// action's own output, as JSON text marked untrusted: it is the store's
+// data, which can hold text a customer or anyone else wrote.
 type ActionOut struct {
 	Action string             `json:"action"`
 	State  string             `json:"state"`
@@ -294,13 +300,31 @@ type ActionOut struct {
 	Result *mcptool.Untrusted `json:"result" jsonschema:"what the action made or changed, as JSON text"`
 }
 
-// addActionTools registers each action in set as a tool.
+// ActionReadOut is a read action's answer: no change record and no
+// state, only the action's name and what it found, as JSON text marked
+// untrusted: it is the store's data, which can hold text anyone wrote.
+type ActionReadOut struct {
+	Action string             `json:"action"`
+	Result *mcptool.Untrusted `json:"result" jsonschema:"what the action found, as JSON text"`
+}
+
+// addActionTools registers each action in set as a tool, routing reads
+// to Django's read endpoint and writes to the run endpoint.
 func addActionTools(
 	srv *mcp.Server, rec mcptool.Recorder, h *handlers,
 	cache *actionCache, set *actionSet,
 ) {
 	for _, tool := range set.tools {
 		a := tool.action
+		if a.ReadOnlyHint {
+			mcptool.Add(srv, rec, &mcp.Tool{
+				Name:        a.Name,
+				Annotations: actionAnnotations(a),
+				Description: a.Description + actionReadResultNote,
+				InputSchema: tool.schema,
+			}, h.readAction(cache, a))
+			continue
+		}
 		mcptool.Add(srv, rec, &mcp.Tool{
 			Name:        a.Name,
 			Annotations: actionAnnotations(a),
@@ -310,15 +334,60 @@ func addActionTools(
 	}
 }
 
-// actionAnnotations are an action's MCP hints: the destructive and
-// idempotent ones Django declares for it, as they are, and open-world
-// from its tier (C reaches people outside the store).
+// actionAnnotations are an action's MCP hints: a read sets ReadOnlyHint
+// and omits DestructiveHint (meaningful only when ReadOnlyHint is false;
+// IdempotentHint is a plain bool in the SDK without omitempty and cannot
+// be omitted, so Django's hint is kept); a write passes Django's
+// destructive and idempotent hints as they are; open-world follows the
+// tier (C reaches people outside the store).
 func actionAnnotations(a django.StaffAction) *mcp.ToolAnnotations {
+	if a.ReadOnlyHint {
+		return &mcp.ToolAnnotations{
+			Title:          a.Title,
+			ReadOnlyHint:   true,
+			IdempotentHint: a.IdempotentHint,
+			OpenWorldHint:  new(a.Tier == django.ActionTierC),
+		}
+	}
 	return &mcp.ToolAnnotations{
 		Title:           a.Title,
 		DestructiveHint: new(a.DestructiveHint),
 		IdempotentHint:  a.IdempotentHint,
 		OpenWorldHint:   new(a.Tier == django.ActionTierC),
+	}
+}
+
+// readAction runs a read-only action through Django's read route with
+// the tool call's arguments as they came: Django validates them, and its
+// refusals are passed on.
+func (h *handlers) readAction(
+	cache *actionCache, a django.StaffAction,
+) mcp.ToolHandlerFor[django.StaffActionArgs, ActionReadOut] {
+	return func(
+		ctx context.Context, _ *mcp.CallToolRequest, in django.StaffActionArgs,
+	) (*mcp.CallToolResult, ActionReadOut, error) {
+		t, lang, staff, err := h.call(ctx, a.Scope)
+		if err != nil {
+			return nil, ActionReadOut{}, err
+		}
+		res, err := h.deps.Django.ReadStaffAction(ctx, t.Domain, lang,
+			staff.Bearer, a.Name, in)
+		if err != nil {
+			return nil, ActionReadOut{}, h.actionErr(ctx, cache, err, true)
+		}
+		if res.Result == nil {
+			res.Result = map[string]json.RawMessage{}
+		}
+		result, err := json.Marshal(res.Result)
+		if err != nil {
+			return nil, ActionReadOut{}, &mcptool.ToolError{
+				Code:       mcptool.CodeUnavailable,
+				RetryAfter: mcptool.UnavailableRetryAfter,
+				Hint: "the store's answer could not be read; retry once, " +
+					"then try again later"}
+		}
+		return nil, ActionReadOut{Action: res.Action,
+			Result: mcptool.MarkUntrusted(resultSource, string(result))}, nil
 	}
 }
 
@@ -337,7 +406,7 @@ func (h *handlers) runAction(
 		res, err := h.deps.Django.RunStaffAction(ctx, t.Domain, lang,
 			staff.Bearer, a.Name, in)
 		if err != nil {
-			return nil, ActionOut{}, h.actionErr(ctx, cache, err)
+			return nil, ActionOut{}, h.actionErr(ctx, cache, err, false)
 		}
 		if res.State != django.ActionStateApplied {
 			return nil, ActionOut{}, &mcptool.ToolError{
@@ -378,14 +447,19 @@ var outcomeUnknown = &mcptool.ToolError{Code: mcptool.CodeOutcomeUnknown,
 // actionErr is upstreamErr for an action: Django's own code for a
 // refusal the agent may explain (a scope not granted, a role without the
 // permission, an action gone, arguments refused, a conflict), with its
-// detail and what to do next. Only a 4xx is a refusal: any other failure
-// after the run was sent (no answer, a 5xx, an answer that could not be
-// read) leaves its outcome unknown, never "retry".
+// detail and what to do next. Only a 4xx is a refusal: for a write, any
+// other failure after the run was sent (no answer, a 5xx, an answer that
+// could not be read) leaves its outcome unknown, never "retry"; for a
+// read, nothing changed, so it falls through to upstreamErr's ordinary
+// unavailable error.
 func (h *handlers) actionErr(
-	ctx context.Context, cache *actionCache, err error,
+	ctx context.Context, cache *actionCache, err error, readOnly bool,
 ) error {
 	apiErr, ok := errors.AsType[*django.APIError](err)
 	if !ok || apiErr.Status >= http.StatusInternalServerError {
+		if readOnly {
+			return h.upstreamErr(ctx, err, actionNotFound)
+		}
 		return outcomeUnknown
 	}
 	if apiErr.Code == "" {

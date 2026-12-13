@@ -1,0 +1,17 @@
+{
+  "action": "list_posts",
+  "result": {
+    "count": 1,
+    "results": [
+      {
+        "id": 7,
+        "slug": "autumn-roast",
+        "title": "Autumn roast",
+        "state": "draft",
+        "category": 2,
+        "publishedAt": null,
+        "updatedAt": "2026-12-12T10:15:00Z"
+      }
+    ]
+  }
+}

@@ -29,12 +29,17 @@ var testScopes = []string{
 }
 
 // actionScope is a write scope no gateway tool needs, as a new area's
-// is: its actions come from Django's catalogue alone.
-const actionScope = "admin:test:write"
+// is: its actions come from Django's catalogue alone. readActionScope is
+// a registry read scope.
+const (
+	actionScope     = "admin:test:write"
+	readActionScope = "admin:blog:read"
+)
 
 // resourceScopes are the scopes /mcp/admin names: the gateway's own and
-// a scope none of its tools needs.
-var resourceScopes = append(append([]string{}, testScopes...), actionScope)
+// scopes none of its own tools need.
+var resourceScopes = append(append([]string{}, testScopes...),
+	actionScope, readActionScope)
 
 // issuerScopes are what the tests' staff issuer publishes: resourceScopes
 // and offline_access, which a resource never names.
@@ -240,12 +245,19 @@ func toolNamed(
 func alertLevelDjango(t *testing.T) *actionsDjango {
 	t.Helper()
 	return &actionsDjango{
-		granted:   []string{ScopeCatalog, actionScope},
+		granted:   []string{ScopeCatalog, actionScope, readActionScope},
 		catalogue: recordedFixture(t, "staff_actions.json"),
 		version:   "73e657ef04d70b4f",
 		runStatus: http.StatusOK,
 		runBody:   recordedFixture(t, "staff_action_applied.json"),
 	}
+}
+
+func listPostsDjango(t *testing.T) *actionsDjango {
+	t.Helper()
+	f := alertLevelDjango(t)
+	f.runBody = recordedFixture(t, "staff_action_read.json")
+	return f
 }
 
 // Each action of the catalogue is a tool: its name, Django's title and
@@ -296,17 +308,20 @@ func TestTheStoresActionsAreListedAsTools(t *testing.T) {
 // catalogue whose action lacks a hint is not read at all: a hint read as
 // false where none was sent would say the action destroys nothing.
 func TestAnActionsHintsAreDjangos(t *testing.T) {
-	entry := func(name string, destructive, idempotent bool) map[string]any {
+	entry := func(
+		name string, destructive, idempotent, readOnly bool,
+	) map[string]any {
 		return map[string]any{"name": name, "title": name,
 			"description": name, "tier": django.ActionTierA,
 			"scope": actionScope, "destructiveHint": destructive,
-			"idempotentHint": idempotent,
-			"inputSchema":    map[string]any{"type": "object"}}
+			"idempotentHint": idempotent, "readOnlyHint": readOnly,
+			"inputSchema": map[string]any{"type": "object"}}
 	}
 	cat, err := json.Marshal(map[string]any{"version": "v3",
 		"actions": []any{
-			entry("tag_product", false, false),
-			entry("rename_tag", true, true),
+			entry("tag_product", false, false, false),
+			entry("rename_tag", true, true, false),
+			entry("find_tags", false, true, true),
 		}})
 	require.NoError(t, err)
 	f := alertLevelDjango(t)
@@ -315,27 +330,38 @@ func TestAnActionsHintsAreDjangos(t *testing.T) {
 
 	adds := toolNamed(t, session, "tag_product")
 	require.NotNil(t, adds)
+	assert.False(t, adds.Annotations.ReadOnlyHint)
 	assert.Equal(t, new(false), adds.Annotations.DestructiveHint)
 	assert.False(t, adds.Annotations.IdempotentHint)
 	assert.Equal(t, new(false), adds.Annotations.OpenWorldHint)
 	changes := toolNamed(t, session, "rename_tag")
 	require.NotNil(t, changes)
+	assert.False(t, changes.Annotations.ReadOnlyHint)
 	assert.Equal(t, new(true), changes.Annotations.DestructiveHint)
 	assert.True(t, changes.Annotations.IdempotentHint)
+	reads := toolNamed(t, session, "find_tags")
+	require.NotNil(t, reads)
+	assert.True(t, reads.Annotations.ReadOnlyHint)
+	assert.Nil(t, reads.Annotations.DestructiveHint,
+		"destructiveHint is omitted for a read-only tool")
+	assert.True(t, reads.Annotations.IdempotentHint)
+	assert.Equal(t, new(false), reads.Annotations.OpenWorldHint)
 
-	unstated := entry("unstated", false, false)
-	delete(unstated, "destructiveHint")
-	cat, err = json.Marshal(map[string]any{"version": "v4",
-		"actions": []any{unstated}})
-	require.NoError(t, err)
-	g := alertLevelDjango(t)
-	g.catalogue = cat
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, Path,
-		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	req.Header.Set("Authorization", "Bearer "+goodToken)
-	stack(g.serve(t), acme()).ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	for _, missing := range []string{"destructiveHint", "readOnlyHint"} {
+		unstated := entry("unstated", false, false, false)
+		delete(unstated, missing)
+		cat, err = json.Marshal(map[string]any{"version": "v4",
+			"actions": []any{unstated}})
+		require.NoError(t, err)
+		g := alertLevelDjango(t)
+		g.catalogue = cat
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, Path,
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		req.Header.Set("Authorization", "Bearer "+goodToken)
+		stack(g.serve(t), acme()).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, missing)
+	}
 }
 
 // Two people on one pod: the set read for a token that holds the
@@ -387,7 +413,8 @@ func TestACatalogueEntryThisServerCannotServeIsNotListed(t *testing.T) {
 		return map[string]any{"name": name, "title": name,
 			"description": name, "tier": tier, "scope": actionScope,
 			"destructiveHint": true, "idempotentHint": false,
-			"inputSchema": map[string]any{"type": schemaType}}
+			"readOnlyHint": false,
+			"inputSchema":  map[string]any{"type": schemaType}}
 	}
 	cat, err := json.Marshal(map[string]any{"version": "v2",
 		"actions": []any{
@@ -824,4 +851,152 @@ func TestAnActionsScopeTheRoleDoesNotOpenIsRefusedFirst(t *testing.T) {
 	require.True(t, res.IsError)
 	assert.Equal(t, mcptool.CodeNotAllowed, toolError(t, res).Code)
 	assert.Empty(t, runsOf(f))
+}
+
+// A read action sends its arguments to Django's read route and answers
+// with the action and the untrusted result, carrying no change record or
+// state; a write action never calls the read route.
+func TestAReadActionRunsOnTheReadRouteWithItsArguments(t *testing.T) {
+	f := listPostsDjango(t)
+	session := adminSession(t, f.serve(t))
+
+	tool := toolNamed(t, session, "list_posts")
+	require.NotNil(t, tool)
+	require.NotNil(t, tool.Annotations)
+	assert.True(t, tool.Annotations.ReadOnlyHint)
+	assert.Nil(t, tool.Annotations.DestructiveHint)
+	assert.True(t, tool.Annotations.IdempotentHint)
+	assert.Equal(t, new(false), tool.Annotations.OpenWorldHint)
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "list_posts",
+		Arguments: map[string]any{
+			"state": "draft", "search": "autumn", "limit": 10, "offset": 0,
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+
+	runs, paths := f.sent()
+	require.Equal(t, []string{actionsPath + "/list_posts/read"}, paths)
+	assert.JSONEq(t, `{"state":"draft","search":"autumn","limit":10,"offset":0}`,
+		runs[0])
+
+	var rawMap map[string]any
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &rawMap))
+	assert.NotContains(t, rawMap, "state")
+	assert.NotContains(t, rawMap, "change")
+
+	var out ActionReadOut
+	require.NoError(t, json.Unmarshal(raw, &out))
+	assert.Equal(t, "list_posts", out.Action)
+	require.NotNil(t, out.Result)
+	assert.True(t, out.Result.Untrusted, "the store's data, marked")
+	assert.Equal(t, "store", out.Result.Source)
+	assert.JSONEq(t, `{"count":1,"results":[{"id":7,"slug":"autumn-roast",`+
+		`"title":"Autumn roast","state":"draft","category":2,`+
+		`"publishedAt":null,"updatedAt":"2026-12-12T10:15:00Z"}]}`,
+		out.Result.Text)
+}
+
+// Django's refusals of a read action map exactly as for a write: 400
+// with fields as untrusted problems, 403 scope_not_granted, 403
+// permission_denied, and 404 unknown_action (which drops the cached
+// catalogue).
+func TestDjangosRefusalsOfAReadActionArePassedOn(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, code, hint string
+		status                    int
+		problems                  []string
+	}{
+		{name: "invalid", fixture: "staff_action_invalid.json",
+			status: http.StatusBadRequest, code: "invalid",
+			hint: "correct the arguments",
+			problems: []string{"invalid /alertWindow/startsAt",
+				"min_value /level", "required /product"}},
+		{name: "scope not granted",
+			fixture: "staff_action_scope_not_granted.json",
+			status:  http.StatusForbidden, code: "scope_not_granted",
+			hint: "connect the store again"},
+		{name: "role", fixture: "staff_action_permission_denied.json",
+			status: http.StatusForbidden, code: "permission_denied",
+			hint: "role"},
+		{name: "unknown", fixture: "staff_action_unknown.json",
+			status: http.StatusNotFound, code: "unknown_action",
+			hint: "list the tools again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := listPostsDjango(t)
+			f.runStatus, f.runBody = tc.status, recordedFixture(t, tc.fixture)
+			session := adminSession(t, f.serve(t))
+
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+				Name:      "list_posts",
+				Arguments: map[string]any{"state": "draft"},
+			})
+			require.NoError(t, err)
+			require.True(t, res.IsError)
+			e := toolError(t, res)
+			assert.Equal(t, tc.code, e.Code)
+			assert.NotEmpty(t, e.Detail)
+			assert.Contains(t, e.Hint, tc.hint)
+			var problems []string
+			for _, p := range e.Problems {
+				problems = append(problems, p.Code+" "+p.Path)
+				require.NotNil(t, p.Detail)
+				assert.True(t, p.Detail.Untrusted)
+			}
+			assert.Equal(t, tc.problems, problems)
+			_, paths := f.sent()
+			assert.Equal(t, []string{actionsPath + "/list_posts/read"}, paths)
+		})
+	}
+}
+
+// A read action changes nothing, so a lost answer (timeout, connection
+// reset, 5xx or unreadable 200) is unavailable with retryAfter, never
+// outcome_unknown.
+func TestAReadActionWhoseAnswerWasLostIsUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		answer  func(http.ResponseWriter)
+	}{
+		{name: "timeout", timeout: 200 * time.Millisecond,
+			answer: func(http.ResponseWriter) { time.Sleep(time.Second) }},
+		{name: "connection reset", answer: func(w http.ResponseWriter) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}},
+		{name: "5xx", answer: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusBadGateway)
+		}},
+		{name: "a 200 that cannot be read", answer: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"action":`))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := listPostsDjango(t)
+			f.timeout, f.runAnswer = tc.timeout, tc.answer
+			session := adminSession(t, f.serve(t))
+
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+				Name:      "list_posts",
+				Arguments: map[string]any{"state": "draft"},
+			})
+			require.NoError(t, err)
+			require.True(t, res.IsError)
+			e := toolError(t, res)
+			assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+			assert.NotEqual(t, mcptool.CodeOutcomeUnknown, e.Code)
+			assert.Equal(t, mcptool.UnavailableRetryAfter, e.RetryAfter)
+			assert.Contains(t, e.Hint, "retry")
+			_, paths := f.sent()
+			assert.Equal(t, []string{actionsPath + "/list_posts/read"}, paths)
+		})
+	}
 }

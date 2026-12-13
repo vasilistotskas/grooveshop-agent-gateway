@@ -218,6 +218,15 @@ var djangoContract = []contractCall{
 		},
 	},
 	{
+		fn: "ReadStaffAction", method: http.MethodPost,
+		path: "/agent/staff/actions/{name}/read", status: http.StatusOK,
+		body: reflect.TypeFor[StaffActionArgs](),
+		out:  reflect.TypeFor[StaffActionRead](),
+		names: map[string]string{
+			"StaffActionRead": "StaffActionReadResult",
+		},
+	},
+	{
 		fn: "StaffMessages", method: http.MethodGet,
 		path: "/agent/staff/messages", status: http.StatusOK,
 		query: []contractParam{{"limit", false}},

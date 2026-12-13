@@ -9,6 +9,7 @@
       "scope": "admin:test:write",
       "destructiveHint": true,
       "idempotentHint": true,
+      "readOnlyHint": false,
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -55,6 +56,50 @@
               "reasonCode",
               "startsAt"
             ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    {
+      "name": "list_posts",
+      "title": "List blog posts",
+      "description": "Lists the store's blog posts, most recently changed first, with their state (draft, scheduled or published). Use it to find a draft to continue before creating another. Read a post's texts with get_post.",
+      "tier": "a",
+      "scope": "admin:blog:read",
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "readOnlyHint": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "draft",
+              "scheduled",
+              "published"
+            ],
+            "type": "string",
+            "description": "Only posts in this state."
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Only posts whose title or address contains this text."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 100,
+            "description": "How many posts to return."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000,
+            "default": 0,
+            "description": "How many posts to skip, to read the next page."
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema"
