@@ -1,6 +1,11 @@
 package builderassistant
 
-import "github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
+)
 
 // The codes the editor reads off a refusal before the stream and off an
 // error event in it (.claude/rules/builder-assistant-sse.md).
@@ -16,6 +21,13 @@ const (
 	codeTurnTimeout          = "turn_timeout"
 	codeShuttingDown         = "shutting_down"
 	codeTurnFailed           = "turn_failed"
+	// codeReferenceRejected refuses a plan request whose reference breaks
+	// a cap (400, before the stream); codeReferenceUnreadable is the
+	// store's model not taking its images and codePlanInvalid a plan the
+	// model could not make valid (both in the stream).
+	codeReferenceRejected   = "reference_rejected"
+	codeReferenceUnreadable = "reference_unreadable"
+	codePlanInvalid         = "plan_invalid"
 )
 
 // Words the assistant says outside the model's own, by key: a code, or
@@ -49,7 +61,26 @@ var messages = map[string]map[string]string{
 			"με πιο απλό αίτημα.",
 		codeShuttingDown: "Ο βοηθός επανεκκινείται. Δοκίμασε ξανά.",
 		codeTurnFailed:   "Κάτι πήγε στραβά. Δοκίμασε ξανά.",
-		msgRefusal:       "Δεν μπορώ να βοηθήσω με αυτό το αίτημα.",
+		codeReferenceUnreadable: "Το μοντέλο AI του καταστήματος (%s) " +
+			"δεν δέχτηκε τις εικόνες της αναφοράς. Διάλεξε ένα μοντέλο " +
+			"που διαβάζει εικόνες στις ρυθμίσεις AI του καταστήματος.",
+		codePlanInvalid: "Ο βοηθός δεν κατάφερε να φτιάξει έγκυρο " +
+			"πλάνο από την αναφορά. Δοκίμασε ξανά ή με πιο καθαρή αναφορά.",
+		refNothing:      "Η αναφορά δεν έχει ούτε εικόνα ούτε αρχείο HTML.",
+		refTooManyImgs:  "Η αναφορά έχει πολλές εικόνες: το πολύ %d.",
+		refImageEncoded: "Μια εικόνα της αναφοράς δεν είναι έγκυρη.",
+		refImageFormat:  "Οι εικόνες της αναφοράς πρέπει να είναι PNG ή JPEG.",
+		refImageBytes: "Μια εικόνα της αναφοράς είναι πολύ μεγάλη: το πολύ " +
+			"%d byte.",
+		refImageEdge: "Μια εικόνα της αναφοράς είναι πολύ μεγάλη: το πολύ " +
+			"%d pixel σε πλάτος και ύψος.",
+		refImageBroken: "Μια εικόνα της αναφοράς δεν διαβάζεται.",
+		refImageJPEGKind: "Οι εικόνες JPEG της αναφοράς πρέπει να είναι " +
+			"απλές (όχι progressive): αποθήκευσέ τες ως PNG.",
+		refHTMLBytes: "Το αρχείο HTML της αναφοράς είναι πολύ μεγάλο: το " +
+			"πολύ %d byte.",
+		refHTMLBroken: "Το αρχείο HTML της αναφοράς δεν διαβάζεται.",
+		msgRefusal:    "Δεν μπορώ να βοηθήσω με αυτό το αίτημα.",
 		msgIncomplete: "Χρειάστηκα περισσότερα βήματα από όσα " +
 			"επιτρέπονται. Δοκίμασε ένα πιο απλό αίτημα.",
 	},
@@ -71,7 +102,26 @@ var messages = map[string]map[string]string{
 			"simpler request.",
 		codeShuttingDown: "The assistant is restarting. Try again.",
 		codeTurnFailed:   "Something went wrong. Try again.",
-		msgRefusal:       "I can't help with that request.",
+		codeReferenceUnreadable: "The store's AI model (%s) did not take " +
+			"the reference's images. Pick a model that reads images in the " +
+			"store's AI settings.",
+		codePlanInvalid: "The assistant could not make a valid plan from " +
+			"the reference. Try again, or with a clearer reference.",
+		refNothing:      "The reference holds neither an image nor an HTML file.",
+		refTooManyImgs:  "The reference has too many images: at most %d.",
+		refImageEncoded: "An image of the reference is not valid.",
+		refImageFormat:  "The reference's images must be PNG or JPEG.",
+		refImageBytes: "An image of the reference is too large: at most " +
+			"%d bytes.",
+		refImageEdge: "An image of the reference is too large: at most %d " +
+			"pixels wide and tall.",
+		refImageBroken: "An image of the reference cannot be read.",
+		refImageJPEGKind: "The reference's JPEG images must be baseline, " +
+			"not progressive: save them as PNG.",
+		refHTMLBytes: "The reference's HTML file is too large: at most %d " +
+			"bytes.",
+		refHTMLBroken: "The reference's HTML file cannot be read.",
+		msgRefusal:    "I can't help with that request.",
 		msgIncomplete: "That took more steps than I'm allowed. Try a " +
 			"simpler request.",
 	},
@@ -83,4 +133,14 @@ func messageFor(locale, key string) string {
 		return msg
 	}
 	return messages["en"][key]
+}
+
+// referenceMessage is why a reference was refused, in locale's language,
+// naming the cap it passed.
+func referenceMessage(locale string, err *referenceError) string {
+	msg := messageFor(locale, err.reason)
+	if strings.Contains(msg, "%d") {
+		return fmt.Sprintf(msg, err.limit)
+	}
+	return msg
 }

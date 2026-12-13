@@ -23,7 +23,7 @@ cluster-only internal endpoints and the operational routes:
 | `/acp/*` | ACP agentic checkout REST (spec 2026-04-17) |
 | `/feeds/*` | Product feeds: google.xml, meta.xml, tiktok.xml, acp.json |
 | `POST /chat` | First-party shopping chatbot (SSE; OpenAI-compatible protocol via `internal/ai` — provider, model, API key and reasoning effort per store from Django's `tenant/resolve`) |
-| `POST /builder/assistant` | The page editor's AI assistant (SSE, `internal/builderassistant`), called in the cluster by the storefront's server only (no public route): `/mcp/admin`'s page tools on a copy of the edited page, verified with the editor's `StaffBearer` session; streams proposals, never writes to Django |
+| `POST /builder/assistant` | The page editor's AI assistant (SSE, `internal/builderassistant`), called in the cluster by the storefront's server only (no public route): `/mcp/admin`'s page tools on a copy of the edited page, verified with the editor's `StaffBearer` session; streams proposals, never writes to Django; its `plan` mode, `POST /builder/assistant/plan`, reads a person's screenshots and one HTML file into a checked page plan |
 | `/internal/*` | Cluster-only, shared-secret header: Django's order events, sent by its outbox (`POST /internal/events/order-status`) and feed invalidation (`POST /internal/feeds/invalidate`) |
 | `GET /healthz`, `GET /readyz` | Liveness / readiness (readiness gates on Redis and the startup check of the signing keys; Django is reported, never gating) |
 | `GET /metrics` | Prometheus metrics (registry from `internal/obs`) |
@@ -107,7 +107,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/mcpsrv` | `/mcp`: commerce, UCP and account tools, discovery, the Server Card, the platform signature check; the chat's server | `mcp-tools.md`, `store-features.md`, `ucp.md`, `checkout.md` |
 | `internal/adminmcp` | `/mcp/admin`, the store's own team (reads, page-builder draft writes, never publishes, and the store's own actions from Django's catalogue); the same page tools on a turn's copy for the editor's assistant (`Editor`) | `adminmcp.md` |
 | `internal/ai` | Shared OpenAI-compatible model client, per-store monthly AI token budget (`Budget`, cached in Redis and backed by Django `/tenant/ai-usage`) and the Redis turn quota of each AI surface (`Quota`); calls each store's own provider, model and API key from `TenantConfig.AIProfile` | `chat-sse-contract.md` |
-| `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), a provider failure's reading (`Describe`) and the usage report (`Reporter`) | `chat-sse-contract.md` |
+| `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), one streamed call with no loop (`Once`, the editor's plan mode), a provider failure's reading (`Describe`) and the usage report (`Reporter`) | `chat-sse-contract.md` |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
 | `internal/builderassistant` | `/builder/assistant`, the page editor's AI assistant (SSE) | `builder-assistant-sse.md`, `adminmcp.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |

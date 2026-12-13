@@ -5,7 +5,11 @@ package integration
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"os"
 	"strings"
@@ -89,8 +93,12 @@ func postAssistant(
 	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
+	path := builderassistant.Path
+	if body["mode"] == "plan" {
+		path = builderassistant.PlanPath
+	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		gwURL+builderassistant.Path, bytes.NewReader(raw))
+		gwURL+path, bytes.NewReader(raw))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "StaffBearer editor-session")
@@ -187,4 +195,97 @@ func TestBuilderAssistantTurnEndToEnd(t *testing.T) {
 	require.NoError(t, json.NewDecoder(refused.Body).Decode(&refusal))
 	assert.Equal(t, "rate_limited", refusal["code"])
 	assert.EqualValues(t, 2, fake.calls.Load(), "no model call once spent")
+}
+
+func referenceTune(c *config.Config) {
+	assistantTune(c)
+	c.BuilderReferenceMaxImages = 2
+	c.BuilderReferenceMaxImageBytes = 1 << 20
+	c.BuilderReferenceMaxImageEdge = 256
+	c.BuilderReferenceJPEGQuality = 80
+	c.BuilderReferenceMaxHTMLBytes = 64 << 10
+	c.BuilderReferenceMaxOutlineChars = 2000
+	c.BuilderReferenceMaxBodyBytes = 8 << 20
+	c.BuilderReferencePlanMaxTokens = 2048
+	c.BuilderReferencePlanMaxItems = 6
+	c.BuilderReferencePlanMaxFieldChars = 200
+	c.BuilderReferenceMaxConcurrent = 1
+	c.BuilderReferenceBuildMaxIterations = 8
+	c.BuilderReferenceBuildTurnTimeout = time.Minute
+}
+
+// Through the real mux and tenant middleware: a plan turn takes a real PNG
+// and an HTML file in a body past the ordinary cap, sends the model the
+// image as JPEG and the outline, streams the plan it proposed, and reaches
+// the store for nothing but reads.
+func TestBuilderAssistantPlanTurnEndToEnd(t *testing.T) {
+	var doc django.BuilderDocumentDetail
+	raw, err := os.ReadFile(fixturePath("builder_document.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &doc))
+
+	img := image.NewRGBA(image.Rect(0, 0, 200, 120))
+	for y := range 120 {
+		for x := range 200 {
+			img.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 90, A: 255})
+		}
+	}
+	var encoded bytes.Buffer
+	require.NoError(t, png.Encode(&encoded, img))
+	plan, err := json.Marshal(map[string]any{
+		"sections": []map[string]any{{
+			"type": "hero_banner", "intent": "The opening banner",
+			"textsSeen": []string{"Summer sale"}, "layoutNotes": "Full width"}},
+		"unmatched": []map[string]any{},
+	})
+	require.NoError(t, err)
+	fake := &fakeChatAPI{scripts: []string{
+		toolUseTurnSSE("propose_page_plan", string(plan))}}
+	dj := &assistantDjango{}
+	gw, _ := newChatGateway(t, fake, dj.handler(t), quietLogger(), referenceTune)
+
+	// The ordinary cap is 1 MiB; this body is past it.
+	html := "<h1>Summer sale</h1><p>" + strings.Repeat("Free delivery. ", 100) + "</p>"
+	body := map[string]any{
+		"documentKey": "page:about",
+		"mode":        "plan",
+		"message":     "Build my page from this design.",
+		"locale":      "en",
+		"references": map[string]any{
+			"images": []map[string]string{{"mediaType": "image/png",
+				"data": base64.StdEncoding.EncodeToString(encoded.Bytes())}},
+			"html": html,
+		},
+	}
+	resp, events := postAssistant(t, gw.URL, body)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var got []string
+	for _, e := range events {
+		got = append(got, e.name)
+	}
+	assert.Equal(t, []string{"tool", "tool", "plan", "done"}, got)
+	sections, ok := events[2].data["sections"].([]any)
+	require.True(t, ok)
+	assert.Len(t, sections, 1)
+
+	require.EqualValues(t, 1, fake.calls.Load())
+	sent := string(*fake.lastBody.Load())
+	assert.Contains(t, sent, "data:image/jpeg;base64,")
+	assert.NotContains(t, sent, "data:image/png")
+	assert.Contains(t, sent, "Summer sale")
+	for _, call := range dj.seen() {
+		assert.NotContains(t, call, "brand-guide")
+		if !strings.HasPrefix(call, "GET ") {
+			assert.Equal(t, "POST /api/v1/tenant/ai-usage", call,
+				"the turn reaches no other write route")
+		}
+	}
+
+	// Any other request is held to the ordinary cap.
+	body["mode"] = "change"
+	body["references"] = nil
+	body["document"] = map[string]any{"draft": doc.Draft, "i18n": doc.I18n}
+	body["message"] = strings.Repeat("a", 1<<20+1)
+	refused, _ := postAssistant(t, gw.URL, body)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode)
 }

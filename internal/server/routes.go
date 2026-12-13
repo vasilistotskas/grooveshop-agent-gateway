@@ -258,6 +258,8 @@ func New(d Deps) http.Handler {
 		aiBudget, d.Log, d.Metrics, d.AIOpts...)
 	mux.Handle("POST "+builderassistant.Path,
 		tenantSecretsMW(assistant.Handler()))
+	mux.Handle("POST "+builderassistant.PlanPath,
+		tenantSecretsMW(assistant.PlanHandler()))
 
 	limiter := httpmw.NewRateLimiter(
 		d.Cfg.RateLimitPerMin, d.Cfg.RateLimitBurst, d.Metrics,
@@ -367,7 +369,8 @@ func exceptInCluster(
 	limited := mw(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/internal/") ||
-			r.URL.Path == builderassistant.Path {
+			r.URL.Path == builderassistant.Path ||
+			r.URL.Path == builderassistant.PlanPath {
 			next.ServeHTTP(w, r)
 			return
 		}

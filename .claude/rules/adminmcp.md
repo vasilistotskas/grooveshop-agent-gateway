@@ -310,6 +310,9 @@ Loads when working on the staff server. It must not import
   Django write route (`TestNoEditorToolReachesADjangoWriteRoute`,
   `TestTheEditorWritesOnlyInsideTheSelection`). A 404 there is not
   checked against `/agent/staff/me`: the editor has no access switch.
+  `Editor.SectionTypes` answers the assistant's plan mode (and the check of
+  a confirmed plan) the top-level section types the turn's document may
+  hold, with each block's `purpose`, and the store's limit on sections.
 
 ## How to add a staff tool
 

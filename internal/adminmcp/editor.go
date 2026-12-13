@@ -54,6 +54,7 @@ var (
 // what differs per turn rides the turn's context (WithEditorTurn).
 type Editor struct {
 	change, ideas *mcp.Server
+	h             *handlers
 }
 
 // NewEditor builds the assistant's servers. d.Django serves the builder
@@ -86,7 +87,7 @@ func NewEditor(d Deps) *Editor {
 			"is refused with its problems under /ideas/<n>, and nothing is " +
 			"offered until every idea is valid. Nothing is saved.",
 	}, h.offerIdeas)
-	return &Editor{change: change, ideas: ideas}
+	return &Editor{change: change, ideas: ideas, h: h}
 }
 
 func newEditorServer(d Deps) *mcp.Server {
@@ -96,6 +97,37 @@ func newEditorServer(d Deps) *mcp.Server {
 	}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
+}
+
+// SectionType is a block type a document may hold as a top-level section,
+// with what the storefront says it looks like and when to use it (empty
+// when the catalogue carries none).
+type SectionType struct {
+	Type    string
+	Purpose string
+}
+
+// SectionTypes are the top-level section types the turn's document may
+// hold, in the catalogue's order, and the most sections the store lets one
+// document hold. A failure is the store's, as the Django client reports it
+// (errors.Is django.ErrUnauthorized, django.ErrForbidden and the like).
+func (e *Editor) SectionTypes(
+	ctx context.Context, t *tenant.Tenant, turn *EditorTurn,
+) ([]SectionType, int, error) {
+	ctx = WithEditorTurn(ctx, turn)
+	p := e.h.surface.pages(ctx, t, django.Language(ctx, t.TenantConfig), nil)
+	cat, err := e.h.catalogue(ctx, t, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	var types []SectionType
+	for _, b := range cat.blocks {
+		if !b.Deprecated && slices.Contains(b.Kinds, "section") &&
+			placementAllowed(b.Groups, b.Templates, turn.key) {
+			types = append(types, SectionType{Type: b.Type, Purpose: b.Purpose})
+		}
+	}
+	return types, childLimit(cat, nil), nil
 }
 
 // Server is the server of mode (EditorChange or EditorIdeas).

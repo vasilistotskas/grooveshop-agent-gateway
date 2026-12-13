@@ -27,7 +27,7 @@ behind basic auth).
 | `/acp/*` | ACP agentic checkout REST, enabled per store |
 | `/feeds/*` | Product feeds: `google.xml`, `meta.xml`, `tiktok.xml`, `acp.json` |
 | `POST /chat` | Backend of the storefront's shopping chatbot (server-sent events): an OpenAI-compatible model looping over the same commerce tools |
-| `POST /builder/assistant` | The page editor's AI assistant (server-sent events), called in the cluster by the storefront's server for a person signed in to the editor: the model runs `/mcp/admin`'s page tools on a copy of the edited page and streams the proposed changes; the person keeps them in the editor |
+| `POST /builder/assistant` | The page editor's AI assistant (server-sent events), called in the cluster by the storefront's server for a person signed in to the editor: the model runs `/mcp/admin`'s page tools on a copy of the edited page and streams the proposed changes; the person keeps them in the editor. Its `plan` mode, `POST /builder/assistant/plan`, reads a person's screenshots and one HTML file into a checked page plan, which a later turn builds |
 | `/internal/*` | Cluster-only, shared secret: Django's order events, sent by its outbox (delivered to agents as signed UCP order webhooks within the call) and feed invalidation |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Liveness, readiness (gated on Redis and the signing keys' startup check, never on Django) and Prometheus metrics |
 

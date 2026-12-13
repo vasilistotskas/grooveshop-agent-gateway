@@ -31,6 +31,29 @@ type assistantRequest struct {
 	History []historyMessage `json:"history"`
 	// Locale is the editor's language, for the assistant's own words.
 	Locale string `json:"locale"`
+	// References is what plan mode reads: images and one HTML file.
+	References *references `json:"references"`
+	// Plan is the plan the person confirmed, which a change turn builds
+	// from. Later turns carry it; the reference never.
+	Plan *pagePlan `json:"plan"`
+}
+
+// references are what a person gives plan mode to read: screenshots (a tall
+// page cut into tiles, top to bottom) and at most one HTML file.
+type references struct {
+	Images []referenceImage `json:"images"`
+	// HTML is the file's text.
+	HTML string `json:"html"`
+	// TextsAreMine: the person says the reference's texts are theirs to
+	// copy; otherwise the page gets new texts.
+	TextsAreMine bool `json:"textsAreMine"`
+}
+
+// referenceImage is one image: its media type and its base64 (standard
+// alphabet, padded) bytes.
+type referenceImage struct {
+	MediaType string `json:"mediaType"`
+	Data      string `json:"data"`
 }
 
 type assistantDocument struct {
@@ -51,16 +74,28 @@ const (
 // errBadRequest is a body this endpoint refuses (400 bad_request).
 var errBadRequest = errors.New("builderassistant: bad request")
 
-// decodeRequest reads one JSON object of known fields, at most maxBytes,
-// and checks it: every field the turn needs present, mode change or ideas
-// (ideas with a node), at most maxHistory earlier messages, each a
-// user's or the assistant's with text, and a locale that is a language
-// tag.
+// requestLimits are what a request may be: its body, its history, and which
+// route it came by. The plan route's requests carry a reference and no
+// document, and every other request the reverse, so the body cap each is
+// held to is known before a byte is read.
+type requestLimits struct {
+	maxBytes, maxHistory int
+	plan                 bool
+}
+
+// decodeRequest reads one JSON object of known fields, at most
+// lim.maxBytes, and checks it. On the plan route: mode plan, a reference,
+// no document, node, history or plan. Otherwise: every field the turn
+// needs present, mode change or ideas (ideas with a node), no reference,
+// at most lim.maxHistory earlier messages, each a user's or the
+// assistant's with text, and a locale that is a language tag. What the
+// reference and the plan may hold is checked later, where their limits are
+// known.
 func decodeRequest(
-	w http.ResponseWriter, r *http.Request, maxBytes, maxHistory int,
+	w http.ResponseWriter, r *http.Request, lim requestLimits,
 ) (assistantRequest, error) {
 	var req assistantRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(maxBytes)))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(lim.maxBytes)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		return req, fmt.Errorf("%w: %w", errBadRequest, err)
@@ -73,22 +108,39 @@ func decodeRequest(
 	if req.DocumentKey == "" {
 		problems = append(problems, "documentKey")
 	}
-	if req.Document == nil || isNull(req.Document.Draft) {
+	if lim.plan {
+		// A plan is made for the page, not from it: no working copy rides
+		// in the body.
+		if req.Document != nil {
+			problems = append(problems, "document")
+		}
+	} else if req.Document == nil || isNull(req.Document.Draft) {
 		problems = append(problems, "document.draft")
 	}
 	if req.NodeID != nil && *req.NodeID == "" {
 		problems = append(problems, "nodeId")
 	}
 	switch {
+	case lim.plan:
+		if req.Mode != modePlan || req.NodeID != nil || req.References == nil ||
+			len(req.History) > 0 || req.Plan != nil {
+			problems = append(problems, "mode")
+		}
 	case req.Mode == adminmcp.EditorChange:
 	case req.Mode == adminmcp.EditorIdeas && req.NodeID != nil:
 	default:
 		problems = append(problems, "mode")
 	}
+	if !lim.plan && req.References != nil {
+		problems = append(problems, "references")
+	}
+	if req.Plan != nil && req.Mode != adminmcp.EditorChange {
+		problems = append(problems, "plan")
+	}
 	if req.Message == "" {
 		problems = append(problems, "message")
 	}
-	if len(req.History) > maxHistory {
+	if len(req.History) > lim.maxHistory {
 		problems = append(problems, "history")
 	}
 	for _, m := range req.History {

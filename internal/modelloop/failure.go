@@ -28,6 +28,10 @@ type Failure struct {
 	// then its wait in whole seconds, 0 when it named none.
 	Throttled  bool
 	RetryAfter int
+	// Status is the provider's HTTP status (inside its stream, the error's
+	// code when that is a number); 0 when it is not a provider error or
+	// named none.
+	Status int
 	// Attrs are what the turn's error line carries: the error, and what
 	// the provider answered. The request a provider error carries is
 	// there as its method, URL and headers, credentials redacted, and as
@@ -65,6 +69,7 @@ func Describe(err error) Failure {
 		return f
 	}
 	f.Provider = true
+	f.Status = perr.status
 	f.Attrs = append(f.Attrs, slog.String("upstream_response",
 		text.Ellipsize(perr.body, 2048)))
 	if perr.status != 0 {

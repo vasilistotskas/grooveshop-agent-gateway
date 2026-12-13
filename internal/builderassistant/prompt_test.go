@@ -21,7 +21,7 @@ func promptFor(
 	turn, err := adminmcp.NewEditorTurn("page:about", doc.Draft, doc.I18n,
 		node, django.StaffBearer("s"), "owner")
 	require.NoError(t, err)
-	return systemPrompt(acme(), turn, mode, locale, guide)
+	return systemPrompt(acme(), turn, mode, locale, guide, nil)
 }
 
 // The prompt names the page, the selection, the rules every turn keeps and
@@ -183,7 +183,7 @@ func TestTheReviewToolFollowsTheStoresReviewsFeature(t *testing.T) {
 	store := acme()
 	store.Features.ProductReviews = true
 
-	p := systemPrompt(store, turn, adminmcp.EditorChange, "el", nil)
+	p := systemPrompt(store, turn, adminmcp.EditorChange, "el", nil, nil)
 	assert.Contains(t, p, "Facts about the store's products, posts and pages, "+
 		"and what customers say, come from search_store and review_summary: "+
 		"never invent them.")

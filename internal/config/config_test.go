@@ -138,6 +138,27 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 20, cfg.BuilderAssistantMaxHistory)
 	assert.Equal(t, 120, cfg.BuilderAssistantStoreTurnsPerHour)
 	assert.Equal(t, 100, cfg.BuilderAssistantStaffTurnsPerDay)
+	assert.Equal(t, 3, cfg.BuilderReferenceMaxImages)
+	assert.Equal(t, 3<<20, cfg.BuilderReferenceMaxImageBytes)
+	assert.Equal(t, 1540, cfg.BuilderReferenceMaxImageEdge)
+	assert.Equal(t, 85, cfg.BuilderReferenceJPEGQuality)
+	assert.Equal(t, 512<<10, cfg.BuilderReferenceMaxHTMLBytes)
+	assert.Equal(t, 12000, cfg.BuilderReferenceMaxOutlineChars)
+	assert.Equal(t, 17<<20, cfg.BuilderReferenceMaxBodyBytes)
+	assert.Equal(t, 1, cfg.BuilderReferenceMaxConcurrent)
+	assert.Equal(t, 5*time.Minute, cfg.BuilderReferenceBuildTurnTimeout)
+	assert.Equal(t, 40, cfg.BuilderReferenceBuildMaxIterations)
+	assert.Equal(t, 8192, cfg.BuilderReferencePlanMaxTokens)
+	assert.Equal(t, 12, cfg.BuilderReferencePlanMaxItems)
+	assert.Equal(t, 500, cfg.BuilderReferencePlanMaxFieldChars)
+}
+
+func TestLoadRefusesAReferenceJPEGQualityAboveOneHundred(t *testing.T) {
+	setRequired(t)
+	t.Setenv("BUILDER_REFERENCE_JPEG_QUALITY", "101")
+	_, err := Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "BUILDER_REFERENCE_JPEG_QUALITY")
 }
 
 func TestLoadMissingRequired(t *testing.T) {
