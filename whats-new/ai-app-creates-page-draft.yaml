@@ -1,0 +1,11 @@
+kind: new
+area: content
+audience: admin
+feature: staff_ai_access
+guide: /admin/getting-started/ai-apps
+el:
+  title: Ζητήστε από την εφαρμογή AI να ξεκινήσει μια νέα σελίδα
+  body: 'Η εφαρμογή AI σας μπορεί να δημιουργήσει μια νέα σελίδα ως πρόχειρο, με τίτλο σε κάθε γλώσσα και, αν θέλετε, τις πρώτες ενότητές της. Δεν δημοσιεύει ποτέ: ελέγχετε το πρόχειρο και το δημοσιεύετε εσείς στο Page Builder. Ισχύει το όριο σελίδων του καταστήματός σας.'
+en:
+  title: Ask your AI app to start a new page
+  body: 'Your AI app can create a new page as a draft, with its title in each language and, if you like, its first sections. It never makes anything go live: you check the draft and put it live yourself in the Page Builder. Your store''s page limit still applies.'

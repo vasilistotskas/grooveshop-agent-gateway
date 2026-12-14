@@ -1,0 +1,14 @@
+kind: new
+area: content
+audience: staff
+feature: staff_ai_access
+guide: /admin/getting-started/ai-apps
+requires:
+- grooveshop-django-api#1018
+- grooveshop-django-api#1036
+el:
+  title: Η εφαρμογή AI σας διαβάζει το blog και γράφει πρόχειρα άρθρα
+  body: Η εφαρμογή AI σας διαβάζει τα άρθρα του Blog, δημιουργεί άρθρο ως πρόχειρο και αλλάζει ένα πρόχειρο. Δεν δημοσιεύει ποτέ και δεν αγγίζει δημοσιευμένο ή προγραμματισμένο άρθρο. Αν τη συνδέσατε πριν από τις 12 Δεκεμβρίου, συνδέστε την ξανά μία φορά. Χρειάζεται ενεργό Blog.
+en:
+  title: Your AI app can read your blog and write draft posts
+  body: Your AI app can list and read your blog posts, create a post as a draft and change a draft. It never makes a post go live and cannot touch one that is live or scheduled. Connected it before 12 December? Reconnect it once. Needs your blog switched on.

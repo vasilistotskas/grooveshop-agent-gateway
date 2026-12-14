@@ -81,6 +81,15 @@ found. A test written with its fix does not prove the contract: check the other
 side's code. `release.yml` also refuses to publish unless the real-stack test
 passes, and runs CI's tidy, image and vulnerability checks again.
 
+## What's new entries
+
+A change store staff will notice ships with a `whats-new/<slug>.yaml` entry (Greek and English,
+plain words, the glossary's terms); it reaches the store admin only once its release is live.
+Every `feat`, `fix` and `perf` pull request declares one line in its body, checked by CI:
+`What's new: whats-new/<slug>.yaml`, `What's new: in <repo>#<n>` (the entry lives in another
+repository's PR) or `What's new: none`. The schema, glossary, checks and pipeline live in
+grooveshop-django-api: [`docs/whats-new.md`](https://github.com/vasilistotskas/grooveshop-django-api/blob/main/docs/whats-new.md).
+
 ## Architecture
 
 Each row of this map imports only rows below it, and within a row only
