@@ -134,25 +134,52 @@ var buyer = map[string]any{
 }
 
 // homeDelivery is the fulfillment extension's member of a complete
-// delivery to an address in country: its one street line, which Django
-// splits, and the store's flat rate selected.
-func homeDelivery(country string) map[string]any {
-	return deliveryTo("Πανεπιστημίου 12", country)
+// delivery to an address in Athens, country: its one street line, which
+// Django splits, and the store's flat rate selected.
+func homeDelivery(t *testing.T, country string) map[string]any {
+	t.Helper()
+	return deliveryTo(t, "Πανεπιστημίου 12", country)
 }
 
 // deliveryTo is homeDelivery with street as its one street line.
-func deliveryTo(street, country string) map[string]any {
+func deliveryTo(t *testing.T, street, country string) map[string]any {
+	t.Helper()
 	return map[string]any{"methods": []any{map[string]any{
 		"type": "shipping", "line_item_ids": []any{},
 		"destinations": []any{map[string]any{
 			"street_address": street, "address_locality": "Αθήνα",
 			"postal_code": "10431", "address_country": country,
-			"address_region": "GR-14",
+			"address_region": atticaRegion(t),
 		}},
 		"groups": []any{map[string]any{
 			"id": "parcel", "selected_option_id": "flat_rate",
 		}},
 	}}}
+}
+
+// atticaRegion is the code of the region named «Αττική» in Django's
+// own list, never a code written here: the codes are data Django owns
+// (they moved to ISO 3166-2:GR in django#1067), the name is the same on
+// either side of such a change.
+func atticaRegion(t *testing.T) string {
+	t.Helper()
+	status, body := storeAPI(t, http.MethodGet,
+		"/region/GR/get_regions_by_country_alpha_2", "", nil)
+	require.Equal(t, http.StatusOK, status, body)
+	var regions []struct {
+		Alpha        string `json:"alpha"`
+		Translations map[string]struct {
+			Name string `json:"name"`
+		} `json:"translations"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &regions), body)
+	for _, region := range regions {
+		if region.Translations["el"].Name == "Αττική" {
+			return region.Alpha
+		}
+	}
+	require.FailNow(t, "no region named Αττική", body)
+	return ""
 }
 
 // placeUCPOrder buys one unit through the canonical tools.
@@ -175,7 +202,7 @@ func placeUCPOrder(
 		"checkout": map[string]any{
 			"line_items":  lines,
 			"buyer":       buyer,
-			"fulfillment": homeDelivery(country),
+			"fulfillment": homeDelivery(t, country),
 			"payment":     cashOnDelivery,
 		},
 	}))
