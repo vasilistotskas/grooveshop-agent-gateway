@@ -253,7 +253,15 @@ func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 	sectionTexts := section["texts"].(map[string]any)["/heading"].(map[string]any)
 	assert.Equal(t, heading["el"], untrustedText(t, sectionTexts["el"]))
 	assert.Equal(t, heading["en"], untrustedText(t, sectionTexts["en"]))
-	items := section["blocks"].([]any)
+	// The section's blocks hold its parts too (its contact button, a slot
+	// of its own since storefront#627): the questions are the blocks
+	// without a slot.
+	var items []any
+	for _, block := range section["blocks"].([]any) {
+		if _, part := block.(map[string]any)["slot"]; !part {
+			items = append(items, block)
+		}
+	}
 	require.Len(t, items, 1)
 	itemTexts := items[0].(map[string]any)["texts"].(map[string]any)
 	assert.Equal(t, question["en"],

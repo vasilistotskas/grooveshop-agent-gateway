@@ -74,8 +74,8 @@ func TestAStreetLineWithoutItsNumberIsRefusedAtTheLine(t *testing.T) {
 		},
 	}))
 	id := created["id"].(string)
-	submit := payOnDelivery()
-	submit["fulfillment"] = deliveryTo("Πανεπιστημίου", "GR")
+	submit := payOnDelivery(t)
+	submit["fulfillment"] = deliveryTo(t, "Πανεπιστημίου", "GR")
 	updated := updateWith(t, s, id, product, submit)
 	require.Equal(t, "ready_for_complete", updated["status"],
 		"the gateway leaves the split to Django: %v", updated["messages"])
@@ -93,7 +93,7 @@ func TestAStreetLineWithoutItsNumberIsRefusedAtTheLine(t *testing.T) {
 	assert.Equal(t, "incomplete", read["status"], "kept until it changes")
 	assert.NotNil(t, messageAt(read, streetPath))
 
-	fixed := updateWith(t, s, id, product, payOnDelivery())
+	fixed := updateWith(t, s, id, product, payOnDelivery(t))
 	require.Equal(t, "ready_for_complete", fixed["status"],
 		"%v", fixed["messages"])
 	done := structured(t, completeOnDelivery(t, s, id))
@@ -110,7 +110,7 @@ func TestAStreetLineWithoutItsNumberIsRefusedAtTheLine(t *testing.T) {
 func TestACartWrittenAfterItsCheckoutShowedItIsNotOrdered(t *testing.T) {
 	s := connect(t, "")
 	cart := cartWith(t, s, productID(t, s))
-	created := checkoutOn(t, s, cart, payOnDelivery())
+	created := checkoutOn(t, s, cart, payOnDelivery(t))
 	require.Equal(t, "ready_for_complete", created["status"],
 		"%v", created["messages"])
 	id := created["id"].(string)

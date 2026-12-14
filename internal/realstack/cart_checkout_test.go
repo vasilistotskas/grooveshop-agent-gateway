@@ -52,9 +52,10 @@ func checkoutStatus(t *testing.T, s *mcp.ClientSession, id string) any {
 }
 
 // payOnDelivery is all a checkout needs to be ready, paid on delivery.
-func payOnDelivery() map[string]any {
+func payOnDelivery(t *testing.T) map[string]any {
+	t.Helper()
 	return map[string]any{
-		"buyer": buyer, "fulfillment": homeDelivery("GR"),
+		"buyer": buyer, "fulfillment": homeDelivery(t, "GR"),
 		"payment": cashOnDelivery,
 	}
 }
@@ -106,7 +107,7 @@ func TestACartHasOneCheckoutInAnySpellingOfItsID(t *testing.T) {
 	require.EqualValues(t, 1, read["totalItems"])
 
 	first := checkoutOn(t, s, cart, map[string]any{})
-	second := checkoutOn(t, s, shouted, payOnDelivery())
+	second := checkoutOn(t, s, shouted, payOnDelivery(t))
 	require.NotEqual(t, first["id"], second["id"])
 	require.Equal(t, "ready_for_complete", second["status"],
 		"%v", second["messages"])
@@ -149,7 +150,7 @@ func placeUnpaidOrder(t *testing.T, s *mcp.ClientSession) unpaid {
 	t.Helper()
 	cart := cartWith(t, s, productID(t, s))
 	created := checkoutOn(t, s, cart, map[string]any{
-		"buyer": buyer, "fulfillment": homeDelivery("GR"),
+		"buyer": buyer, "fulfillment": homeDelivery(t, "GR"),
 		"pay_way_id": onlinePayWay(t, s),
 	})
 	require.Equal(t, "ready_for_complete", created["status"],
@@ -227,7 +228,7 @@ func TestACartWithAnUnpaidOrderKeepsItsCheckoutUntilTheOrderIsCanceled(
 	t.Run("the order Django canceled frees the cart", func(t *testing.T) {
 		cancelOrder(t, held.order)
 
-		next := checkoutOn(t, s, held.cart, payOnDelivery())
+		next := checkoutOn(t, s, held.cart, payOnDelivery(t))
 		require.Equal(t, "ready_for_complete", next["status"],
 			"%v", next["messages"])
 		assert.Equal(t, "canceled", checkoutStatus(t, s, held.checkout))
@@ -265,7 +266,7 @@ func TestDjangoRefusesASecondOrderFromACartWhoseOrderIsUnpaid(t *testing.T) {
 	held := placeUnpaidOrder(t, s)
 	loseCartRecord(t, held.cart)
 
-	second := checkoutOn(t, s, held.cart, payOnDelivery())
+	second := checkoutOn(t, s, held.cart, payOnDelivery(t))
 	require.Equal(t, "ready_for_complete", second["status"],
 		"%v", second["messages"])
 	id := second["id"].(string)
