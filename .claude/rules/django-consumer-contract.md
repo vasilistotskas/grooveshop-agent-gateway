@@ -96,15 +96,15 @@ contract files. The code wins over this page.
 `encoding/json` zero-fills a field Django stops sending, so a removed or
 renamed field would serve wrong data (0 prices in feeds) with no error.
 `contract/django-consumer.openapi.json` is the OpenAPI 3.0.3 document of
-what the gateway needs from Django: every endpoint it calls, the query
-parameters and bodies it sends, and only the response properties its DTOs
+what the gateway needs from Django: every endpoint it calls, the credential,
+query parameters and body it sends, and only the response properties its DTOs
 decode. It is the gateway's side of the infrastructure deploy gate
 (`api-contract.sh`): `oasdiff breaking <contract> <Django schema.yml>`
 for each gateway/Django pairing, as for the storefront, refusing a Django
 release that drops, loosens or retypes one of those properties.
 
 - **Generated, never edited.** `internal/django/contract_test.go` holds the
-  call registry (client method, method, path, success status, query
+  call registry (client method, method, path, success status, credential, query
   parameters, body/response DTO types, Django component names) and builds
   the document by reflecting over the DTOs. After changing a DTO or a call:
   `go test ./internal/django -run TestDjangoConsumerContract -update`, and
@@ -112,7 +112,7 @@ release that drops, loosens or retypes one of those properties.
 - **Every call is registered.** `TestDjangoContractCoversEveryCall` parses
   the `Client` methods in the package's non-test `*.go` sources and fails when a `c.get`/`c.send` call is missing
   from the registry or differs from it (path, method, query keys and
-  whether each is always sent, body and response types). Paths must be
+  whether each is always sent, credential, body and response types). Paths must be
   templated string literals (`/product/{id}`, concrete one in `rawPath`).
   A method calling a Django endpoint its OpenAPI document does not
   describe is listed in `outsideOpenAPI` with why: `Ping` (the liveness
@@ -121,6 +121,15 @@ release that drops, loosens or retypes one of those properties.
   `DJANGO_BASE_URL`'s host instead of the API root). A body that is a
   free-form object (an action's arguments, `StaffActionArgs`) is a named
   map type and needs no component name.
+- **The credential** (`auth`) names the security schemes of Django's document
+  the call may carry: `agentAuth`, `staffAgentAuth`, `internalToken`, or
+  `anyStaffToken` for a method that takes an `Auth`. None means anonymous, and
+  the contract check then refuses a Django that starts to ask for a sign-in on
+  that endpoint. With a credential it refuses one that stops accepting it. A
+  credential sent to an endpoint Django serves to anyone is listed in
+  `anonymousWithCredential` with what it adds (`ResolveTenant`). Calls with a
+  bearer are told apart by their route only: Django's `/agent/me` takes a
+  shopper's, `/agent/staff` a staff member's.
 - **Required/nullable** come from the Go type: a value field is required
   and non-null; a pointer is optional, and nullable unless `omitempty`;
   `omitempty` is optional. Where Django's schema is looser than the Go type,
@@ -157,7 +166,7 @@ Each step names the guard that fails when it is skipped.
 **A Django call** (`internal/django`): a `Client` method through
 `c.get` or `c.send`, a minimal camelCase DTO decoding money as
 `json.Number`, a recorded response under `testdata/fixtures/django/`
-with its decode test, the call in the contract's registry, and the
+with its decode test, the call and its credential in the contract's registry, and the
 contract regenerated (`go test ./internal/django -run
 TestDjangoConsumerContract -update`). Guards:
 `TestDjangoContractCoversEveryCall`, `TestDjangoConsumerContract`, the

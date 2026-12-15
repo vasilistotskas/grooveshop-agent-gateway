@@ -21,16 +21,27 @@ type observedCall struct {
 	out    string // Go type decoded into, "" when absent
 	// query maps each query parameter set to whether every call sends it.
 	query map[string]bool
-	// headers maps each non-transport request header set to whether every
-	// call sends it.
+	// headers maps each other request header set to whether every call
+	// sends it.
 	headers map[string]bool
+	// credentials maps each credential header set to whether every call
+	// sends it.
+	credentials map[string]bool
+	// anyStaffToken: the method takes an Auth, so it carries either kind
+	// of staff credential.
+	anyStaffToken bool
 }
 
-// transportHeaders are auth and cart-routing headers carried outside the
-// per-endpoint OpenAPI parameter list.
+// credentialHeaders prove who calls. OpenAPI declares them as security
+// schemes, never as parameters.
+var credentialHeaders = map[string]bool{
+	"Authorization":    true,
+	"X-Internal-Token": true,
+}
+
+// transportHeaders are the throttle and cart-routing headers carried
+// outside the per-endpoint OpenAPI parameter list.
 var transportHeaders = map[string]bool{
-	"Authorization":      true,
-	"X-Internal-Token":   true,
 	"X-Internal-Gateway": true,
 	"X-Cart-Id":          true,
 	"X-Cart-Token":       true,
@@ -148,6 +159,13 @@ func (o callObserver) djangoCall(call *ast.CallExpr) (observedCall, bool) {
 	}
 	c.query = map[string]bool{}
 	c.headers = map[string]bool{}
+	c.credentials = map[string]bool{}
+	for _, p := range o.fn.Type.Params.List {
+		if types.ExprString(p.Type) == "Auth" {
+			c.anyStaffToken = true
+		}
+	}
+	sent := map[string]bool{}
 	for _, e := range req.Elts {
 		kv := e.(*ast.KeyValueExpr)
 		switch kv.Key.(*ast.Ident).Name {
@@ -160,7 +178,14 @@ func (o callObserver) djangoCall(call *ast.CallExpr) (observedCall, bool) {
 		case "query":
 			o.queryParams(kv.Value, c.query)
 		case "headers":
-			o.headerParams(kv.Value, c.headers, map[string]bool{})
+			o.headerParams(kv.Value, sent, map[string]bool{})
+		}
+	}
+	for name, always := range sent {
+		if credentialHeaders[name] {
+			c.credentials[name] = always
+		} else {
+			c.headers[name] = always
 		}
 	}
 	return c, true
@@ -286,9 +311,9 @@ func (o callObserver) valuesKeys(
 	}
 }
 
-// headerParams collects the non-transport keys of the request.headers map a
-// call sends: a literal, a local built in the method, or one returned by a
-// helper function.
+// headerParams collects the keys of the request.headers map a call sends,
+// transport headers apart: a literal, a local built in the method, or one
+// returned by a helper function.
 func (o callObserver) headerParams(
 	e ast.Expr, into map[string]bool, seen map[string]bool,
 ) {

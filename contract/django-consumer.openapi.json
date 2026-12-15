@@ -4042,6 +4042,26 @@
         ],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "agentAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "internalToken": {
+        "in": "header",
+        "name": "X-Internal-Token",
+        "type": "apiKey"
+      },
+      "staffAgentAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "staffTokenAuth": {
+        "in": "header",
+        "name": "Authorization",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -4075,6 +4095,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ],
         "summary": "django.Client.PlacedOrder"
       }
     },
@@ -4092,6 +4117,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "agentAuth": []
+          }
+        ],
         "summary": "django.Client.AgentMe"
       }
     },
@@ -4112,6 +4142,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "agentAuth": []
+          }
+        ],
         "summary": "django.Client.AgentFavourites"
       }
     },
@@ -4129,6 +4164,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "agentAuth": []
+          }
+        ],
         "summary": "django.Client.AgentLoyalty"
       }
     },
@@ -4149,6 +4189,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "agentAuth": []
+          }
+        ],
         "summary": "django.Client.AgentOrders"
       }
     },
@@ -4166,6 +4211,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffActions"
       }
     },
@@ -4204,6 +4254,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.RunStaffAction"
       }
     },
@@ -4242,6 +4297,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.ReadStaffAction"
       }
     },
@@ -4280,6 +4340,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffCustomers"
       }
     },
@@ -4297,6 +4362,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffMe"
       }
     },
@@ -4327,6 +4397,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffMessages"
       }
     },
@@ -4397,6 +4472,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffOrders"
       }
     },
@@ -4424,6 +4504,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffOrder"
       }
     },
@@ -4470,6 +4555,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffProducts"
       }
     },
@@ -4513,6 +4603,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffProfit"
       }
     },
@@ -4551,6 +4646,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffReviews"
       }
     },
@@ -4594,6 +4694,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
         "summary": "django.Client.StaffSales"
       }
     },
@@ -4637,6 +4742,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderBrainReviews"
       }
     },
@@ -4688,6 +4801,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderBrainSearch"
       }
     },
@@ -4705,6 +4826,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.GetBrandGuide"
       }
     },
@@ -4722,6 +4851,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderCatalogue"
       }
     },
@@ -4765,6 +4902,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderDocuments"
       }
     },
@@ -4792,6 +4937,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderDocument"
       }
     },
@@ -4837,6 +4990,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.SaveBuilderDraft"
       }
     },
@@ -4872,6 +5033,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderVersions"
       }
     },
@@ -4915,6 +5084,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.RestoreBuilderVersion"
       }
     },
@@ -4958,6 +5135,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderLinkSearch"
       }
     },
@@ -5001,6 +5186,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderMedia"
       }
     },
@@ -5028,6 +5221,14 @@
             "description": "Created"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.CreateBuilderPreviewLink"
       }
     },
@@ -5055,6 +5256,14 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffAgentAuth": []
+          },
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderPublishCheck"
       }
     },
@@ -5072,6 +5281,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "staffTokenAuth": []
+          }
+        ],
         "summary": "django.Client.BuilderStaffSession"
       }
     },
@@ -6099,6 +6313,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ],
         "summary": "django.Client.AIUsage"
       },
       "post": {
@@ -6124,6 +6343,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ],
         "summary": "django.Client.ReportAIUsage"
       }
     },
