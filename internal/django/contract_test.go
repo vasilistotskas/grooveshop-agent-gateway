@@ -77,8 +77,11 @@ const (
 	staffTokenAuth = "staffTokenAuth"
 )
 
-// anyStaffToken is what an Auth is: an AI app's OAuth token or an editor's
-// builder session.
+// anyStaffToken marks the reads both staff surfaces make: /mcp/admin with an
+// AI app's OAuth token, the page editor's assistant with its builder session
+// (adminmcp.storeReads). Every other method that takes an Auth is given one
+// kind only. The callers decide that, and no test reads them: look at them
+// when adding a method or a caller.
 var anyStaffToken = []string{staffAgentAuth, staffTokenAuth}
 
 // securitySchemes declares each scheme as Django does.
@@ -297,7 +300,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderDocuments", method: http.MethodGet,
 		path: "/builder/documents", status: http.StatusOK,
-		auth: anyStaffToken,
+		auth: []string{staffAgentAuth},
 		query: []contractParam{
 			{"kind", false}, {"page", false}, {"pageSize", false},
 		},
@@ -310,7 +313,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderDocument", method: http.MethodGet,
 		path: "/builder/documents/{key}", status: http.StatusOK,
-		auth: anyStaffToken,
+		auth: []string{staffAgentAuth},
 		out:  reflect.TypeFor[BuilderDocumentDetail](),
 		names: map[string]string{
 			"BuilderDocumentDetail": "DocumentDetail",
@@ -319,7 +322,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "SaveBuilderDraft", method: http.MethodPut,
 		path: "/builder/documents/{key}/draft", status: http.StatusOK,
-		auth:    anyStaffToken,
+		auth:    []string{staffAgentAuth},
 		headers: []contractParam{{"If-Match", true}},
 		body:    reflect.TypeFor[BuilderDraftWrite](),
 		out:     reflect.TypeFor[BuilderDocumentDetail](),
@@ -331,7 +334,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderVersions", method: http.MethodGet,
 		path: "/builder/documents/{key}/versions", status: http.StatusOK,
-		auth:  anyStaffToken,
+		auth:  []string{staffAgentAuth},
 		query: []contractParam{{"pageSize", false}},
 		out:   reflect.TypeFor[Page[BuilderVersion]](),
 		names: map[string]string{
@@ -342,7 +345,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "RestoreBuilderVersion", method: http.MethodPost,
 		path:    "/builder/documents/{key}/versions/{number}/restore",
-		auth:    anyStaffToken,
+		auth:    []string{staffAgentAuth},
 		status:  http.StatusOK,
 		headers: []contractParam{{"If-Match", true}},
 		out:     reflect.TypeFor[BuilderDocumentDetail](),
@@ -364,7 +367,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderPublishCheck", method: http.MethodPost,
 		path: "/builder/publish/check", status: http.StatusOK,
-		auth: anyStaffToken,
+		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[BuilderPublishCheckRequest](),
 		out:  reflect.TypeFor[BuilderPublishCheckResult](),
 		names: map[string]string{
@@ -402,7 +405,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "CreateBuilderPreviewLink", method: http.MethodPost,
 		path: "/builder/preview-links", status: http.StatusCreated,
-		auth: anyStaffToken,
+		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[BuilderPreviewLinkCreate](),
 		out:  reflect.TypeFor[BuilderPreviewLinkCreated](),
 		names: map[string]string{
@@ -1088,8 +1091,9 @@ func (g *schemaGen) fields(
 // Django call a Client method makes must be registered with the same
 // method, path, query parameters and body/response types the code uses,
 // so a new call cannot ship without its contract. The credential counts
-// too: the contract check refuses a Django that starts to ask for one on an
-// endpoint called without, or stops accepting the one sent.
+// too: the contract check refuses a Django that stops accepting the one sent
+// or, from oasdiff 1.34 on, starts to ask for one on an endpoint called
+// without.
 func TestDjangoContractCoversEveryCall(t *testing.T) {
 	observed := observeClientCalls(t)
 
@@ -1102,14 +1106,14 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 			continue
 		}
 		want := observedCall{
-			method:        c.method,
-			path:          c.path,
-			body:          goTypeString(c.body),
-			out:           goTypeString(c.out),
-			query:         map[string]bool{},
-			headers:       map[string]bool{},
-			credentials:   map[string]bool{},
-			anyStaffToken: slices.Contains(c.auth, staffTokenAuth),
+			method:      c.method,
+			path:        c.path,
+			body:        goTypeString(c.body),
+			out:         goTypeString(c.out),
+			query:       map[string]bool{},
+			headers:     map[string]bool{},
+			credentials: map[string]bool{},
+			takesAuth:   obs.takesAuth,
 		}
 		for _, q := range c.query {
 			want.query[q.name] = q.required
@@ -1119,6 +1123,16 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 		}
 		for _, scheme := range c.auth {
 			want.credentials[credentialHeader(scheme)] = true
+			if obs.takesAuth {
+				assert.Containsf(t, anyStaffToken, scheme, "Client.%s takes "+
+					"an Auth, which is a staff credential", c.fn)
+			} else {
+				assert.NotEqualf(t, staffTokenAuth, scheme, "Client.%s takes "+
+					"no Auth, so it cannot send a builder session", c.fn)
+			}
+		}
+		if obs.credentials["Authorization"] && !obs.takesAuth {
+			assert.Lenf(t, c.auth, 1, "Client.%s sends one kind of bearer", c.fn)
 		}
 		if reason, ok := anonymousWithCredential[c.fn]; ok {
 			assert.Emptyf(t, c.auth, "Client.%s: %s", c.fn, reason)

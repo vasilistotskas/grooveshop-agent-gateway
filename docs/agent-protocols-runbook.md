@@ -240,7 +240,7 @@ UCP runs over `/mcp`: the five canonical checkout tools plus `get_order`, each c
 
 ```bash runbook
 BUYER='{"first_name":"Runbook","last_name":"Buyer","email":"runbook+ucp@example.com","phone_number":"+306912345678"}'
-FUL='{"methods":[{"type":"shipping","line_item_ids":[],"destinations":[{"street_address":"Πανεπιστημίου 12","extended_address":"2ος όροφος","address_locality":"Αθήνα","postal_code":"10431","address_country":"GR","address_region":"GR-14"}],"groups":[{"id":"parcel","selected_option_id":"flat_rate"}]}]}'
+FUL='{"methods":[{"type":"shipping","line_item_ids":[],"destinations":[{"street_address":"Πανεπιστημίου 12","extended_address":"2ος όροφος","address_locality":"Αθήνα","postal_code":"10431","address_country":"GR","address_region":"GR-I"}],"groups":[{"id":"parcel","selected_option_id":"flat_rate"}]}]}'
 COD='{"instruments":[{"handler_id":"grooveshop_payments","type":"cash_on_delivery","selected":true}]}'
 PID=$(tool search_products '{"query":"θήκη","limit":1}' | j 't.products[0].id')
 
@@ -275,7 +275,7 @@ Leave out `address_region` and the checkout stays `incomplete`, with a message l
 ```bash
 VIVA="<the viva_wallet id from get_payment_methods>"
 BUYER='{"first_name":"Runbook","last_name":"Buyer","email":"runbook+ucp@example.com","phone_number":"+306912345678"}'
-FUL='{"methods":[{"type":"shipping","line_item_ids":[],"destinations":[{"street_address":"Πανεπιστημίου 12","extended_address":"2ος όροφος","address_locality":"Αθήνα","postal_code":"10431","address_country":"GR","address_region":"GR-14"}],"groups":[{"id":"parcel","selected_option_id":"flat_rate"}]}]}'
+FUL='{"methods":[{"type":"shipping","line_item_ids":[],"destinations":[{"street_address":"Πανεπιστημίου 12","extended_address":"2ος όροφος","address_locality":"Αθήνα","postal_code":"10431","address_country":"GR","address_region":"GR-I"}],"groups":[{"id":"parcel","selected_option_id":"flat_rate"}]}]}'
 PID=$(tool search_products '{"query":"θήκη","limit":1}' | j 't.products[0].id')
 R=$(tool create_checkout "{\"meta\":$(ucp_meta),\"checkout\":{\"line_items\":[{\"item\":{\"id\":\"$PID\"},\"quantity\":1}],\"buyer\":$BUYER,\"fulfillment\":$FUL,\"pay_way_id\":$VIVA}}")
 ID=$(j 't.id' <<<"$R")

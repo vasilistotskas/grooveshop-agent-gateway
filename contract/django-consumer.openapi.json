@@ -4905,9 +4905,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.BuilderDocuments"
@@ -4940,9 +4937,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.BuilderDocument"
@@ -4993,9 +4987,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.SaveBuilderDraft"
@@ -5036,9 +5027,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.BuilderVersions"
@@ -5087,9 +5075,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.RestoreBuilderVersion"
@@ -5224,9 +5209,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.CreateBuilderPreviewLink"
@@ -5259,9 +5241,6 @@
         "security": [
           {
             "staffAgentAuth": []
-          },
-          {
-            "staffTokenAuth": []
           }
         ],
         "summary": "django.Client.BuilderPublishCheck"

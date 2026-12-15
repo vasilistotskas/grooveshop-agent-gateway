@@ -27,9 +27,9 @@ type observedCall struct {
 	// credentials maps each credential header set to whether every call
 	// sends it.
 	credentials map[string]bool
-	// anyStaffToken: the method takes an Auth, so it carries either kind
-	// of staff credential.
-	anyStaffToken bool
+	// takesAuth: the method takes an Auth, so its caller picks the kind of
+	// staff credential.
+	takesAuth bool
 }
 
 // credentialHeaders prove who calls. OpenAPI declares them as security
@@ -162,7 +162,7 @@ func (o callObserver) djangoCall(call *ast.CallExpr) (observedCall, bool) {
 	c.credentials = map[string]bool{}
 	for _, p := range o.fn.Type.Params.List {
 		if types.ExprString(p.Type) == "Auth" {
-			c.anyStaffToken = true
+			c.takesAuth = true
 		}
 	}
 	sent := map[string]bool{}
@@ -321,6 +321,10 @@ func (o callObserver) headerParams(
 	case *ast.CompositeLit:
 		o.headerMapKeys(e, true, into)
 	case *ast.Ident:
+		if !declares(o.fn.Body, e.Name) {
+			o.fatalf("build the headers %s in the method or in a helper it "+
+				"calls: what it holds cannot be read from here", e.Name)
+		}
 		o.scanHeaderBody(o.fn.Body, true, into, seen)
 	case *ast.CallExpr:
 		name := callName(e.Fun)
@@ -336,6 +340,26 @@ func (o callObserver) headerParams(
 	default:
 		o.fatalf("cannot read headers %s", types.ExprString(e))
 	}
+}
+
+// declares reports whether body declares the local name.
+func declares(body *ast.BlockStmt, name string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for _, id := range n.Names {
+				found = found || id.Name == name
+			}
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				found = found || ok && n.Tok == token.DEFINE && id.Name == name
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func callName(fun ast.Expr) string {
@@ -372,11 +396,9 @@ func (o callObserver) scanHeaderBody(
 					if !ok {
 						continue
 					}
-					if lit, ok := idx.Index.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						key := o.stringLit(lit, "a header key")
-						if !transportHeaders[key] {
-							into[key] = into[key] || always
-						}
+					key := o.stringLit(idx.Index, "a header key")
+					if !transportHeaders[key] {
+						into[key] = into[key] || always
 					}
 				}
 			case *ast.CallExpr:

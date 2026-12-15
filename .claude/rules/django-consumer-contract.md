@@ -122,14 +122,19 @@ release that drops, loosens or retypes one of those properties.
   free-form object (an action's arguments, `StaffActionArgs`) is a named
   map type and needs no component name.
 - **The credential** (`auth`) names the security schemes of Django's document
-  the call may carry: `agentAuth`, `staffAgentAuth`, `internalToken`, or
-  `anyStaffToken` for a method that takes an `Auth`. None means anonymous, and
-  the contract check then refuses a Django that starts to ask for a sign-in on
-  that endpoint. With a credential it refuses one that stops accepting it. A
-  credential sent to an endpoint Django serves to anyone is listed in
-  `anonymousWithCredential` with what it adds (`ResolveTenant`). Calls with a
-  bearer are told apart by their route only: Django's `/agent/me` takes a
-  shopper's, `/agent/staff` a staff member's.
+  the call may carry. None means anonymous, and the contract check then refuses
+  a Django that starts to ask for a sign-in on that endpoint (from oasdiff 1.34
+  on). With a credential it refuses one that stops accepting it. A credential
+  sent to an endpoint Django serves to anyone is listed in
+  `anonymousWithCredential` with what it adds (`ResolveTenant`). The test
+  compares the headers the source sets, and two things it cannot read stay with
+  you. A shopper's bearer (`agentAuth`) and a staff member's
+  (`staffAgentAuth`) are the same header; Django's document accepts only one of
+  them on a route, so the contract check finds a mix-up. Which kind of `Auth` a
+  method is given is decided by its callers: `anyStaffToken` for the reads the
+  page editor's assistant shares with `/mcp/admin`, `staffTokenAuth` for
+  `BuilderStaffSession`, `staffAgentAuth` for the others. An entry that names
+  fewer kinds than the callers send loses its guard without any failure.
 - **Required/nullable** come from the Go type: a value field is required
   and non-null; a pointer is optional, and nullable unless `omitempty`;
   `omitempty` is optional. Where Django's schema is looser than the Go type,
