@@ -49,8 +49,12 @@ type contractCall struct {
 	status  int
 	query   []contractParam
 	headers []contractParam
-	body    reflect.Type // nil: no request body
-	out     reflect.Type // nil: response body discarded
+	// auth names the security schemes the call may carry, one of them per
+	// call; empty: the call is anonymous, so Django must serve it to
+	// anyone.
+	auth []string
+	body reflect.Type // nil: no request body
+	out  reflect.Type // nil: response body discarded
 	// names maps a Go type (generic arguments dropped) to the component
 	// name Django's schema.yml gives that shape, so the contract and
 	// schema.yml read alike. Types not named here are inlined.
@@ -62,6 +66,48 @@ type contractCall struct {
 type contractParam struct {
 	name     string
 	required bool
+}
+
+// The security schemes of Django's OpenAPI document the gateway holds a
+// credential for.
+const (
+	agentAuth      = "agentAuth"
+	internalToken  = "internalToken"
+	staffAgentAuth = "staffAgentAuth"
+	staffTokenAuth = "staffTokenAuth"
+)
+
+// anyStaffToken marks the reads both staff surfaces make: /mcp/admin with an
+// AI app's OAuth token, the page editor's assistant with its builder session
+// (adminmcp.storeReads). Every other method that takes an Auth is given one
+// kind only. The callers decide that, and no test reads them: look at them
+// when adding a method or a caller.
+var anyStaffToken = []string{staffAgentAuth, staffTokenAuth}
+
+// securitySchemes declares each scheme as Django does.
+var securitySchemes = map[string]map[string]any{
+	agentAuth:      {"type": "http", "scheme": "bearer"},
+	staffAgentAuth: {"type": "http", "scheme": "bearer"},
+	staffTokenAuth: {
+		"type": "apiKey", "in": "header", "name": "Authorization",
+	},
+	internalToken: {
+		"type": "apiKey", "in": "header", "name": "X-Internal-Token",
+	},
+}
+
+// credentialHeader is the request header a scheme's credential travels in.
+func credentialHeader(scheme string) string {
+	if name, ok := securitySchemes[scheme]["name"].(string); ok {
+		return name
+	}
+	return "Authorization"
+}
+
+// anonymousWithCredential lists Client methods that send a credential to an
+// endpoint Django serves to anyone, with what the credential adds.
+var anonymousWithCredential = map[string]string{
+	"ResolveTenant": "the internal token adds acpBearerToken and aiProfile",
 }
 
 // outsideOpenAPI lists Client methods calling Django endpoints that its
@@ -86,6 +132,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "AIUsage", method: http.MethodGet,
 		path: "/tenant/ai-usage", status: http.StatusOK,
+		auth:  []string{internalToken},
 		query: []contractParam{{"schemaName", true}},
 		out:   reflect.TypeFor[AIBudget](),
 		names: map[string]string{"AIBudget": "AIBudget"},
@@ -93,6 +140,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "ReportAIUsage", method: http.MethodPost,
 		path: "/tenant/ai-usage", status: http.StatusOK,
+		auth: []string{internalToken},
 		body: reflect.TypeFor[AIUsageReport](),
 		out:  reflect.TypeFor[AIBudget](),
 		names: map[string]string{
@@ -103,31 +151,36 @@ var djangoContract = []contractCall{
 	{
 		fn: "AgentMe", method: http.MethodGet,
 		path: "/agent/me", status: http.StatusOK,
+		auth:  []string{agentAuth},
 		out:   reflect.TypeFor[AgentProfile](),
 		names: map[string]string{"AgentProfile": "AgentProfile"},
 	},
 	{
 		fn: "AgentOrders", method: http.MethodGet,
 		path: "/agent/me/orders", status: http.StatusOK,
+		auth:  []string{agentAuth},
 		out:   reflect.TypeFor[[]AgentOrder](),
 		names: map[string]string{"AgentOrder": "Order"},
 	},
 	{
 		fn: "AgentLoyalty", method: http.MethodGet,
 		path: "/agent/me/loyalty", status: http.StatusOK,
+		auth:  []string{agentAuth},
 		out:   reflect.TypeFor[AgentLoyalty](),
 		names: map[string]string{"AgentLoyalty": "LoyaltySummary"},
 	},
 	{
 		fn: "AgentFavourites", method: http.MethodGet,
 		path: "/agent/me/favourites", status: http.StatusOK,
+		auth:  []string{agentAuth},
 		out:   reflect.TypeFor[[]AgentFavourite](),
 		names: map[string]string{"AgentFavourite": "AgentFavourite"},
 	},
 	{
 		fn: "StaffMe", method: http.MethodGet,
 		path: "/agent/staff/me", status: http.StatusOK,
-		out: reflect.TypeFor[StaffProfile](),
+		auth: []string{staffAgentAuth},
+		out:  reflect.TypeFor[StaffProfile](),
 		names: map[string]string{
 			"StaffProfile": "StaffMe", "StaffScope": "StaffScope",
 		},
@@ -135,6 +188,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffOrders", method: http.MethodGet,
 		path: "/agent/staff/orders", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		query: []contractParam{
 			{"status", false}, {"paymentStatus", false},
 			{"placedFrom", false}, {"placedTo", false},
@@ -146,7 +200,8 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffOrder", method: http.MethodGet,
 		path: "/agent/staff/orders/{id}", status: http.StatusOK,
-		out: reflect.TypeFor[StaffOrderDetail](),
+		auth: []string{staffAgentAuth},
+		out:  reflect.TypeFor[StaffOrderDetail](),
 		names: map[string]string{
 			"StaffOrderDetail": "StaffOrderDetail",
 			"StaffOrderLine":   "StaffOrderLine",
@@ -155,6 +210,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffSales", method: http.MethodGet,
 		path: "/agent/staff/sales", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		query: []contractParam{
 			{"start", false}, {"end", false}, {"bucket", false},
 		},
@@ -167,6 +223,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffProfit", method: http.MethodGet,
 		path: "/agent/staff/profit", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		query: []contractParam{
 			{"start", false}, {"end", false}, {"bucket", false},
 		},
@@ -179,6 +236,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffProducts", method: http.MethodGet,
 		path: "/agent/staff/products", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		query: []contractParam{
 			{"search", false}, {"lowStock", false}, {"limit", false},
 		},
@@ -188,6 +246,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffCustomers", method: http.MethodGet,
 		path: "/agent/staff/customers", status: http.StatusOK,
+		auth:  []string{staffAgentAuth},
 		query: []contractParam{{"search", false}, {"limit", false}},
 		out:   reflect.TypeFor[[]StaffCustomer](),
 		names: map[string]string{"StaffCustomer": "StaffCustomer"},
@@ -195,6 +254,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffReviews", method: http.MethodGet,
 		path: "/agent/staff/reviews", status: http.StatusOK,
+		auth:  []string{staffAgentAuth},
 		query: []contractParam{{"status", false}, {"limit", false}},
 		out:   reflect.TypeFor[[]StaffReview](),
 		names: map[string]string{"StaffReview": "StaffReview"},
@@ -202,7 +262,8 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffActions", method: http.MethodGet,
 		path: "/agent/staff/actions", status: http.StatusOK,
-		out: reflect.TypeFor[StaffActionCatalogue](),
+		auth: []string{staffAgentAuth},
+		out:  reflect.TypeFor[StaffActionCatalogue](),
 		names: map[string]string{
 			"StaffActionCatalogue": "StaffActionCatalogue",
 			"StaffAction":          "StaffAction",
@@ -211,6 +272,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "RunStaffAction", method: http.MethodPost,
 		path: "/agent/staff/actions/{name}", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[StaffActionArgs](),
 		out:  reflect.TypeFor[StaffActionResult](),
 		names: map[string]string{
@@ -220,6 +282,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "ReadStaffAction", method: http.MethodPost,
 		path: "/agent/staff/actions/{name}/read", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[StaffActionArgs](),
 		out:  reflect.TypeFor[StaffActionRead](),
 		names: map[string]string{
@@ -229,6 +292,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "StaffMessages", method: http.MethodGet,
 		path: "/agent/staff/messages", status: http.StatusOK,
+		auth:  []string{staffAgentAuth},
 		query: []contractParam{{"limit", false}},
 		out:   reflect.TypeFor[[]StaffMessage](),
 		names: map[string]string{"StaffMessage": "StaffMessage"},
@@ -236,6 +300,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderDocuments", method: http.MethodGet,
 		path: "/builder/documents", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		query: []contractParam{
 			{"kind", false}, {"page", false}, {"pageSize", false},
 		},
@@ -248,7 +313,8 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderDocument", method: http.MethodGet,
 		path: "/builder/documents/{key}", status: http.StatusOK,
-		out: reflect.TypeFor[BuilderDocumentDetail](),
+		auth: []string{staffAgentAuth},
+		out:  reflect.TypeFor[BuilderDocumentDetail](),
 		names: map[string]string{
 			"BuilderDocumentDetail": "DocumentDetail",
 		},
@@ -256,6 +322,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "SaveBuilderDraft", method: http.MethodPut,
 		path: "/builder/documents/{key}/draft", status: http.StatusOK,
+		auth:    []string{staffAgentAuth},
 		headers: []contractParam{{"If-Match", true}},
 		body:    reflect.TypeFor[BuilderDraftWrite](),
 		out:     reflect.TypeFor[BuilderDocumentDetail](),
@@ -267,6 +334,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderVersions", method: http.MethodGet,
 		path: "/builder/documents/{key}/versions", status: http.StatusOK,
+		auth:  []string{staffAgentAuth},
 		query: []contractParam{{"pageSize", false}},
 		out:   reflect.TypeFor[Page[BuilderVersion]](),
 		names: map[string]string{
@@ -277,6 +345,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "RestoreBuilderVersion", method: http.MethodPost,
 		path:    "/builder/documents/{key}/versions/{number}/restore",
+		auth:    []string{staffAgentAuth},
 		status:  http.StatusOK,
 		headers: []contractParam{{"If-Match", true}},
 		out:     reflect.TypeFor[BuilderDocumentDetail](),
@@ -287,7 +356,8 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderCatalogue", method: http.MethodGet,
 		path: "/builder/catalogue", status: http.StatusOK,
-		out: reflect.TypeFor[BuilderCatalogue](),
+		auth: anyStaffToken,
+		out:  reflect.TypeFor[BuilderCatalogue](),
 		names: map[string]string{
 			"BuilderCatalogue":          "BuilderCatalogue",
 			"BuilderCatalogueLimits":    "CatalogueLimits",
@@ -297,6 +367,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderPublishCheck", method: http.MethodPost,
 		path: "/builder/publish/check", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[BuilderPublishCheckRequest](),
 		out:  reflect.TypeFor[BuilderPublishCheckResult](),
 		names: map[string]string{
@@ -308,6 +379,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderLinkSearch", method: http.MethodGet,
 		path: "/builder/link-search", status: http.StatusOK,
+		auth: anyStaffToken,
 		query: []contractParam{
 			{"q", false}, {"kinds", false}, {"locale", false},
 		},
@@ -320,6 +392,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderMedia", method: http.MethodGet,
 		path: "/builder/media", status: http.StatusOK,
+		auth: anyStaffToken,
 		query: []contractParam{
 			{"search", false}, {"page", false}, {"pageSize", false},
 		},
@@ -332,6 +405,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "CreateBuilderPreviewLink", method: http.MethodPost,
 		path: "/builder/preview-links", status: http.StatusCreated,
+		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[BuilderPreviewLinkCreate](),
 		out:  reflect.TypeFor[BuilderPreviewLinkCreated](),
 		names: map[string]string{
@@ -342,7 +416,8 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderStaffSession", method: http.MethodGet,
 		path: "/builder/staff-session", status: http.StatusOK,
-		out: reflect.TypeFor[BuilderStaffSession](),
+		auth: []string{staffTokenAuth},
+		out:  reflect.TypeFor[BuilderStaffSession](),
 		names: map[string]string{
 			"BuilderStaffSession": "StaffSessionInfo",
 			"BuilderSessionStaff": "StaffSessionStaff",
@@ -351,7 +426,8 @@ var djangoContract = []contractCall{
 	{
 		fn: "GetBrandGuide", method: http.MethodGet,
 		path: "/builder/brand-guide", status: http.StatusOK,
-		out: reflect.TypeFor[BuilderBrandGuide](),
+		auth: anyStaffToken,
+		out:  reflect.TypeFor[BuilderBrandGuide](),
 		names: map[string]string{
 			"BuilderBrandGuide":         "BrandGuide",
 			"BuilderBrandGuideLanguage": "BrandGuideLanguageEntry",
@@ -360,6 +436,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderBrainSearch", method: http.MethodGet,
 		path: "/builder/brain/search", status: http.StatusOK,
+		auth: anyStaffToken,
 		query: []contractParam{
 			{"q", true}, {"kinds", false}, {"locale", false}, {"limit", false},
 		},
@@ -373,6 +450,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "BuilderBrainReviews", method: http.MethodGet,
 		path: "/builder/brain/reviews", status: http.StatusOK,
+		auth: anyStaffToken,
 		query: []contractParam{
 			{"product", false}, {"q", false}, {"locale", false},
 		},
@@ -567,6 +645,7 @@ var djangoContract = []contractCall{
 	{
 		fn: "PlacedOrder", method: http.MethodGet,
 		path: "/agent/internal/order/{uuid}", status: http.StatusOK,
+		auth:  []string{internalToken},
 		out:   reflect.TypeFor[Order](),
 		names: map[string]string{"Order": "OrderDetail"},
 	},
@@ -757,6 +836,14 @@ func buildContract(t *testing.T) []byte {
 		}
 		op["responses"] = map[string]any{key: resp}
 
+		if len(c.auth) > 0 {
+			var security []any
+			for _, scheme := range c.auth {
+				security = append(security, map[string]any{scheme: []any{}})
+			}
+			op["security"] = security
+		}
+
 		path := djangoAPIPrefix + c.path
 		if paths[path] == nil {
 			paths[path] = map[string]any{}
@@ -777,8 +864,10 @@ func buildContract(t *testing.T) []byte {
 				"TestDjangoConsumerContract (internal/django/" +
 				"contract_test.go) from the Go DTOs; do not edit.",
 		},
-		"paths":      paths,
-		"components": map[string]any{"schemas": g.components},
+		"paths": paths,
+		"components": map[string]any{
+			"schemas": g.components, "securitySchemes": securitySchemes,
+		},
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	require.NoError(t, err)
@@ -1001,7 +1090,10 @@ func (g *schemaGen) fields(
 // TestDjangoContractCoversEveryCall keeps the registry honest: every
 // Django call a Client method makes must be registered with the same
 // method, path, query parameters and body/response types the code uses,
-// so a new call cannot ship without its contract.
+// so a new call cannot ship without its contract. The credential counts
+// too: the contract check refuses a Django that stops accepting the one sent
+// or, from oasdiff 1.34 on, starts to ask for one on an endpoint called
+// without.
 func TestDjangoContractCoversEveryCall(t *testing.T) {
 	observed := observeClientCalls(t)
 
@@ -1014,18 +1106,39 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 			continue
 		}
 		want := observedCall{
-			method:  c.method,
-			path:    c.path,
-			body:    goTypeString(c.body),
-			out:     goTypeString(c.out),
-			query:   map[string]bool{},
-			headers: map[string]bool{},
+			method:      c.method,
+			path:        c.path,
+			body:        goTypeString(c.body),
+			out:         goTypeString(c.out),
+			query:       map[string]bool{},
+			headers:     map[string]bool{},
+			credentials: map[string]bool{},
+			takesAuth:   obs.takesAuth,
 		}
 		for _, q := range c.query {
 			want.query[q.name] = q.required
 		}
 		for _, h := range c.headers {
 			want.headers[h.name] = h.required
+		}
+		for _, scheme := range c.auth {
+			want.credentials[credentialHeader(scheme)] = true
+			if obs.takesAuth {
+				assert.Containsf(t, anyStaffToken, scheme, "Client.%s takes "+
+					"an Auth, which is a staff credential", c.fn)
+			} else {
+				assert.NotEqualf(t, staffTokenAuth, scheme, "Client.%s takes "+
+					"no Auth, so it cannot send a builder session", c.fn)
+			}
+		}
+		if obs.credentials["Authorization"] && !obs.takesAuth {
+			assert.Lenf(t, c.auth, 1, "Client.%s sends one kind of bearer", c.fn)
+		}
+		if reason, ok := anonymousWithCredential[c.fn]; ok {
+			assert.Emptyf(t, c.auth, "Client.%s: %s", c.fn, reason)
+			assert.NotEmptyf(t, obs.credentials, "Client.%s sends no "+
+				"credential: drop it from anonymousWithCredential", c.fn)
+			want.credentials = obs.credentials
 		}
 		assert.Equalf(t, want, obs, "Client.%s: registry entry differs "+
 			"from the call in the code", c.fn)
