@@ -87,9 +87,9 @@ type Config struct {
 	// /internal/* routes.
 	InternalSecret string
 	// SigningKeyKEK is the AES-256 key that seals each store's UCP
-	// signing key in Redis (ucp.Keys), so a service sharing that Redis
-	// cannot read the key that signs a store's order webhooks. Never
-	// logged.
+	// signing key in Redis (ucp.Keys), so neither Redis nor its files
+	// and their backups hold in clear the key that signs a store's order
+	// webhooks. Never logged.
 	SigningKeyKEK []byte
 
 	RedisURL string
