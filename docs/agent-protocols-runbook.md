@@ -666,14 +666,14 @@ CHECK
 - **None:** deploy.
 - **Some:** wait, or deploy and accept that those platforms are told an order may exist and to check for it. A session awaiting payment leaves the list when its payment lands (it becomes `completed`), when its order is canceled and an event or a read says so (from the `cs:v5` release on), or 24 hours after its order was placed, one whose order call went unanswered 24 hours after that was stored, and one only marked in progress 30 minutes after the mark. (On pods older than the #84 release, each left 30 minutes after its last save.)
 
-**A rollback** to the release before a key move (never further back than the one with gateway #138) is the same split with the roles swapped:
+**A rollback** to the release before a key move (never further back than v1.44.0, the first release that reads the sealed signing keys, section 11) is the same split with the roles swapped:
 
 - Every session the newer release stored, under its own key, is invisible to the old pods and gets the missing-session answer. It is still in Redis until it ends, with the placed-order record beside it (`…:order`), and is found again if this release is deployed again before then.
 - A session stored under the old key before the upgrade is visible again if it has not ended.
 - A payment event for a session under the newer key that reaches an old pod is answered 204 and is not sent again: after a new deploy that session still reads `requires_escalation` until it ends, while `get_order` shows the paid order.
 - What the newer release adds is gone until it is deployed again. Back from `v2`: the old pods store a session without checking what it holds, and two completions of one checkout can again place two orders. Back from `v3`: no checkout holds its cart, and two checkouts on one cart can again each place an order. Back from `v4`: a checkout is no longer bound to the platform that signed its creation, and `get_order` reads no platform's orders.
 
-So run the check above before a rollback too, and do not roll back further than the release with #138: older pods answer a session they cannot see with only "start a new one".
+So run the check above before a rollback too, and do not roll back further than v1.44.0: a pod of an earlier release finds no signing key and mints a new one for every store, a rotation every platform sees.
 
 ## 10. A checkout stuck in progress
 
@@ -753,44 +753,23 @@ Callers are told "in progress" for three upstream timeouts after the mark. After
 
    When an order exists, do not delete the session to "unblock" the platform: a new checkout for the same cart would be a second order. The order is the answer, and a complete of the session, once Django answers again, records it.
 
-## 11. Sealing the stores' signing keys
+## 11. The stores' signing keys
 
-**Applies to:** the release that seals each store's UCP signing key in Redis, and every environment that ran an earlier one.
+Each store's ES256 key signs its order webhooks; its public half is in the store's `/.well-known/ucp`, where platforms verify the webhooks. Redis holds the private key in `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed with AES-256-GCM under `SIGNING_KEY_ENCRYPTION_KEY` and bound to its store. The first pod to need a store's key mints it.
 
-Each store's ES256 key signs its order webhooks; its public half is in the store's `/.well-known/ucp`, where platforms verify the webhooks. Releases before this one held the private key unsealed (`ag:{schema}:ucp:signing_key:es256`, base64), readable by every service sharing that Redis. This release holds it in `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed with AES-256-GCM under `SIGNING_KEY_ENCRYPTION_KEY` and bound to its store. It seals the same key, so the key id and the published key do not change: no platform sees a rotation.
-
-**How the move runs.** A pod of this release reads only the sealed record. The first time it needs a store's key and finds only the unsealed one, it seals that key; it never mints another over it. For a store with no key at all it mints one, sealed, and writes a sentinel into the unsealed record: a pod of the earlier release cannot decode the sentinel (its profile answers 503 for that store) and cannot mint a second key over it. The unsealed records stay until step 3, because pods of the earlier release still read them during the rollout. During the rollout itself, an old pod's dispatcher drops the order webhooks of a store whose first signing key a new pod minted: it reads the sentinel, fails three times and acknowledges them. Only a store that had no key before the rollout is affected; every store that has served its UCP profile already has one.
-
-1. **Before the release, in each environment:** generate a key-encryption key with `openssl rand -base64 32`, one per environment, and save it in Bitwarden (personal vault, GrooveShop) before anything else. Add it as `SIGNING_KEY_ENCRYPTION_KEY` to the SealedSecret `agent-gateway-secrets` in the infrastructure repository (`overlays/staging/` and `overlays/production/sealed-agent-gateway-secrets.yaml`, `kubeseal --merge-into`). The Deployment takes that secret whole (`envFrom`), so nothing else changes. Pods of the earlier release ignore it. A pod of this release without it refuses to start, so a missing value stalls the rollout on the old pods and breaks nothing. So does a wrong one: a pod opens the sealed keys Redis holds as it starts, stays not ready until it has, and exits (`SIGNING_KEY_ENCRYPTION_KEY opens none of the stored signing keys`) when there is at least one and none opens, for example another environment's key. While Redis does not answer it waits, logged `signing keys not checked yet; retrying`, and is simply not ready.
-2. **Deploy the release.**
-3. **Once no pod of the earlier release is left,** seal what is left and delete the unsealed records:
-
-   ```bash
-   kubectl --context grooveshop -n grooveshop-staging exec deploy/agent-gateway -c agent-gateway -- /gateway seal-signing-keys
-   kubectl --context grooveshop -n grooveshop exec deploy/agent-gateway -c agent-gateway -- /gateway seal-signing-keys
-   ```
-
-   It seals every store's key still unsealed, deletes every unsealed record whose key the sealed record holds and every sentinel, logs one `signing keys sealed` line (`sealed`, `already_sealed`, `unsealed_deleted`), and exits non-zero if it left any store alone (`signing key left unsealed`, with the reason). Run it a second time right after: its line then lists no store under `sealed` or `unsealed_deleted`, which proves nothing unsealed is left. Later runs may list stores under `unsealed_deleted`: a store first keyed after step 3 still gets a sentinel, which expires by itself 7 days after it was written, so nothing needs deleting by hand.
-4. **A store it left alone** holds one key unsealed and another sealed. That takes a record deleted by hand while an old pod ran. The new pods publish the sealed key; delete the unsealed record by hand once you know which key platforms were last shown.
+**A new environment** needs its own key-encryption key before its first pod starts: generate one with `openssl rand -base64 32` and save it in Bitwarden (personal vault, GrooveShop) before anything else. In the infrastructure repository add it as `SIGNING_KEY_ENCRYPTION_KEY` to the environment's plaintext `agent-gateway-secrets.yaml` (under `untracked/secrets/unsealed/`, never committed) and seal it with `untracked/secrets/seal.sh <environment>`, which writes `overlays/<environment>/sealed-agent-gateway-secrets.yaml`. Keep it in the plaintext file: the script seals the whole secret from there, and a key missing from it is dropped. The Deployment takes that secret whole (`envFrom`), so nothing else changes. A pod without it refuses to start. A pod opens the sealed keys Redis holds as it starts and is not ready until it has; while Redis does not answer it waits, logged `signing keys not checked yet; retrying`. It exits (`SIGNING_KEY_ENCRYPTION_KEY opens none of the stored signing keys`) when there is at least one key and none opens, for example with another environment's key-encryption key.
 
 **Never change `SIGNING_KEY_ENCRYPTION_KEY` in place.** A key sealed under another one does not open: a pod started with it exits once Redis holds keys and none opens (`AwaitKEK`), and is never ready, so the gateway serves nothing. Django's outbox keeps the order events meanwhile, until the key is right or their attempts run out. Changing it needs every record sealed again under the new key, which no command does yet.
 
-**A rollback** to the earlier release:
-
-- **Before step 3:** every store that had a key before this release keeps it (the unsealed record still holds it). A store whose first key this release minted holds the sentinel for 7 days: until it expires, the earlier release answers 503 on its profile and drops its webhooks after three attempts; after, or once it is deleted, the earlier release mints a new key for the store, a rotation its platforms see.
-- **After step 3:** no unsealed record is left, so the earlier release mints a new key for every store, a rotation every platform sees. Do not roll back past this release once step 3 has run.
-
-The release after every environment has run step 3 deletes the sealing on first use, the sentinel, and the command (`internal/ucp/keys_unsealed.go`, `cmd/gateway/sealkeys.go`). Sentinels written until then expire within 7 days, so that release needs no cleanup of its own.
-
 **Eviction does not happen.** The signing keys carry no TTL, and the gateway's Redis is its own instance with `maxmemory-policy noeviction` and AOF persistence, so nothing evicts them; a full Redis refuses writes instead.
 
-**Giving a store a new key on purpose** (its key leaked). Only once step 3 has run in that environment and no pod of the earlier release is left: while the store's unsealed record holds its key, a pod that finds no sealed record seals that same key again, so deleting the sealed record alone changes nothing. Delete both records, then restart the pods. `redis-cli` runs in the gateway's Redis container, as in section 9 (database 0, `REDISCLI_AUTH` already set):
+**Giving a store a new key on purpose** (its key leaked). Delete its record, then restart the pods. `redis-cli` runs in the gateway's Redis container, as in section 9 (database 0, `REDISCLI_AUTH` already set):
 
 ```bash
 NS=grooveshop # grooveshop-staging for staging
 SCHEMA='<schema>'
 kubectl --context grooveshop -n "$NS" exec redis-gateway-0 -c redis-gateway -- \
-  redis-cli -e -n 0 DEL "ag:$SCHEMA:ucp:signing_key:es256:aes256gcm" "ag:$SCHEMA:ucp:signing_key:es256"
+  redis-cli -e -n 0 DEL "ag:$SCHEMA:ucp:signing_key:es256:aes256gcm"
 kubectl --context grooveshop -n "$NS" rollout restart deploy/agent-gateway
 ```
 

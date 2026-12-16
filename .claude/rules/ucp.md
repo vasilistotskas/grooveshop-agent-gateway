@@ -474,16 +474,6 @@ wins over this page.
   Redis holds keys and the key opens none of them. The records carry no
   TTL: the gateway's Redis is its own instance with `noeviction`, so
   nothing evicts them. A pod holds a key in memory from its first use.
-  The move from the
-  unsealed record (`ag:{schema}:ucp:signing_key:es256`,
-  `keys_unsealed.go`) keeps every key, kid and published JWK included:
-  a store's unsealed key is sealed the first time a pod needs it; a key
-  minted for a store with none leaves a sentinel no earlier release can
-  decode in the unsealed record, expiring after 7 days, so an older pod
-  never mints a second key; `/gateway seal-signing-keys` seals the rest and deletes the
-  unsealed records and sentinels once no older pod is left. That code
-  goes in the release after every environment has run the command
-  (`docs/agent-protocols-runbook.md`, "Sealing the stores' signing keys").
 
 ## Signatures
 

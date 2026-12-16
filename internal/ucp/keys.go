@@ -50,30 +50,6 @@ func sealContext(schema string) []byte {
 // kekBytes is the length of the key-encryption key: AES-256.
 const kekBytes = 32
 
-// mintScript stores a newly minted sealed key ARGV[1] at KEYS[1] and
-// returns 1, unless a key is there (0) or the store's unsealed record
-// KEYS[2] holds a key an earlier release minted (-1): that key is the
-// store's, and is sealed instead (sealUnsealedOf). With the sealed key it
-// writes the sentinel ARGV[2] to KEYS[2] where nothing is, so a pod of an
-// earlier release finds a record it cannot decode, and answers 503,
-// instead of minting a second key for the store. The sentinel expires
-// after ARGV[3] ms (unsealedSentinelTTL). A run repeated because
-// its reply was lost finds its own record and returns 0, and the caller
-// reads that record.
-//
-// KEYS[2] and the sentinel go with the unsealed record (keys_unsealed.go).
-var mintScript = redis.NewScript(`
-local unsealed = redis.call('GET', KEYS[2])
-if unsealed and unsealed ~= ARGV[2] then
-  return -1
-end
-if redis.call('SET', KEYS[1], ARGV[1], 'NX') then
-  redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3])
-  return 1
-end
-return 0
-`)
-
 // maxKeyEntries bounds the in-process key cache the same way the tenant
 // resolver bounds its map: real schema counts are tiny, the bound only
 // guards against cardinality abuse.
@@ -240,23 +216,15 @@ func (k *Keys) loadOrCreate(
 		if err != nil {
 			return nil, err
 		}
-		// Set only where no key is, so concurrent pods agree on one key;
-		// a lost race re-reads the winner.
-		stored, err := mintScript.Run(ctx, k.rdb,
-			[]string{redisKey, unsealedKeyRedisKey(schema)},
-			k.seal(schema, scalar), unsealedSentinel,
-			unsealedSentinelTTL.Milliseconds()).Int()
-		switch {
-		case err != nil:
+		// Set only where no key is, so concurrent pods agree on one key. A
+		// lost race re-reads the winner, and so does a write repeated
+		// because its reply was lost: it finds its own record.
+		minted, err := k.rdb.SetNX(ctx, redisKey,
+			k.seal(schema, scalar), 0).Result()
+		if err != nil {
 			return nil, fmt.Errorf("ucp: persist key: %w", err)
-		case stored < 0:
-			// A pod of an earlier release minted the store's key: seal
-			// that key, never a new one, then read it.
-			if err := k.sealUnsealedOf(ctx, schema); err != nil {
-				return nil, err
-			}
-			return k.loadOrCreate(ctx, schema)
-		case stored == 0:
+		}
+		if !minted {
 			return k.loadOrCreate(ctx, schema)
 		}
 		return SigningKeyFromScalar(scalar)
