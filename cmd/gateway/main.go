@@ -26,21 +26,17 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(start(os.Stdout, os.Args[1:]))
+	os.Exit(start(os.Stdout))
 }
 
-// start runs the command args name and returns the process's exit code.
+// start runs the gateway and returns the process's exit code.
 // The logger is built first, at info until the configuration names the
 // level, so every line, a boot failure's included, is JSON through the
 // one handler.
-func start(stdout io.Writer, args []string) int {
+func start(stdout io.Writer) int {
 	l := &logging{level: new(slog.LevelVar)}
 	l.log = obs.NewLogger(stdout, l.level, version)
-	cmd := run
-	if len(args) > 0 && args[0] == ucp.SealCommand {
-		cmd = sealSigningKeys
-	}
-	if err := cmd(l); err != nil {
+	if err := run(l); err != nil {
 		l.log.Error("fatal", slog.String("error", err.Error()))
 		return 1
 	}
@@ -104,8 +100,7 @@ func run(l *logging) error {
 		dj, rdb, cfg.TenantCacheTTL, cfg.NegativeCacheTTL, log, metrics,
 	)
 
-	// Signing keys are per tenant schema and load lazily at first use,
-	// sealing a key an earlier release stored unsealed.
+	// Signing keys are per tenant schema and load lazily at first use.
 	keys, err := ucp.NewKeys(rdb, cfg.SigningKeyKEK)
 	if err != nil {
 		return err

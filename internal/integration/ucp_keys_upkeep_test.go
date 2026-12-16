@@ -244,20 +244,3 @@ func TestAwaitKEKStopsWithItsContext(t *testing.T) {
 		context.DeadlineExceeded)
 	require.Error(t, keys.Checked())
 }
-
-// The sentinel a mint leaves expires by itself, so stores first keyed
-// after the seal command ran leave nothing behind for good; the key
-// itself never expires.
-func TestTheSentinelExpires(t *testing.T) {
-	rdb := startRedis(t)
-	ctx := t.Context()
-	_, err := newKeys(t, rdb, testKEK(t)).ForSchema(ctx, "alpha")
-	require.NoError(t, err)
-	ttl, err := rdb.PTTL(ctx, unsealedKeyName("alpha")).Result()
-	require.NoError(t, err)
-	assert.Positive(t, ttl)
-	assert.LessOrEqual(t, ttl, 7*24*time.Hour)
-	keyTTL, err := rdb.PTTL(ctx, sealedKeyName("alpha")).Result()
-	require.NoError(t, err)
-	assert.Equal(t, time.Duration(-1), keyTTL)
-}

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -22,12 +24,6 @@ import (
 // sealedKeyName is the record a store's signing key is held in.
 func sealedKeyName(schema string) string {
 	return "ag:" + schema + ":ucp:signing_key:es256:aes256gcm"
-}
-
-// unsealedKeyName is the record releases before the sealed one held a
-// store's key in.
-func unsealedKeyName(schema string) string {
-	return "ag:" + schema + ":ucp:signing_key:es256"
 }
 
 // testKEK is a fresh key-encryption key.
@@ -45,20 +41,6 @@ func newKeys(t *testing.T, rdb *redis.Client, kek []byte) *ucp.Keys {
 	keys, err := ucp.NewKeys(rdb, kek)
 	require.NoError(t, err)
 	return keys
-}
-
-// unsealedScalar writes schema's key as releases before the sealed one
-// stored it, and returns the scalar's base64.
-func unsealedScalar(t *testing.T, rdb *redis.Client, schema string) string {
-	t.Helper()
-	raw := make([]byte, 32)
-	_, err := rand.Read(raw)
-	require.NoError(t, err)
-	raw[0] &= 0x7f // below the P-256 order
-	encoded := base64.StdEncoding.EncodeToString(raw)
-	require.NoError(t, rdb.Set(t.Context(), unsealedKeyName(schema),
-		encoded, 0).Err())
-	return encoded
 }
 
 func TestSigningKeysDistinctPerSchema(t *testing.T) {
@@ -81,8 +63,9 @@ func TestSigningKeysDistinctPerSchema(t *testing.T) {
 	assert.Equal(t, alpha.JWK(), again.JWK())
 }
 
-// Redis holds a store's key sealed: not the scalar, not its base64, and
-// nothing under the unsealed record's name.
+// Redis holds a store's key sealed, and only there: the record carries
+// neither the scalar nor its base64, never expires, and is the only one a
+// mint writes.
 func TestSigningKeyIsSealedInRedis(t *testing.T) {
 	rdb := startRedis(t)
 	ctx := t.Context()
@@ -98,12 +81,12 @@ func TestSigningKeyIsSealedInRedis(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), string(scalar))
 
-	// The unsealed record holds no key: only a value an earlier release
-	// cannot decode.
-	unsealed, err := rdb.Get(ctx, unsealedKeyName("alpha")).Result()
+	ttl, err := rdb.PTTL(ctx, sealedKeyName("alpha")).Result()
 	require.NoError(t, err)
-	_, err = base64.StdEncoding.DecodeString(unsealed)
-	require.Error(t, err)
+	assert.Equal(t, time.Duration(-1), ttl, "the key never expires")
+	names, err := rdb.Keys(ctx, "*").Result()
+	require.NoError(t, err)
+	assert.Equal(t, []string{sealedKeyName("alpha")}, names)
 }
 
 // A sealed key opens only where it was sealed. Another key-encryption
@@ -153,148 +136,37 @@ func TestNoSchemaAdoptsAGlobalKey(t *testing.T) {
 	assert.NotEmpty(t, key.KID)
 }
 
-// Sealing keeps every store's key: the sealed record holds the scalar
-// the unsealed one held, so the key id and the published key are the
-// ones platforms already verify against. The unsealed record stays
-// until the deleting run, which removes it.
-func TestSealUnsealedKeepsEveryStoresKey(t *testing.T) {
+// Pods that need a store's first key at the same time agree on one: the
+// first mint is kept and every other pod reads it.
+func TestConcurrentFirstUseMintsOneKey(t *testing.T) {
 	rdb := startRedis(t)
 	ctx := t.Context()
 	kek := testKEK(t)
-	alphaPlain := unsealedScalar(t, rdb, "alpha")
-	betaPlain := unsealedScalar(t, rdb, "beta")
-	// A store whose key this release minted: sealed, and a sentinel in
-	// the unsealed record.
-	gamma, err := newKeys(t, rdb, kek).ForSchema(ctx, "gamma")
-	require.NoError(t, err)
-
-	keys := newKeys(t, rdb, kek)
-	report, err := keys.SealUnsealed(ctx, false)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"alpha", "beta"}, report.Sealed)
-	assert.Empty(t, report.Conflicts)
-	assert.Empty(t, report.Deleted)
-	for schema, plain := range map[string]string{
-		"alpha": alphaPlain, "beta": betaPlain,
-	} {
-		key, err := keys.ForSchema(ctx, schema)
-		require.NoError(t, err)
-		scalar, err := key.Private.Bytes()
-		require.NoError(t, err)
-		assert.Equal(t, plain, base64.StdEncoding.EncodeToString(scalar),
-			"%s keeps its key", schema)
-		still, err := rdb.Get(ctx, unsealedKeyName(schema)).Result()
-		require.NoError(t, err, "pods of the earlier release still read it")
-		assert.Equal(t, plain, still)
+	const pods = 16
+	kids := make([]string, pods)
+	errs := make([]error, pods)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range pods {
+		keys := newKeys(t, rdb, kek)
+		wg.Go(func() {
+			<-start
+			key, err := keys.ForSchema(ctx, "alpha")
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			kids[i] = key.KID
+		})
 	}
-	again, err := keys.ForSchema(ctx, "gamma")
+	close(start)
+	wg.Wait()
+	stored, err := newKeys(t, rdb, kek).ForSchema(ctx, "alpha")
 	require.NoError(t, err)
-	assert.Equal(t, gamma.KID, again.KID)
-
-	// Run again, deleting: nothing is sealed twice, and every unsealed
-	// record whose key is sealed is gone, the sentinel too.
-	report, err = newKeys(t, rdb, kek).SealUnsealed(ctx, true)
-	require.NoError(t, err)
-	assert.Empty(t, report.Sealed)
-	assert.ElementsMatch(t, []string{"alpha", "beta"}, report.AlreadySealed)
-	assert.ElementsMatch(t, []string{"alpha", "beta", "gamma"},
-		report.Deleted)
-	left, err := rdb.Keys(ctx, "ag:*:ucp:signing_key:es256").Result()
-	require.NoError(t, err)
-	assert.Empty(t, left)
-	alpha, err := newKeys(t, rdb, kek).ForSchema(ctx, "alpha")
-	require.NoError(t, err)
-	scalar, err := alpha.Private.Bytes()
-	require.NoError(t, err)
-	assert.Equal(t, alphaPlain, base64.StdEncoding.EncodeToString(scalar))
-}
-
-// A store whose unsealed record holds one key and sealed record another
-// keeps both, reported: deleting either would rotate a key a platform
-// may hold. So does a record that is not a key.
-func TestSealUnsealedLeavesConflictsAlone(t *testing.T) {
-	rdb := startRedis(t)
-	ctx := t.Context()
-	kek := testKEK(t)
-	_, err := newKeys(t, rdb, kek).ForSchema(ctx, "alpha")
-	require.NoError(t, err)
-	unsealedScalar(t, rdb, "alpha")
-	require.NoError(t, rdb.Set(ctx, unsealedKeyName("beta"), "not a key",
-		0).Err())
-
-	report, err := newKeys(t, rdb, kek).SealUnsealed(ctx, true)
-	require.NoError(t, err)
-	assert.Contains(t, report.Conflicts, "alpha")
-	assert.Contains(t, report.Conflicts, "beta")
-	assert.Empty(t, report.Deleted)
-	n, err := rdb.Exists(ctx, unsealedKeyName("alpha"),
-		unsealedKeyName("beta")).Result()
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, n)
-}
-
-// A store whose key an earlier release stored unsealed is served with
-// that key from its first use: sealed on demand, never a new one, so the
-// published key does not change. The unsealed record stays for the pods
-// of the earlier release.
-func TestAnUnsealedKeyIsSealedOnFirstUse(t *testing.T) {
-	rdb := startRedis(t)
-	ctx := t.Context()
-	kek := testKEK(t)
-	plain := unsealedScalar(t, rdb, "alpha")
-
-	key, err := newKeys(t, rdb, kek).ForSchema(ctx, "alpha")
-	require.NoError(t, err)
-	scalar, err := key.Private.Bytes()
-	require.NoError(t, err)
-	assert.Equal(t, plain, base64.StdEncoding.EncodeToString(scalar))
-
-	n, err := rdb.Exists(ctx, sealedKeyName("alpha")).Result()
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, n)
-	still, err := rdb.Get(ctx, unsealedKeyName("alpha")).Result()
-	require.NoError(t, err)
-	assert.Equal(t, plain, still)
-
-	again, err := newKeys(t, rdb, kek).ForSchema(ctx, "alpha")
-	require.NoError(t, err)
-	assert.Equal(t, key.KID, again.KID)
-}
-
-// An unsealed record that is not a key is refused, never replaced by a
-// new key.
-func TestAnUnsealedRecordThatIsNotAKeyIsRefused(t *testing.T) {
-	rdb := startRedis(t)
-	ctx := t.Context()
-	require.NoError(t, rdb.Set(ctx, unsealedKeyName("alpha"), "not a key",
-		0).Err())
-
-	_, err := newKeys(t, rdb, testKEK(t)).ForSchema(ctx, "alpha")
-	require.Error(t, err)
-	n, err := rdb.Exists(ctx, sealedKeyName("alpha")).Result()
-	require.NoError(t, err)
-	assert.Zero(t, n)
-}
-
-// A key this release mints leaves the unsealed record taken by a value
-// that is not base64: a pod of an earlier release, which SETNXes that
-// record and decodes it, can neither mint a second key for the store nor
-// read one, so the store never has two keys.
-func TestAMintedKeyBarsAnEarlierReleaseFromMintingAnother(t *testing.T) {
-	rdb := startRedis(t)
-	ctx := t.Context()
-	_, err := newKeys(t, rdb, testKEK(t)).ForSchema(ctx, "alpha")
-	require.NoError(t, err)
-
-	// What a pod of the earlier release does on a cold cache.
-	minted := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	set, err := rdb.SetNX(ctx, unsealedKeyName("alpha"), minted, 0).Result()
-	require.NoError(t, err)
-	assert.False(t, set, "the earlier release mints no second key")
-	held, err := rdb.Get(ctx, unsealedKeyName("alpha")).Result()
-	require.NoError(t, err)
-	_, err = base64.StdEncoding.DecodeString(held)
-	require.Error(t, err, "and it cannot read one: it answers 503")
+	for i := range pods {
+		require.NoError(t, errs[i])
+		assert.Equal(t, stored.KID, kids[i], "pod %d", i)
+	}
 }
 
 func TestProfilePublishesOnlyOwnKey(t *testing.T) {

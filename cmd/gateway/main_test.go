@@ -37,7 +37,7 @@ func TestABootFailureIsOneJSONLine(t *testing.T) {
 	t.Setenv("LOG_LEVEL", "loud")
 	var out bytes.Buffer
 
-	code := start(&out, nil)
+	code := start(&out)
 
 	assert.Equal(t, 1, code)
 	lines := jsonLines(t, out.String())
@@ -71,7 +71,7 @@ func TestAFailureAfterTheConfigurationNamesItsEnvironment(t *testing.T) {
 	}
 	var out bytes.Buffer
 
-	code := start(&out, nil)
+	code := start(&out)
 
 	assert.Equal(t, 1, code)
 	lines := jsonLines(t, out.String())
