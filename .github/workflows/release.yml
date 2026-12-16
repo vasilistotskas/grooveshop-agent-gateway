@@ -68,8 +68,9 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      # After the logins: it pulls BuildKit from Docker Hub, and without
-      # ours that pull shares the runners' rate limit (429 on v1.67.2).
+      # After the logins: it pulls BuildKit from Docker Hub. Before them
+      # the pull uses the login GitHub puts on its runners, which Docker
+      # Hub refused on 2026-12-16 (actions/runner-images#15549).
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
