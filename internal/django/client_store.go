@@ -3,6 +3,9 @@ package django
 import (
 	"context"
 	"net/url"
+	"sync"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 )
 
 // PublicSettings are the store values Django serves anonymously, keyed
@@ -93,4 +96,32 @@ func (c *Client) ContentPage(
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ContentPageRead is one page ContentPages read: the page, or the error
+// ContentPage answered for it.
+type ContentPageRead struct {
+	Page *ContentPage
+	Err  error
+}
+
+// ContentPages reads the pages slugs names at once, each as ContentPage
+// does, and answers each in the place of its slug. One page's error ends
+// no other read. A panic while reading one is that page's error
+// (obs.Recover): on its own goroutine it would end the process.
+func (c *Client) ContentPages(
+	ctx context.Context, host, lang string, slugs []string,
+) []ContentPageRead {
+	reads := make([]ContentPageRead, len(slugs))
+	var wg sync.WaitGroup
+	for i, slug := range slugs {
+		wg.Go(func() {
+			read := &reads[i]
+			defer obs.Recover(ctx, c.log, "django: content page "+slug,
+				&read.Err)
+			read.Page, read.Err = c.ContentPage(ctx, host, lang, slug)
+		})
+	}
+	wg.Wait()
+	return reads
 }

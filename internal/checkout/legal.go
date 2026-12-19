@@ -52,18 +52,21 @@ func Present(
 }
 
 // readLegal reads the version of each checkout legal text in force in the
-// checkout's language: the store's default, which every UCP and ACP
-// checkout links its pages in and places its order in (Flow.place sends
-// t.DefaultLocale). A page the store publishes no text of there, or does
-// not publish at all, has no version; a page that is not read, or that
-// Django does not serve as a checkout legal text (no contentHashes), is
-// an error: the checkout cannot say what it links.
+// checkout's language, the pages at once (django.Client.ContentPages):
+// the store's default, which every UCP and ACP checkout links its pages
+// in and places its order in (Flow.place sends t.DefaultLocale). A page
+// the store publishes no text of there, or does not publish at all, has
+// no version; a page that is not read, or that Django does not serve as
+// a checkout legal text (no contentHashes), is an error: the checkout
+// cannot say what it links.
 func readLegal(
 	ctx context.Context, dj *django.Client, t *tenant.Tenant,
 ) ([]ShownText, error) {
+	reads := dj.ContentPages(ctx, t.Domain, t.DefaultLocale,
+		django.CheckoutConsentSlugs)
 	texts := make([]ShownText, 0, len(django.CheckoutConsentSlugs))
-	for _, slug := range django.CheckoutConsentSlugs {
-		page, err := dj.ContentPage(ctx, t.Domain, t.DefaultLocale, slug)
+	for i, slug := range django.CheckoutConsentSlugs {
+		page, err := reads[i].Page, reads[i].Err
 		switch {
 		case errors.Is(err, django.ErrNotFound):
 			texts = append(texts, ShownText{Slug: slug})
