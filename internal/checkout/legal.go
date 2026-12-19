@@ -29,6 +29,29 @@ type ShownText struct {
 	ContentHash string `json:"contentHash,omitempty"`
 }
 
+// UnavailableLegal lists the linked pages without a version in the
+// checkout's language. Present fills Legal in consent order only for
+// open sessions without an order.
+func (p *Pricing) UnavailableLegal() []string {
+	var slugs []string
+	for _, text := range p.Legal {
+		if text.ContentHash == "" {
+			slugs = append(slugs, text.Slug)
+		}
+	}
+	return slugs
+}
+
+// UnavailableLegalContent tells the buyer what blocks completion.
+func UnavailableLegalContent(slug string) string {
+	name := "privacy policy"
+	if slug == django.ContentPageTerms {
+		name = "terms of service"
+	}
+	return "The store must publish its " + name + " in this " +
+		"checkout's language before checkout can be completed."
+}
+
 // Present renders what a checkout shows: its Pricing, and while it is
 // open the version of each legal text its terms and privacy links lead
 // to. It records what the render publishes (Session.Show), which the

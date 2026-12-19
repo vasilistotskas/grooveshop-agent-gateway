@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,10 +85,6 @@ func Render(
 		FulfillmentOptions: []FulfillmentOption{},
 		Totals:             []Total{},
 		Messages:           []Message{},
-		Links: []Link{
-			{Type: "terms_of_use", URL: links.Terms()},
-			{Type: "privacy_policy", URL: links.Privacy()},
-		},
 		// Handoff and session recovery: the buyer claims this cart in the
 		// browser and finishes checkout there (card payment included).
 		ContinueURL: links.CartClaim(s.CartID),
@@ -172,6 +169,22 @@ func Render(
 	// An ACP session carries a pay way only when the store offers a
 	// collect-later method for its delivery (Handler.selectPayWay).
 	out.Status = statusOf(s, s.PayWayID > 0)
+
+	unavailable := pricing.UnavailableLegal()
+	addLink := func(slug, kind, url string) {
+		out.Links = append(out.Links, Link{Type: kind, URL: url})
+		if !slices.Contains(unavailable, slug) {
+			return
+		}
+		out.Status = "not_ready_for_payment"
+		out.Messages = append(out.Messages, Message{
+			Type: "error", Code: "unsupported", ContentType: "plain",
+			Param:   fmt.Sprintf("$.links[%d]", len(out.Links)-1),
+			Content: checkout.UnavailableLegalContent(slug),
+		})
+	}
+	addLink(django.ContentPageTerms, "terms_of_use", links.Terms())
+	addLink(django.ContentPagePrivacy, "privacy_policy", links.Privacy())
 
 	appendStateMessages(s, out)
 	if refusals := refusedChoices(s, pricing); len(refusals) > 0 && s.Open() {
