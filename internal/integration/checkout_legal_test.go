@@ -20,12 +20,13 @@ const (
 	fixturePrivacyHash = "a8f1507101ea66e4d259140002fbf026a0d989531c01a50ca36594a2680ca647"
 )
 
-// legalDocumentsOf is the legalDocuments an order carries for the versions
-// given, as the fake decodes the body.
-func legalDocumentsOf(terms, privacy string) []any {
+// legalDocumentsOf is the legalDocuments an order carries for the version
+// of the terms given and the fixture's privacy policy, as the fake
+// decodes the body.
+func legalDocumentsOf(terms string) []any {
 	return []any{
 		map[string]any{"slug": "terms", "contentHash": terms},
-		map[string]any{"slug": "privacy", "contentHash": privacy},
+		map[string]any{"slug": "privacy", "contentHash": fixturePrivacyHash},
 	}
 }
 
@@ -44,7 +45,7 @@ func TestAnOrderAcceptsTheLegalTextsItsCheckoutLinked(t *testing.T) {
 			assert.Equal(t, "completed",
 				surface.complete(ctx, id, uuid.NewString(), nil))
 			assert.Equal(t,
-				legalDocumentsOf(fixtureTermsHash, fixturePrivacyHash),
+				legalDocumentsOf(fixtureTermsHash),
 				stack.faults.legalSent.Load(),
 				"the versions the checkout's read linked")
 
@@ -88,9 +89,54 @@ func TestAnOrderAcceptsTheLegalTextsItsCheckoutLinked(t *testing.T) {
 			assert.Equal(t, "completed",
 				surface.complete(ctx, id, uuid.NewString(), nil))
 			assert.Equal(t,
-				legalDocumentsOf(editedTermsHash, fixturePrivacyHash),
+				legalDocumentsOf(editedTermsHash),
 				stack.faults.legalSent.Load(),
 				"the versions the read linked")
+		})
+	}
+}
+
+// A read after the store edited its terms, which the buyer may never
+// have been shown (an agent's background read), does not move the
+// versions the order accepts: it sends those the checkout linked first,
+// Django refuses them as changed, and nothing is placed. The read after
+// that refusal links, and stores, the texts in force, and the order
+// accepts those.
+func TestAReadAfterAnEditKeepsTheVersionsTheCheckoutLinkedFirst(t *testing.T) {
+	stack := startUCPGateway(t)
+	for _, surface := range completionSurfaces(t, stack) {
+		t.Run(surface.name, func(t *testing.T) {
+			ctx := t.Context()
+			id := surface.ready(t)
+			stack.faults.termsEdited.Store(true)
+			defer stack.faults.termsEdited.Store(false)
+
+			read := surface.read(ctx, id)
+			require.Contains(t,
+				[]string{"ready_for_complete", "ready_for_payment"},
+				read.status)
+			placed := stack.faults.ordersPlaced.Load()
+			refused := surface.answer(ctx, id, uuid.NewString(), nil)
+			assert.Empty(t, refused.status, "no checkout is shown")
+			switch surface.name {
+			case "ucp":
+				assert.Contains(t, refused.refusal, "legal_document_changed")
+			case "acp":
+				assert.Equal(t, "400 legal_document_changed", refused.refusal)
+			}
+			assert.Equal(t,
+				legalDocumentsOf(fixtureTermsHash),
+				stack.faults.legalSent.Load(),
+				"the versions the checkout linked first")
+			assert.Equal(t, placed, stack.faults.ordersPlaced.Load())
+
+			surface.read(ctx, id)
+			assert.Equal(t, "completed",
+				surface.complete(ctx, id, uuid.NewString(), nil))
+			assert.Equal(t,
+				legalDocumentsOf(editedTermsHash),
+				stack.faults.legalSent.Load(),
+				"the versions the read after the refusal linked")
 		})
 	}
 }

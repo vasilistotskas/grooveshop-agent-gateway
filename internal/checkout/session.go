@@ -283,10 +283,10 @@ func (s *Session) creator() Caller {
 // a checkout that names its method only at completion is placed from the
 // cart it showed.
 //
-// Legal is the version of each checkout legal text whose link the render
-// gave (Present), which the order accepts (django.OrderCreate.
-// LegalDocuments): empty when the render read none, and once Django
-// refused them as changed (Flow.place), so the checkout presents the
+// Legal is the version of each checkout legal text whose link the
+// checkout gave first (Present), which the order accepts
+// (django.OrderCreate.LegalDocuments): empty when the render read none,
+// and once Django refused them (Flow.place), so the checkout presents the
 // texts in force again before an order.
 type Shown struct {
 	Total      django.ExpectedTotal `json:"total"`

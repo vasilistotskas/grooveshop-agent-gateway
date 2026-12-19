@@ -327,9 +327,9 @@ wins over this page.
   what was stored before, so it places nothing at a total or from a cart
   no answer showed, and a complete after the read places the order at
   what the read showed. The order also sends the versions of the terms
-  and privacy policy the checkout's `links` led to (`Shown.Legal`, read
-  in the store's default language, which the links use whatever the
-  request's): one Django refuses because a text changed since is the
+  and privacy policy the checkout's `links` led to when it first gave
+  them (`Shown.Legal`, read in the store's default language, which the
+  links use whatever the request's; a later read keeps them): one Django refuses because a text changed since is the
   tool error `legal_document_changed`, its claim released, and the
   checkout drops the versions it recorded, so a complete before the
   next read is `missing` and that read presents, and stores, the texts

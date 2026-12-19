@@ -31,10 +31,17 @@ type ShownText struct {
 
 // Present renders what a checkout shows: its Pricing, and while it is
 // open the version of each legal text its terms and privacy links lead
-// to, read from Django when the render is, never from a cache. It records
-// what the render publishes (Session.Show), which the caller stores: the
-// order is placed with those versions (Flow.place), so a later render,
-// which reads them again, presents and records the texts in force then.
+// to. It records what the render publishes (Session.Show), which the
+// caller stores: the order is placed with those versions (Flow.place).
+//
+// The versions are those the checkout linked first. A render of a
+// session that holds none an order can accept (Shown.accepted) reads
+// them from Django, never from a cache; a later render keeps them. No
+// read moves what the order accepts, so one the buyer may never have
+// been shown (an agent's background read) cannot make the order accept
+// a text edited since the buyer was: Django refuses the versions linked
+// first as changed, Flow.place drops them, and the next render reads,
+// and the agent presents, the texts in force.
 func Present(
 	ctx context.Context, dj *django.Client, t *tenant.Tenant, s *Session,
 ) (*Pricing, error) {
@@ -43,7 +50,9 @@ func Present(
 		return nil, err
 	}
 	if s.Open() && p.Order == nil {
-		if p.Legal, err = readLegal(ctx, dj, t); err != nil {
+		if s.Shown.accepted() == nil {
+			p.Legal = s.Shown.Legal
+		} else if p.Legal, err = readLegal(ctx, dj, t); err != nil {
 			return nil, err
 		}
 	}

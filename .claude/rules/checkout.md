@@ -399,9 +399,12 @@ Loads when working on a checkout session on either surface, its completion, its 
     another version is a change to store too. The calls holding its lock store it with their
     own write: UCP's `rendered` with the status and expiry, ACP's
     `storeShown`, a create with its session. A read holds no lock
-    (`mcpsrv.unlocked`, ACP's GET and HEAD), and stores it only by taking
+    (`mcpsrv.unlocked`, ACP's GET), and stores it only by taking
     the lock while no call holds it (`Store.StoreShown`): storing over
-    an update or completion would make that call's own save fail. **A
+    an update or completion would make that call's own save fail. An
+    ACP HEAD renders as GET does but sends no body, so it shows nothing
+    and stores nothing (`Handler.renderBody`): the order is never placed
+    at a total, a cart or a text no answer carried. **A
     changed total that cannot be stored is not published**: the answer
     is busy (the lock is held), changed (stored since) or unavailable
     (Redis failed), never the checkout at it, since its order would be
@@ -432,15 +435,21 @@ Loads when working on a checkout session on either surface, its completion, its 
     The digest holds no pay way, so a UCP complete that names a
     checkout's first payment method is placed from the cart it showed
     too.
-  - **The order accepts the legal texts the checkout linked**
-    (django-api #1140). Every render of an open checkout without an
+  - **The order accepts the legal texts the checkout linked first**
+    (django-api #1140). A render of an open checkout without an
     order (`checkout.Present`, which both surfaces render through)
-    reads the store's terms and privacy pages
+    whose session holds no versions an order can accept
+    (`Shown.accepted`) reads the store's terms and privacy pages
     (`django.CheckoutConsentSlugs`) in the checkout's language, the
     store's default that the links and the order use, and records each
     page's `contentHashes` entry for it in `Shown.Legal`, read when the
-    render is, never cached. A page Django does not have (404), or has
-    no text of in that language, is recorded without a version; one
+    render is, never cached. A later render keeps the versions recorded:
+    no read moves what the order accepts, so one the buyer may never
+    have been shown (an agent's background read) cannot make the order
+    accept a text edited since the buyer was. The edit is Django's to
+    refuse, below. A page Django does not have (404), or has
+    no text of in that language, is recorded without a version, which
+    no order accepts, so the next render reads it again; one
     that cannot be read, or is served without `contentHashes`, fails the
     render (unavailable). `Flow.admit` refuses a checkout whose stored
     render recorded no versions (`ErrTermsNotShown`, which is
