@@ -1181,11 +1181,19 @@
       },
       "ContentPageDetail": {
         "properties": {
+          "contentHashes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "nullable": true,
+            "type": "object"
+          },
           "slug": {
             "type": "string"
           }
         },
         "required": [
+          "contentHashes",
           "slug"
         ],
         "type": "object"
@@ -1621,6 +1629,12 @@
           "lastName": {
             "type": "string"
           },
+          "legalDocuments": {
+            "items": {
+              "$ref": "#/components/schemas/ShownLegalDocumentRequest"
+            },
+            "type": "array"
+          },
           "payWayId": {
             "type": "integer"
           },
@@ -1654,6 +1668,7 @@
           "expectedTotal",
           "firstName",
           "lastName",
+          "legalDocuments",
           "payWayId",
           "phone",
           "termsAccepted"
@@ -3145,6 +3160,22 @@
           "price",
           "providerCode",
           "providerName"
+        ],
+        "type": "object"
+      },
+      "ShownLegalDocumentRequest": {
+        "properties": {
+          "contentHash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentHash",
+          "slug"
         ],
         "type": "object"
       },

@@ -13,5 +13,9 @@
   },
   "createdAt": "2026-09-17T10:00:00.000000+03:00",
   "updatedAt": "2026-10-20T10:00:00.000000+03:00",
-  "publishedAt": "2026-09-17T10:00:00.000000+03:00"
+  "publishedAt": "2026-09-17T10:00:00.000000+03:00",
+  "translatedLocales": [
+    "el"
+  ],
+  "contentHashes": null
 }

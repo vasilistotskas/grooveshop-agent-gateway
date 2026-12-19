@@ -79,10 +79,12 @@ func TestQuoteSendsTheChoicesMade(t *testing.T) {
 		"nothing chosen, an empty object sent")
 }
 
-// The expected total and the expected cart digest always ride the
-// order, so Django creates it only at the total the buyer was shown and
-// from the cart that total was quoted for; Django's refusal of another
-// total, or of another cart, is its own error.
+// The expected total, the expected cart digest and the versions of the
+// legal texts shown always ride the order, so Django creates it only at
+// the total the buyer was shown, from the cart that total was quoted for
+// and under the texts the buyer was linked; Django's refusal of another
+// total, another cart or another text, or of a text it has none of in
+// the order's language, is its own error.
 func TestCreateOrderSendsTheExpectedTotalAndCart(t *testing.T) {
 	var got map[string]any
 	refusal := ""
@@ -105,6 +107,10 @@ func TestCreateOrderSendsTheExpectedTotalAndCart(t *testing.T) {
 		PayWayID:           3,
 		ExpectedTotal:      ExpectedTotal{Amount: 93626, Currency: "EUR"},
 		ExpectedCartDigest: fixtureCartDigest,
+		LegalDocuments: []LegalDocument{
+			{Slug: ContentPageTerms, ContentHash: termsHash},
+			{Slug: ContentPagePrivacy, ContentHash: privacyHash},
+		},
 	}
 
 	_, err := c.CreateOrder(t.Context(), "shop.example.test", "el",
@@ -114,6 +120,10 @@ func TestCreateOrderSendsTheExpectedTotalAndCart(t *testing.T) {
 		"amount": float64(93626), "currency": "EUR",
 	}, got["expectedTotal"])
 	assert.Equal(t, fixtureCartDigest, got["expectedCartDigest"])
+	assert.Equal(t, []any{
+		map[string]any{"slug": "terms", "contentHash": termsHash},
+		map[string]any{"slug": "privacy", "contentHash": privacyHash},
+	}, got["legalDocuments"])
 
 	for fixture, want := range map[string]struct {
 		sentinel, other error
@@ -123,6 +133,12 @@ func TestCreateOrderSendsTheExpectedTotalAndCart(t *testing.T) {
 			ErrTotalChanged, ErrCartChanged, CodeTotalChanged},
 		"order_cart_changed.json": {
 			ErrCartChanged, ErrTotalChanged, CodeCartChanged},
+		"order_legal_document_changed.json": {
+			ErrLegalDocumentChanged, ErrLegalDocumentUnavailable,
+			CodeLegalDocumentChanged},
+		"order_legal_document_unavailable.json": {
+			ErrLegalDocumentUnavailable, ErrLegalDocumentChanged,
+			CodeLegalDocumentUnavailable},
 	} {
 		refusal = fixture
 		_, err = c.CreateOrder(t.Context(), "shop.example.test", "el",

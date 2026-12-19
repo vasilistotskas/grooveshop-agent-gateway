@@ -298,7 +298,7 @@ Loads when working on a checkout session on either surface, its completion, its 
       warn and answered 204, and the session is left as it is: a
       session is never completed without its order. The record
       `Flow.place` writes beside the session (`Store.IndexOrder`:
-      `ag:{schema}:cs:v8:{id}:order`, the order's uuid) is for calls on
+      `ag:{schema}:cs:v9:{id}:order`, the order's uuid) is for calls on
       the session, not events: it can be lost (a flush or a
       restore);
     - the event's order status and payment status set the status
@@ -393,12 +393,19 @@ Loads when working on a checkout session on either surface, its completion, its 
   - **What was shown is stored, never over a call that holds the
     lock.** Every render of an open checkout sets `Session.Shown`
     (`Session.Show`): the total and the cart digest, and the same total
-    of another cart is a change to store. The calls holding its lock store it with their
+    of another cart is a change to store. A render of an open checkout
+    without an order also records the version of each checkout legal
+    text it links first (`checkout.Present`, `Shown.Legal`, below): a
+    render that reads them, because the session holds none an order
+    can accept, stores what it read. The calls holding its lock store it with their
     own write: UCP's `rendered` with the status and expiry, ACP's
     `storeShown`, a create with its session. A read holds no lock
-    (`mcpsrv.unlocked`, ACP's GET and HEAD), and stores it only by taking
+    (`mcpsrv.unlocked`, ACP's GET), and stores it only by taking
     the lock while no call holds it (`Store.StoreShown`): storing over
-    an update or completion would make that call's own save fail. **A
+    an update or completion would make that call's own save fail. An
+    ACP HEAD renders as GET does but sends no body, so it shows nothing
+    and stores nothing (`Handler.renderBody`): the order is never placed
+    at a total, a cart or a text no answer carried. **A
     changed total that cannot be stored is not published**: the answer
     is busy (the lock is held), changed (stored since) or unavailable
     (Redis failed), never the checkout at it, since its order would be
@@ -429,6 +436,44 @@ Loads when working on a checkout session on either surface, its completion, its 
     The digest holds no pay way, so a UCP complete that names a
     checkout's first payment method is placed from the cart it showed
     too.
+  - **The order accepts the legal texts the checkout linked first**
+    (django-api #1140). A render of an open checkout without an
+    order (`checkout.Present`, which both surfaces render through)
+    whose session holds no versions an order can accept
+    (`Shown.accepted`) reads the store's terms and privacy pages
+    (`django.CheckoutConsentSlugs`) in the checkout's language, the
+    store's default that the links and the order use, and records each
+    page's `contentHashes` entry for it in `Shown.Legal`, read when the
+    render is, never cached. A later render keeps the versions recorded:
+    no read moves what the order accepts, so one the buyer may never
+    have been shown (an agent's background read) cannot make the order
+    accept a text edited since the buyer was. The edit is Django's to
+    refuse, below. A page Django does not have (404), or has
+    no text of in that language, is recorded without a version, which
+    no order accepts, so the next render reads it again; one
+    that cannot be read, or is served without `contentHashes`, fails the
+    render (unavailable). `Flow.admit` refuses a checkout whose stored
+    render recorded no versions (`ErrTermsNotShown`, which is
+    `ErrNotReady`: read it, then complete), and one recorded without a
+    version (`django.ErrLegalDocumentUnavailable`: the store can take no
+    order, which no retry corrects). `Flow.place` sends the recorded
+    versions as `legalDocuments`, always a list. Django answers versions
+    no longer in force with 409 `legal_document_changed`
+    (`django.ErrLegalDocumentChanged`) and a text gone from the
+    language with 409 `legal_document_unavailable`
+    (`django.ErrLegalDocumentUnavailable`), nothing created. The checkout
+    is stored ready again without its recorded versions, so no complete
+    sends them again: one before a read is `ErrTermsNotShown`, and the
+    next read presents, and stores, the texts in force. UCP answers the
+    tool error with Django's code (`legalChangedErr`, the claim
+    released; `legalUnavailableErr`, do not complete again), ACP 400
+    `invalid_request` with the code (`completeError`). The pages are read
+    concurrently (`django.Client.ContentPages`), each recorded in its
+    slug's place. What a link leads to is the storefront's cached page:
+    for the short window after an edit before Django's purge of the
+    storefront cache lands (the `page_config` cache surface), a buyer can
+    read the old text while the render records, and the order accepts,
+    the new one. The gateway cannot close that window.
   - **A destination Django refuses is the platform's to correct.** A
     home delivery's order carries its one street line
     (`Fulfillment.Street`, the house number after the street) and its
@@ -580,7 +625,7 @@ Loads when working on a checkout session on either surface, its completion, its 
 
 ## Session key version
 
-A checkout session is `ag:{schema}:cs:v8:{id}`, its lock that plus
+A checkout session is `ag:{schema}:cs:v9:{id}`, its lock that plus
 `:lock`, the order it placed that plus `:order`. The version is of how
 sessions are written, not only of their shape: bump it whenever an older pod writing the key its own way could
 undo what a newer one relies on (v1 pods wrote sessions unconditionally;
@@ -592,7 +637,9 @@ a session showed, which its order is placed at; v6 pods send an order
 without its checkout's id, so a resume of their session would order
 again; v7 pods know nothing of the cart digest a session showed, a
 delivery's address line 2 or a pickup point without an address, and
-their save drops them),
+their save drops them; v8 pods know nothing of the legal-text versions
+a session linked, and their save drops them, nor send them with its
+order),
 so the two never share a session; a session under an older key is not
 found. `TestSessionKeyIsVersioned` pins it. The session that holds a
 cart is named in `ag:{schema}:checkoutcart:{cartId}` (`cartKey`), a

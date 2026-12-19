@@ -39,6 +39,15 @@ func quoteDjango(
 	t *testing.T, quote func(django.QuoteRequest) (int, string),
 ) (*django.Client, *[]django.QuoteRequest) {
 	t.Helper()
+	mux, asked := quoteMux(t, quote)
+	return serveDjango(t, mux), asked
+}
+
+// quoteMux is quoteDjango's Django, for a test that serves more of it.
+func quoteMux(
+	t *testing.T, quote func(django.QuoteRequest) (int, string),
+) (*http.ServeMux, *[]django.QuoteRequest) {
+	t.Helper()
 	var asked []django.QuoteRequest
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/cart",
@@ -65,12 +74,17 @@ func quoteDjango(
 				`"freeThreshold":0,"providerCode":"cash_on_delivery",` +
 				`"settlement":"courier_cash"}`))
 		})
+	return mux, &asked
+}
+
+// serveDjango is a client of Django served by mux.
+func serveDjango(t *testing.T, mux *http.ServeMux) *django.Client {
+	t.Helper()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-
 	log := slog.New(slog.DiscardHandler)
 	return django.New(srv.URL+"/api/v1", "api.example.test", "secret",
-		5*time.Second, log, obs.NewMetrics()), &asked
+		5*time.Second, log, obs.NewMetrics())
 }
 
 // quoteDigest is the cart digest of a quote that prices a delivery.

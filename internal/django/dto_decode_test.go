@@ -320,7 +320,31 @@ func TestDecodeContentPage(t *testing.T) {
 	p := decodeFixture[ContentPage](t, "content_page_return_policy.json")
 
 	assert.Equal(t, ContentPageReturnPolicy, p.Slug)
+	assert.Nil(t, p.ContentHashes, "no checkout legal text")
 }
+
+// The version of the terms of use and of the privacy policy served in
+// each language, as Django serves it.
+func TestDecodeCheckoutLegalPages(t *testing.T) {
+	terms := decodeFixture[ContentPage](t, "content_page_terms.json")
+	privacy := decodeFixture[ContentPage](t, "content_page_privacy.json")
+
+	assert.Equal(t, ContentPageTerms, terms.Slug)
+	assert.Equal(t, map[string]string{"el": termsHash,
+		"en": "ad75777e36b9f7615e155e316e084d97a94e0d90366604d0a4df2a0d8cc9d062",
+	}, terms.ContentHashes)
+	assert.Equal(t, ContentPagePrivacy, privacy.Slug)
+	assert.Equal(t, map[string]string{"el": privacyHash,
+		"en": "62484dcedceda3595f999257dd8522e3849412b0b547e9d9474a3465f03091bf",
+	}, privacy.ContentHashes)
+}
+
+// termsHash and privacyHash are the Greek versions the legal page
+// fixtures serve (content_page_terms.json, content_page_privacy.json).
+const (
+	termsHash   = "87acd6709ce3df406d9024d6af16535f142500de4637e2613bd37caabf270aaa"
+	privacyHash = "a8f1507101ea66e4d259140002fbf026a0d989531c01a50ca36594a2680ca647"
+)
 
 func TestDecodeTenantAvailableLocales(t *testing.T) {
 	c := decodeFixture[TenantConfig](t, "tenant_resolve_demostore.json")

@@ -133,7 +133,10 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   - a total that changed since the checkout showed it:
     `total_changed`, and a cart that changed since, at the same total or
     not: `cart_changed` (read the checkout, which shows it now, see
-    `.claude/rules/ucp.md`);
+    `.claude/rules/ucp.md`); legal texts changed since the checkout
+    linked them: `legal_document_changed` (read it and present its links
+    again), and a store with no text of one in the checkout's language:
+    `legal_document_unavailable` (no retry corrects it);
   - an order placed whose checkout was not saved or not rendered:
     `order_placed`; an order the store has not confirmed:
     `order_outcome_unknown`, with `retry_after`, whose hint says to

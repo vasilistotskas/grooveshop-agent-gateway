@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,6 +318,17 @@ type checkoutFaults struct {
 	// completion, after its quotes and before its order.
 	lineSwapped   atomic.Bool
 	swapOnReserve atomic.Bool
+	// termsEdited makes the store's terms of use another version than
+	// the fixture's, as an edit since a checkout linked them leaves it.
+	termsEdited atomic.Bool
+	// privacyUntranslated makes the privacy policy serve no text in the
+	// checkout's language; privacyWithdrawn makes order creation answer
+	// Django's 409 legal_document_unavailable, as one that lost it after
+	// the checkout linked it does.
+	privacyUntranslated atomic.Bool
+	privacyWithdrawn    atomic.Bool
+	// legalSent is the legalDocuments the last order create carried.
+	legalSent atomic.Value
 	// agentProtocol is the attribution the last order create carried.
 	agentProtocol atomic.Value
 	// carts are the carts the fake made.
@@ -367,6 +379,59 @@ func (f *checkoutFaults) cart(t *testing.T) []byte {
 			[]byte(`"product":{"id":2,`), 1)
 	}
 	return cart
+}
+
+// editedTermsHash is the version of the terms an edit leaves
+// (checkoutFaults.termsEdited).
+const editedTermsHash = "0e5f4b3a2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f"
+
+// legalPage is the checkout legal page at slug as the faults leave it:
+// the fixture's, the terms in another version while termsEdited, the
+// privacy policy with no Greek text while privacyUntranslated.
+func (f *checkoutFaults) legalPage(t *testing.T, slug string) map[string]any {
+	raw, err := os.ReadFile(fixturePath("content_page_" + slug + ".json"))
+	if err != nil {
+		t.Errorf("read the fixture: %v", err)
+		return nil
+	}
+	var page map[string]any
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Errorf("decode the fixture: %v", err)
+		return nil
+	}
+	hashes := page["contentHashes"].(map[string]any)
+	switch {
+	case slug == django.ContentPageTerms && f.termsEdited.Load():
+		hashes["el"] = editedTermsHash
+	case slug == django.ContentPagePrivacy && f.privacyUntranslated.Load():
+		delete(hashes, "el")
+	}
+	return page
+}
+
+// legalRefusal is Django's answer to an order that names legal
+// (legalDocuments) in Greek, judged before the rest of the request
+// (order/views/order/create.py _legal_acceptance): a fixture of its 409,
+// or "" for none.
+func (f *checkoutFaults) legalRefusal(t *testing.T, legal any) string {
+	if f.privacyWithdrawn.Load() {
+		return "order_legal_document_unavailable.json"
+	}
+	sent, _ := legal.([]any)
+	assert.Len(t, sent, len(django.CheckoutConsentSlugs),
+		"every order names each legal text once")
+	for i, slug := range django.CheckoutConsentSlugs {
+		if i >= len(sent) {
+			break
+		}
+		doc, _ := sent[i].(map[string]any)
+		assert.Equal(t, slug, doc["slug"])
+		inForce := f.legalPage(t, slug)["contentHashes"].(map[string]any)["el"]
+		if doc["contentHash"] != inForce {
+			return "order_legal_document_changed.json"
+		}
+	}
+	return ""
 }
 
 // fakeCheckoutDjango extends the shared fake with the order-placement
@@ -512,6 +577,18 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 				map[string]string{"externalId": q.Get("externalId"),
 					"branchCode":  q.Get("branch"),
 					"countryCode": q.Get("countryCode")})
+		})
+	outer.HandleFunc("GET /api/v1/content-page/{slug}",
+		func(w http.ResponseWriter, r *http.Request) {
+			slug := r.PathValue("slug")
+			if !slices.Contains(django.CheckoutConsentSlugs, slug) {
+				inner.ServeHTTP(w, r)
+				return
+			}
+			assert.Equal(t, "el", r.Header.Get("X-Language"),
+				"read in the checkout's language")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(faults.legalPage(t, slug))
 		})
 	outer.HandleFunc("POST /api/v1/cart/quote",
 		func(w http.ResponseWriter, r *http.Request) {
@@ -756,6 +833,21 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 			defer placing.(*sync.Mutex).Unlock()
 			if placed, ok := faults.placedBy.Load(checkoutID); ok {
 				servePlacedOrder(t, w, faults, checkoutID, placed.(fakeOrder))
+				return
+			}
+			// The legal texts are judged first, and a refusal writes
+			// nothing.
+			faults.legalSent.Store(body["legalDocuments"])
+			if refusal := faults.legalRefusal(
+				t, body["legalDocuments"]); refusal != "" {
+				raw, err := os.ReadFile(fixturePath(refusal))
+				if !assert.NoError(t, err) {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write(raw)
 				return
 			}
 			if faults.orderRefuse.Load() {

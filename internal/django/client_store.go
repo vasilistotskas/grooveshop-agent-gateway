@@ -3,6 +3,9 @@ package django
 import (
 	"context"
 	"net/url"
+	"sync"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 )
 
 // PublicSettings are the store values Django serves anonymously, keyed
@@ -51,13 +54,31 @@ func (c *Client) PublicSettings(
 // ContentPage is a store page the merchant writes (FAQ, the legal
 // documents). Django serves a page anonymously only once the store has
 // published it, so ErrNotFound means the store publishes none at slug.
+//
+// ContentHashes is, for a page in CheckoutConsentSlugs, the version of the
+// text Django serves in each language, keyed by language code, a language
+// with no text left out; nil for any other page. The hash of the order's
+// language is what an order placed after showing the page sends back
+// (OrderCreate.LegalDocuments), exactly as served.
 type ContentPage struct {
-	Slug string `json:"slug"`
+	Slug          string            `json:"slug"`
+	ContentHashes map[string]string `json:"contentHashes" contract:"nullable"`
 }
 
-// ContentPageReturnPolicy is the return policy's slug
-// (page_config/legal_documents.py RETURN_POLICY_SLUG).
-const ContentPageReturnPolicy = "return-policy"
+// Content page slugs (page_config/legal_documents.py): the return policy
+// (RETURN_POLICY_SLUG), the terms of use (TERMS_SLUG) and the privacy
+// policy.
+const (
+	ContentPageReturnPolicy = "return-policy"
+	ContentPageTerms        = "terms"
+	ContentPagePrivacy      = "privacy"
+)
+
+// CheckoutConsentSlugs are the legal pages a buyer accepts by placing an
+// order, in Django's order (CHECKOUT_CONSENT_SLUGS, the schema's
+// CheckoutLegalDocumentEnum): an order names the version shown of each,
+// once (OrderCreate.LegalDocuments).
+var CheckoutConsentSlugs = []string{ContentPageTerms, ContentPagePrivacy}
 
 // ContentPage fetches the store's published page at slug.
 func (c *Client) ContentPage(
@@ -75,4 +96,32 @@ func (c *Client) ContentPage(
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ContentPageRead is one page ContentPages read: the page, or the error
+// ContentPage answered for it.
+type ContentPageRead struct {
+	Page *ContentPage
+	Err  error
+}
+
+// ContentPages reads the pages slugs names at once, each as ContentPage
+// does, and answers each in the place of its slug. One page's error ends
+// no other read. A panic while reading one is that page's error
+// (obs.Recover): on its own goroutine it would end the process.
+func (c *Client) ContentPages(
+	ctx context.Context, host, lang string, slugs []string,
+) []ContentPageRead {
+	reads := make([]ContentPageRead, len(slugs))
+	var wg sync.WaitGroup
+	for i, slug := range slugs {
+		wg.Go(func() {
+			read := &reads[i]
+			defer obs.Recover(ctx, c.log, "django: content page "+slug,
+				&read.Err)
+			read.Page, read.Err = c.ContentPage(ctx, host, lang, slug)
+		})
+	}
+	wg.Wait()
+	return reads
 }

@@ -675,6 +675,7 @@ var djangoContract = []contractCall{
 			"OrderCreate":   "OrderCreateFromCartRequest",
 			"Attribution":   "OrderAttributionInputRequest",
 			"ExpectedTotal": "ExpectedTotalRequest",
+			"LegalDocument": "ShownLegalDocumentRequest",
 			"Order":         "OrderDetail",
 		},
 	},
@@ -911,6 +912,10 @@ var (
 //   - format=<f>: the OpenAPI format Django declares for a sent value
 //     (email, uri, double); oasdiff counts a format change as a type
 //     change.
+//   - pattern=<p>: the pattern Django declares for a sent value, which
+//     the value always matches (a hash sent back as Django served it);
+//     oasdiff refuses a pattern added to, or changed on, a request
+//     property the contract declares without it.
 type schemaGen struct {
 	t          *testing.T
 	names      map[string]string
@@ -1038,11 +1043,15 @@ func (g *schemaGen) fields(
 		// A pointer that is omitted when nil is never sent as null.
 		nullable := pointer && !omitempty
 		untyped, undocumented := false, false
-		format := ""
+		format, pattern := "", ""
 		if ct := f.Tag.Get("contract"); ct != "" {
 			for v := range strings.SplitSeq(ct, ",") {
 				if fv, ok := strings.CutPrefix(v, "format="); ok {
 					format = fv
+					continue
+				}
+				if pv, ok := strings.CutPrefix(v, "pattern="); ok {
+					pattern = pv
 					continue
 				}
 				switch v {
@@ -1076,6 +1085,13 @@ func (g *schemaGen) fields(
 					t, f.Name, format)
 			}
 			s["format"] = format
+		}
+		if pattern != "" {
+			if s["type"] != "string" {
+				g.t.Fatalf("%s.%s: pattern=%s needs a string field",
+					t, f.Name, pattern)
+			}
+			s["pattern"] = pattern
 		}
 		if nullable {
 			g.nullable(f.Type, s)

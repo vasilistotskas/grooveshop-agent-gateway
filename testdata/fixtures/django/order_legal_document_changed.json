@@ -1,0 +1,1 @@
+{"detail": "The store's terms of use or privacy policy changed after you read them. Read them again and place the order.", "error": {"type": "invalid_order_data", "documents": ["terms"]}, "code": "legal_document_changed"}

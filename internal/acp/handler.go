@@ -1605,6 +1605,14 @@ func (h *Handler) completeError(
 				"confirm the total with the buyer, then complete with a " +
 				"new Idempotency-Key.",
 		})
+	case errors.Is(err, checkout.ErrTermsNotShown):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: "missing",
+			Message: "The session has not linked the store's terms of use " +
+				"and privacy policy in force. Read it, present its " +
+				"terms_of_use and privacy_policy links to the buyer, then " +
+				"complete with a new Idempotency-Key.",
+		})
 	case errors.Is(err, checkout.ErrNotReady):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "missing",
@@ -1668,6 +1676,28 @@ func (h *Handler) completeError(
 				"was placed. Read the session, confirm it with the buyer, " +
 				"then complete with a new Idempotency-Key.",
 		})
+	// As total_changed: the session stays ready, without the versions it
+	// linked, and its next read links, and stores, the texts in force.
+	case errors.Is(err, django.ErrLegalDocumentChanged):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: django.CodeLegalDocumentChanged,
+			Message: "The store changed its terms of use or privacy policy " +
+				"after this session linked them, so no order was placed. " +
+				"Read the session, present its terms_of_use and " +
+				"privacy_policy links to the buyer again, then complete " +
+				"with a new Idempotency-Key.",
+		})
+	// The store's fault, which no retry or change of the session corrects.
+	case errors.Is(err, django.ErrLegalDocumentUnavailable):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request",
+			Code: django.CodeLegalDocumentUnavailable,
+			Message: "The store has no text of its terms of use or privacy " +
+				"policy in this session's language, so it can take no " +
+				"order now and no order was placed. Do not complete again " +
+				"or create another session: tell the buyer to contact the " +
+				"store.",
+		})
 	// The session is stored not ready, and its read names the field.
 	case errors.As(err, &refused):
 		param, text := destinationRefusal(&checkout.Refusal{
@@ -1709,11 +1739,12 @@ func (h *Handler) render(
 // one that cannot be stored is not rendered (renderBody). A session not
 // created yet is stored by its create, with the total.
 //
-// A read (GET, HEAD) holds no lock, and stores it only by taking the
-// lock (checkout.Store.StoreShown): the update or complete holding it
-// never loses its save to a read.
+// A GET holds no lock, and stores it only by taking the lock
+// (checkout.Store.StoreShown): the update or complete holding it never
+// loses its save to a read. A HEAD sends no body, so it shows nothing
+// and stores nothing (renderBody).
 func (h *Handler) storeShown(r *http.Request, s *checkout.Session) error {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+	if r.Method == http.MethodGet {
 		return h.store.StoreShown(r.Context(), acpCaller, s)
 	}
 	err := h.store.Save(r.Context(), s)
@@ -1734,7 +1765,12 @@ func (h *Handler) renderBody(
 	shown := s.Shown
 	payload, err := Render(r.Context(), h.dj, t,
 		h.site.Links(t.Domain, t.DefaultLocale), s)
-	if err == nil && s.Shown != shown && s.Revision != "" {
+	// A HEAD sends no body, so its caller is shown neither the total nor
+	// the legal texts: storing them would place the order at what nobody
+	// saw. It stores nothing, so a write in flight never refuses it, where
+	// a GET with something to store answers 409.
+	if err == nil && s.Shown != shown && s.Revision != "" &&
+		r.Method != http.MethodHead {
 		// A total that is not stored is not published: its order would
 		// be placed at the one stored before.
 		if err := h.storeShown(r, s); err != nil {

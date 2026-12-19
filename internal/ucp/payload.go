@@ -230,14 +230,17 @@ func (b *Builder) BuildCheckout(
 	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
 	capabilities map[string][]CapabilityRef,
 ) (*Checkout, error) {
-	pricing, err := checkout.ComputePricing(ctx, b.dj, t, s)
+	// The total this render publishes, and the versions of the terms and
+	// privacy policy it links, are what the order is placed with; the
+	// caller stores them.
+	pricing, err := checkout.Present(ctx, b.dj, t, s)
 	if err != nil {
 		return nil, fmt.Errorf("ucp: pricing: %w", err)
 	}
-	// The total this render publishes is the one the order is placed
-	// at; the caller stores it.
-	s.Show(pricing)
-	links := b.site.Links(t.Domain, django.Language(ctx, t.TenantConfig))
+	// In the checkout's language, the store's default: the one its order
+	// is placed in, whose versions of the legal texts it links the order
+	// accepts (checkout.Present).
+	links := b.site.Links(t.Domain, t.DefaultLocale)
 	order := pricing.Order
 	if order != nil {
 		s.FollowOrder(order.Status, order.PaymentStatus)

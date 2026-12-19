@@ -326,7 +326,15 @@ wins over this page.
   answered the same way. A retry under the same key runs again and sends
   what was stored before, so it places nothing at a total or from a cart
   no answer showed, and a complete after the read places the order at
-  what the read showed.
+  what the read showed. The order also sends the versions of the terms
+  and privacy policy the checkout's `links` led to when it first gave
+  them (`Shown.Legal`, read in the store's default language, which the
+  links use whatever the request's; a later read keeps them): one Django refuses because a text changed since is the
+  tool error `legal_document_changed`, its claim released, and the
+  checkout drops the versions it recorded, so a complete before the
+  next read is `missing` and that read presents, and stores, the texts
+  in force. A store with no text of one in that language is
+  `legal_document_unavailable`, which no retry corrects.
 - **continue_url** is only where the spec requires it,
   `requires_escalation`: the PSP's page while its link can be paid,
   else the order's (never the cart's). Not in an open checkout (`incomplete`, `ready_for_complete`),

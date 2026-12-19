@@ -97,8 +97,16 @@ type OrderCreate struct {
 	CustomerNotes string `json:"customerNotes,omitempty"`
 
 	// TermsAccepted: the buyer accepts the store's terms of use and
-	// privacy policy. Django records the texts in force with the order.
+	// privacy policy.
 	TermsAccepted bool `json:"termsAccepted"`
+	// LegalDocuments names the version of each of CheckoutConsentSlugs
+	// the buyer was shown, in the order's language: Django records those
+	// texts with the order, and answers 409 legal_document_changed
+	// (ErrLegalDocumentChanged) when one is no longer the version in
+	// force. Django judges them first, once it has answered a repeat of
+	// the agent checkout with its order (AgentCheckout): before the body
+	// is validated or the cart looked up.
+	LegalDocuments []LegalDocument `json:"legalDocuments"`
 
 	Attribution *Attribution `json:"attribution,omitempty"`
 
@@ -122,6 +130,14 @@ type OrderCreate struct {
 	AgentCheckout string `json:"agentCheckout" contract:"format=uuid"`
 }
 
+// LegalDocument is the version of a checkout legal text the buyer was
+// shown: the page's ContentHashes entry for the order's language, as
+// served, never trimmed or re-cased.
+type LegalDocument struct {
+	Slug        string `json:"slug"`
+	ContentHash string `json:"contentHash" contract:"pattern=^[0-9a-f]{64}$"`
+}
+
 // Attribution is the acquisition signal Django classifies into an
 // order's or a cart's source (its OrderAttributionInput, the same on
 // order create and on add to cart). AgentProtocol is set only for a UCP
@@ -142,13 +158,14 @@ type Attribution struct {
 
 // CreateOrder places a guest order from the cart, once: the caller
 // decides on sending it again, which is safe with the same
-// AgentCheckout (checkout.Flow). Django's
-// refusal of a cart whose earlier order awaits its payment is
-// ErrCartHasUnpaidOrder, of a total that is no longer the amount due
-// ErrTotalChanged, of a cart that is no longer the one quoted
-// ErrCartChanged, and of a street line it cannot split, a pickup point
-// it does not know or a region the store does not deliver to a
-// *DestinationRefusedError.
+// AgentCheckout (checkout.Flow). Django's refusal of a cart whose
+// earlier order awaits its payment is ErrCartHasUnpaidOrder, of a total
+// that is no longer the amount due ErrTotalChanged, of a cart that is no
+// longer the one quoted ErrCartChanged, of a legal text shown that is no
+// longer in force ErrLegalDocumentChanged, of a legal text the store has
+// none of in the order's language ErrLegalDocumentUnavailable, and of a
+// street line it cannot split, a pickup point it does not know or a
+// region the store does not deliver to a *DestinationRefusedError.
 func (c *Client) CreateOrder(
 	ctx context.Context, host, lang, cartID string, body OrderCreate,
 ) (*Order, error) {
@@ -171,6 +188,11 @@ func (c *Client) CreateOrder(
 			return nil, fmt.Errorf("%w: %w", ErrTotalChanged, err)
 		case CodeCartChanged:
 			return nil, fmt.Errorf("%w: %w", ErrCartChanged, err)
+		case CodeLegalDocumentChanged:
+			return nil, fmt.Errorf("%w: %w", ErrLegalDocumentChanged, err)
+		case CodeLegalDocumentUnavailable:
+			return nil, fmt.Errorf("%w: %w",
+				ErrLegalDocumentUnavailable, err)
 		}
 	}
 	if apiErr, ok := errors.AsType[*APIError](err); ok {
