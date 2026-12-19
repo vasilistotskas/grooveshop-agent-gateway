@@ -58,6 +58,20 @@ var (
 	// was created. The error also carries Django's *APIError, so it is
 	// ErrConflict too.
 	ErrCartChanged = errors.New("django: the cart has changed")
+	// ErrLegalDocumentChanged: Django refused an order because a version
+	// of the terms of use or the privacy policy it names is no longer the
+	// one in force (CodeLegalDocumentChanged, 409): the buyer must be
+	// shown the texts again. Nothing was created. The error also carries
+	// Django's *APIError, so it is ErrConflict too.
+	ErrLegalDocumentChanged = errors.New(
+		"django: a legal text shown has changed")
+	// ErrLegalDocumentUnavailable: Django refused an order because the
+	// store has no text of the terms of use or the privacy policy in the
+	// order's language (CodeLegalDocumentUnavailable, 409), a fault of the
+	// store that no retry corrects. Nothing was created. When Django said
+	// it, the error also carries its *APIError, so it is ErrConflict too.
+	ErrLegalDocumentUnavailable = errors.New(
+		"django: a legal text is unavailable in the order's language")
 )
 
 // APIError is a Django error response (docs/error-contract.md in the

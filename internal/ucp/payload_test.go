@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 )
 
@@ -113,6 +114,31 @@ func TestCheckoutWithoutTheExtensionRendersNoDiscounts(t *testing.T) {
 		"type": "discount", "display_text": "Discount",
 		"amount": float64(-9294),
 	})
+}
+
+// An open checkout links the store's terms of use and privacy policy in
+// its own language, the store's, whatever language the request asks in:
+// the order is placed in it, and accepts the versions of those texts the
+// render recorded, which are the ones the links lead to.
+func TestCheckoutLinksTheLegalTextsItsOrderAccepts(t *testing.T) {
+	b := testBuilder(t)
+	s := checkout.NewSession("public", "shop.example.test", "ucp", fixtureCart)
+	ctx := django.WithLanguage(t.Context(), "en")
+
+	payload, err := b.BuildCheckout(ctx, testTenant(), s, checkoutCaps)
+
+	require.NoError(t, err)
+	assert.Equal(t, []Link{
+		{Type: "terms_of_service", URL: "https://shop.example.test/terms-of-use"},
+		{Type: "privacy_policy", URL: "https://shop.example.test/privacy-policy"},
+	}, payload.Links)
+	require.NotNil(t, s.Shown)
+	assert.Equal(t, []checkout.ShownText{
+		{Slug: django.ContentPageTerms, ContentHash: "87acd6709ce3df406d" +
+			"9024d6af16535f142500de4637e2613bd37caabf270aaa"},
+		{Slug: django.ContentPagePrivacy, ContentHash: "a8f1507101ea66e4d2" +
+			"59140002fbf026a0d989531c01a50ca36594a2680ca647"},
+	}, s.Shown.Legal)
 }
 
 // continue_url is where the spec requires it, requires_escalation, and in

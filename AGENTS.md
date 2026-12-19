@@ -163,7 +163,8 @@ one for an area before changing it, and always from elsewhere.
   hands out a new checkout while an order for the old one may exist; one
   live checkout holds a cart; its totals are Django's checkout quote,
   and its order is placed only at the total it showed, from the cart it
-  showed.
+  showed, accepting the versions of the terms and privacy policy it
+  linked.
 - **UCP** (negotiation, the canonical checkout tools' wire shapes, the
   OpenRPC `schema` URL, `get_order`, order webhooks): the conventions are in
   `.claude/rules/ucp.md`, which loads with `internal/ucp/**`. Read it before

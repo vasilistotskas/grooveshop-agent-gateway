@@ -1,0 +1,32 @@
+{
+  "id": 3,
+  "uuid": "0b6d7c41-2e9f-4a8b-b1c3-7f5e2d4a9c22",
+  "slug": "privacy",
+  "translations": {
+    "el": {
+      "seoTitle": "Πολιτική Απορρήτου",
+      "seoDescription": "",
+      "seoKeywords": "",
+      "title": "Πολιτική Απορρήτου",
+      "body": "<h2>Δεδομένα που συλλέγουμε</h2><p>Όνομα, διεύθυνση και email για την αποστολή της παραγγελίας.</p>"
+    },
+    "en": {
+      "seoTitle": "Privacy Policy",
+      "seoDescription": "",
+      "seoKeywords": "",
+      "title": "Privacy Policy",
+      "body": "<h2>Data we collect</h2><p>Name, address and email to deliver the order.</p>"
+    }
+  },
+  "translatedLocales": [
+    "el",
+    "en"
+  ],
+  "createdAt": "2026-09-17T10:00:00.000000+03:00",
+  "updatedAt": "2026-12-18T10:00:00.000000+02:00",
+  "publishedAt": "2026-09-17T10:00:00.000000+03:00",
+  "contentHashes": {
+    "el": "a8f1507101ea66e4d259140002fbf026a0d989531c01a50ca36594a2680ca647",
+    "en": "62484dcedceda3595f999257dd8522e3849412b0b547e9d9474a3465f03091bf"
+  }
+}

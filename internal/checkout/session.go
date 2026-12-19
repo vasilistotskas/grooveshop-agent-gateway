@@ -282,9 +282,23 @@ func (s *Session) creator() Caller {
 // (it showed rows, not an order's total). The digest holds no pay way, so
 // a checkout that names its method only at completion is placed from the
 // cart it showed.
+//
+// Legal is the version of each checkout legal text whose link the render
+// gave (Present), which the order accepts (django.OrderCreate.
+// LegalDocuments): empty when the render read none, and once Django
+// refused them as changed (Flow.place), so the checkout presents the
+// texts in force again before an order.
 type Shown struct {
 	Total      django.ExpectedTotal `json:"total"`
 	CartDigest string               `json:"cartDigest,omitempty"`
+	Legal      []ShownText          `json:"legal,omitempty"`
+}
+
+// same reports whether sh and other publish the same: the same total of
+// the same cart, with the same versions of the legal texts.
+func (sh *Shown) same(other *Shown) bool {
+	return sh.Total == other.Total && sh.CartDigest == other.CartDigest &&
+		slices.Equal(sh.Legal, other.Legal)
 }
 
 // OfAnOrder reports whether an order can be placed at what was shown: a
@@ -295,20 +309,22 @@ func (sh *Shown) OfAnOrder() bool {
 }
 
 // Show records what a render of the session publishes, and reports
-// whether it is another than what is stored: a new total, or the same
-// total of another cart. Only an open checkout's: a placed one shows its
-// order's, which nothing is placed at.
+// whether it is another than what is stored: a new total, the same
+// total of another cart, or another version of a legal text it links.
+// Only an open checkout's: a placed one shows its order's, which nothing
+// is placed at.
 func (s *Session) Show(p *Pricing) bool {
 	if !s.Open() || p.Order != nil {
 		return false
 	}
 	shown := &Shown{
 		Total: django.ExpectedTotal{Amount: p.Total, Currency: p.Currency},
+		Legal: p.Legal,
 	}
 	if p.Refused() == nil {
 		shown.CartDigest = p.CartDigest
 	}
-	if s.Shown != nil && *s.Shown == *shown {
+	if s.Shown != nil && s.Shown.same(shown) {
 		return false
 	}
 	s.Shown = shown

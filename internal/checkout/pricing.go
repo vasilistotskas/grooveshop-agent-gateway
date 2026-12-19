@@ -98,6 +98,9 @@ type Pricing struct {
 	// one exists: a placed checkout's status and expiry are its order's
 	// (Session.FollowOrder, Session.AwaitDecision).
 	Order *django.Order
+	// Legal is the version of each checkout legal text the render links,
+	// read by Present for an open checkout; nil from ComputePricing alone.
+	Legal []ShownText
 }
 
 // Refusal is a choice the store refused, by Django's code and its own

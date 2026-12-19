@@ -1605,6 +1605,14 @@ func (h *Handler) completeError(
 				"confirm the total with the buyer, then complete with a " +
 				"new Idempotency-Key.",
 		})
+	case errors.Is(err, checkout.ErrTermsNotShown):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: "missing",
+			Message: "The session has not linked the store's terms of use " +
+				"and privacy policy in force. Read it, present its " +
+				"terms_of_use and privacy_policy links to the buyer, then " +
+				"complete with a new Idempotency-Key.",
+		})
 	case errors.Is(err, checkout.ErrNotReady):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "missing",
@@ -1667,6 +1675,28 @@ func (h *Handler) completeError(
 				"(its items, discounts or delivery changed), so no order " +
 				"was placed. Read the session, confirm it with the buyer, " +
 				"then complete with a new Idempotency-Key.",
+		})
+	// As total_changed: the session stays ready, without the versions it
+	// linked, and its next read links, and stores, the texts in force.
+	case errors.Is(err, django.ErrLegalDocumentChanged):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: django.CodeLegalDocumentChanged,
+			Message: "The store changed its terms of use or privacy policy " +
+				"after this session linked them, so no order was placed. " +
+				"Read the session, present its terms_of_use and " +
+				"privacy_policy links to the buyer again, then complete " +
+				"with a new Idempotency-Key.",
+		})
+	// The store's fault, which no retry or change of the session corrects.
+	case errors.Is(err, django.ErrLegalDocumentUnavailable):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request",
+			Code: django.CodeLegalDocumentUnavailable,
+			Message: "The store has no text of its terms of use or privacy " +
+				"policy in this session's language, so it can take no " +
+				"order now and no order was placed. Do not complete again " +
+				"or create another session: tell the buyer to contact the " +
+				"store.",
 		})
 	// The session is stored not ready, and its read names the field.
 	case errors.As(err, &refused):

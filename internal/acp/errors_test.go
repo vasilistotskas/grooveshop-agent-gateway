@@ -361,6 +361,8 @@ func TestCompleteErrorMapsEverySentinel(t *testing.T) {
 			checkout.ErrChoiceRefused, http.StatusBadRequest, "missing"},
 		"checkout.ErrTotalNotShown": {
 			checkout.ErrTotalNotShown, http.StatusBadRequest, "missing"},
+		"checkout.ErrTermsNotShown": {
+			checkout.ErrTermsNotShown, http.StatusBadRequest, "missing"},
 		"checkout.ErrPaymentMethodUnsupported": {
 			checkout.ErrPaymentMethodUnsupported, http.StatusBadRequest,
 			"unsupported"},
@@ -397,6 +399,12 @@ func TestCompleteErrorMapsEverySentinel(t *testing.T) {
 			django.ErrTotalChanged, http.StatusBadRequest, "total_changed"},
 		"django.ErrCartChanged": {
 			django.ErrCartChanged, http.StatusBadRequest, "cart_changed"},
+		"django.ErrLegalDocumentChanged": {
+			django.ErrLegalDocumentChanged, http.StatusBadRequest,
+			"legal_document_changed"},
+		"django.ErrLegalDocumentUnavailable": {
+			django.ErrLegalDocumentUnavailable, http.StatusBadRequest,
+			"legal_document_unavailable"},
 		"django.ErrValidation": {
 			django.ErrValidation, http.StatusBadRequest, "invalid"},
 		"django.ErrInvalidCartToken": {

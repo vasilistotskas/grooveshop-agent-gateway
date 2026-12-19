@@ -96,6 +96,19 @@ const (
 // ErrCartChanged.
 const CodeCartChanged = "cart_changed"
 
+// CodeLegalDocumentChanged is the `code` of Django's 409 refusing an
+// order whose legalDocuments name a version of a checkout legal text
+// that is no longer the one in force (order/enum/create_error.py; its
+// error.type is invalid_order_data). CreateOrder reports it as
+// ErrLegalDocumentChanged.
+const CodeLegalDocumentChanged = "legal_document_changed"
+
+// CodeLegalDocumentUnavailable is the `code` of Django's 409 refusing an
+// order because a checkout legal text has no published text in the
+// order's language (page_config.models.LegalDocumentUnavailableError).
+// CreateOrder reports it as ErrLegalDocumentUnavailable.
+const CodeLegalDocumentUnavailable = "legal_document_unavailable"
+
 // CodePayWayUnavailable is the `code` of Django's 400 refusing a pay way
 // the store does not offer for the chosen delivery (cart/views/cart.py).
 const CodePayWayUnavailable = "pay_way_unavailable"

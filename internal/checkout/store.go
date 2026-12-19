@@ -129,8 +129,12 @@ func NewStore(rdb *redis.Client, upstreamTimeout time.Duration) *Store {
 //     v7 pod knows nothing of the digest, the address line 2 or the
 //     point's catalogue entry, and its save drops them, and it reads a
 //     one-line street or a pickup without an address as incomplete).
+//   - v9: a session keeps the versions of the terms and privacy policy
+//     it linked with its total, and its order accepts only those (a v8
+//     pod knows nothing of them, and its save drops them, so the session
+//     would place no order until it is read again).
 func sessionKey(schema, id string) string {
-	return "ag:" + schema + ":cs:v8:" + id
+	return "ag:" + schema + ":cs:v9:" + id
 }
 
 func lockKey(schema, id string) string {
@@ -629,7 +633,7 @@ func (st *Store) StoreShown(
 		return err
 	}
 	defer release()
-	stored := s.Shown != nil && read.Shown != nil && *s.Shown == *read.Shown
+	stored := s.Shown != nil && read.Shown != nil && s.Shown.same(read.Shown)
 	switch {
 	case stored:
 		// Another read stored the same since.

@@ -144,6 +144,8 @@ func fakeDjangoMux(t *testing.T) http.Handler {
 	route("POST /api/v1/shipping/boxnow/lockers/nearest", "boxnow_nearest.json")
 	route("GET /api/v1/settings/public", "settings_public.json")
 	route("GET /api/v1/content-page/return-policy", "content_page_return_policy.json")
+	route("GET /api/v1/content-page/terms", "content_page_terms.json")
+	route("GET /api/v1/content-page/privacy", "content_page_privacy.json")
 	// The e2e suite probes this id to exercise the not-found tool error.
 	mux.HandleFunc("GET /api/v1/product/999999",
 		func(w http.ResponseWriter, _ *http.Request) {

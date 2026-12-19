@@ -47,7 +47,8 @@ contract files. The code wins over this page.
   `ErrConflict`, `ErrValidation`, `ErrThrottled`, `ErrUpstreamDown`,
   `ErrUnauthorized`, `ErrForbidden`, `ErrCartUnreachable`,
   `ErrCartTokenRefused`, `ErrCartHasUnpaidOrder`, `ErrTotalChanged`,
-  `ErrCartChanged`) — branch with
+  `ErrCartChanged`, `ErrLegalDocumentChanged`,
+  `ErrLegalDocumentUnavailable`) — branch with
   `errors.Is`, never on status literals.
   An error answer is logged at debug with the route's template, the
   status and Django's `code`, never its detail.
@@ -143,7 +144,8 @@ release that drops, loosens or retypes one of those properties.
   `contract:"untyped"` (Django declares a `oneOf` union),
   `contract:"undocumented"` (read but absent from Django's schema — e.g.
   the internal-only `aiProfile`). A sent value carries Django's declared
-  format with `contract:"format=email|uri|double"`, and its Go type must
+  format with `contract:"format=email|uri|double"` and Django's declared
+  pattern with `contract:"pattern=<regexp>"`, and its Go type must
   marshal to Django's JSON type (`targetPrice` is a `json.Number`, sent as
   a number). Never tag a field to silence a real break: fix the DTO or the
   call.

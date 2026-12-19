@@ -175,6 +175,10 @@ func fixtureDjango(t *testing.T, cartFixture ...string) *django.Client {
 				_, _ = w.Write([]byte(o.Replace(string(b))))
 			})
 	}
+	mux.HandleFunc("GET /api/v1/content-page/terms",
+		fixture("content_page_terms.json"))
+	mux.HandleFunc("GET /api/v1/content-page/privacy",
+		fixture("content_page_privacy.json"))
 	mux.HandleFunc("GET /api/v1/pay_way/1", fixture("pay_way_1.json"))
 	mux.HandleFunc("GET /api/v1/pay_way/2", fixture("pay_way_2.json"))
 	mux.HandleFunc("GET /api/v1/shipping/options",

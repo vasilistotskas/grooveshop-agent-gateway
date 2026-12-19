@@ -98,11 +98,11 @@ func (f flowStack) readySessionPaying(
 	s.Recompute()
 	require.Equal(t, checkout.StatusReadyForComplete, s.Status)
 	// What its last render showed: the fixture cart, delivered free and
-	// paid without a fee.
-	p, err := checkout.ComputePricing(t.Context(), f.dj, f.tenant, s)
+	// paid without a fee, with the terms and privacy policy in force.
+	_, err := checkout.Present(t.Context(), f.dj, f.tenant, s)
 	require.NoError(t, err)
-	require.True(t, s.Show(p))
 	require.Equal(t, fixtureShownTotal, s.Shown.Total)
+	require.Len(t, s.Shown.Legal, 2)
 	require.NoError(t, f.store.Create(t.Context(), s,
 		checkout.CartHolder{}))
 	return s

@@ -1,0 +1,32 @@
+{
+  "id": 2,
+  "uuid": "5f0c2b1e-8f4a-4c55-9a43-3d2b7e9c1a10",
+  "slug": "terms",
+  "translations": {
+    "el": {
+      "seoTitle": "Όροι Χρήσης",
+      "seoDescription": "",
+      "seoKeywords": "",
+      "title": "Όροι Χρήσης",
+      "body": "<h2>Γενικοί όροι</h2><p>Οι παρόντες όροι διέπουν τις αγορές από το κατάστημα.</p>"
+    },
+    "en": {
+      "seoTitle": "Terms of Use",
+      "seoDescription": "",
+      "seoKeywords": "",
+      "title": "Terms of Use",
+      "body": "<h2>General terms</h2><p>These terms govern purchases from the store.</p>"
+    }
+  },
+  "translatedLocales": [
+    "el",
+    "en"
+  ],
+  "createdAt": "2026-09-17T10:00:00.000000+03:00",
+  "updatedAt": "2026-12-18T10:00:00.000000+02:00",
+  "publishedAt": "2026-09-17T10:00:00.000000+03:00",
+  "contentHashes": {
+    "el": "87acd6709ce3df406d9024d6af16535f142500de4637e2613bd37caabf270aaa",
+    "en": "ad75777e36b9f7615e155e316e084d97a94e0d90366604d0a4df2a0d8cc9d062"
+  }
+}

@@ -65,13 +65,13 @@ func Render(
 	ctx context.Context, dj *django.Client, t *tenant.Tenant,
 	links storefront.Links, s *checkout.Session,
 ) (*Session, error) {
-	pricing, err := checkout.ComputePricing(ctx, dj, t, s)
+	// The total this render publishes, and the versions of the terms and
+	// privacy policy it links, are what the order is placed with; the
+	// handler stores them (Handler.renderBody).
+	pricing, err := checkout.Present(ctx, dj, t, s)
 	if err != nil {
 		return nil, fmt.Errorf("acp: pricing: %w", err)
 	}
-	// The total this render publishes is the one the order is placed
-	// at; the handler stores it (Handler.renderBody).
-	s.Show(pricing)
 
 	out := &Session{
 		ID:       s.ID,

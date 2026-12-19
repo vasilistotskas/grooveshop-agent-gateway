@@ -1255,6 +1255,15 @@ func completeErr(s *checkout.Session, err error) error {
 				"(its lines, discounts or delivery changed), so no order " +
 				"was placed; read it with get_checkout, confirm it with " +
 				"the buyer, then complete"}
+	// As total_changed: the terms of use or the privacy policy changed
+	// since the checkout linked them, and its stored versions are
+	// dropped, so the next read presents, and stores, the texts in force.
+	case errors.Is(err, django.ErrLegalDocumentChanged):
+		return legalChangedErr(err)
+	// The store's fault, which no retry or change of the checkout
+	// corrects.
+	case errors.Is(err, django.ErrLegalDocumentUnavailable):
+		return legalUnavailableErr(err)
 	case errors.Is(err, checkout.ErrSessionChanged):
 		return saveFailed(err)
 	case errors.Is(err, checkout.ErrCompletionInProgress):
@@ -1270,6 +1279,12 @@ func completeErr(s *checkout.Session, err error) error {
 			Hint: "this checkout has shown no total yet; read it with " +
 				"get_checkout, confirm the total with the buyer, then " +
 				"complete"}
+	case errors.Is(err, checkout.ErrTermsNotShown):
+		return &mcptool.ToolError{Code: mcptool.CodeMissing,
+			Hint: "this checkout has not linked the store's terms of use " +
+				"and privacy policy in force; read it with get_checkout, " +
+				"present its terms_of_service and privacy_policy links to " +
+				"the buyer, then complete"}
 	case errors.Is(err, checkout.ErrNotReady):
 		return &mcptool.ToolError{Code: mcptool.CodeMissing,
 			Hint: "this checkout is not ready to complete; still needed: " +
@@ -1288,6 +1303,38 @@ func completeErr(s *checkout.Session, err error) error {
 				"get_checkout_link instead"}
 	}
 	return upstreamErr(err, "order placement failed; the cart is unchanged")
+}
+
+// legalChangedErr answers a completion Django refused because a version
+// of the terms of use or the privacy policy the checkout linked is no
+// longer the one in force: nothing was placed, and the buyer must read
+// the texts again, which the next read of the checkout links.
+func legalChangedErr(err error) error {
+	e := &mcptool.ToolError{Code: django.CodeLegalDocumentChanged,
+		Hint: "the store changed its terms of use or privacy policy " +
+			"after this checkout linked them, so no order was placed; " +
+			"read it with get_checkout, present its terms_of_service " +
+			"and privacy_policy links to the buyer again, then complete"}
+	if apiErr, ok := errors.AsType[*django.APIError](err); ok {
+		e.Detail = apiErr.Detail
+	}
+	return e
+}
+
+// legalUnavailableErr answers a completion refused because the store has
+// no text of its terms of use or privacy policy in the checkout's
+// language, as Django or the checkout's last read found: no order can be
+// placed until the store publishes one, and the buyer is told so.
+func legalUnavailableErr(err error) error {
+	e := &mcptool.ToolError{Code: django.CodeLegalDocumentUnavailable,
+		Hint: "the store has no text of its terms of use or privacy " +
+			"policy in this checkout's language, so it can take no order " +
+			"now; no order was placed. Do not complete again or start " +
+			"another checkout: tell the buyer to contact the store"}
+	if apiErr, ok := errors.AsType[*django.APIError](err); ok {
+		e.Detail = apiErr.Detail
+	}
+	return e
 }
 
 // cartOrderUnpaidErr answers a completion Django refused because an

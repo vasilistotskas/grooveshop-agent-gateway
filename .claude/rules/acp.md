@@ -153,6 +153,14 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     places the order at. One refused because the session's cart changed
     since it was shown, at the same total or not
     (`django.ErrCartChanged`), is 400 `cart_changed`, the same way.
+    One refused because the terms or privacy policy changed since the
+    session linked them (`django.ErrLegalDocumentChanged`) is 400
+    `legal_document_changed`, the same way: the next read links, and
+    stores, the texts in force. A complete before that read is 400
+    `missing` (`checkout.ErrTermsNotShown`). A store with no text of one
+    in the session's language (`django.ErrLegalDocumentUnavailable`,
+    found by the read or by Django) is 400 `legal_document_unavailable`,
+    which no retry corrects.
     Fulfillment options are the quote's
     (`Pricing.ShippingOptions`, home delivery the cart fits), and a
     delivery or pay way the store refuses is an `invalid` error at the

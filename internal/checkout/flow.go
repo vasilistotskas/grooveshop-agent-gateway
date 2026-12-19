@@ -441,6 +441,12 @@ func (f *Flow) admit(
 	if !s.Shown.OfAnOrder() {
 		return ErrTotalNotShown
 	}
+	// The order accepts the versions of the terms and privacy policy the
+	// checkout linked: it showed them, and the store has a text of each
+	// in the checkout's language.
+	if err := s.Shown.accepted(); err != nil {
+		return err
+	}
 
 	// Checked against the FINAL delivery: a method selected before the
 	// carrier was chosen may be one that carrier cannot settle.
@@ -529,9 +535,12 @@ func (f *Flow) place(
 		// and privacy policy for the platform to present to the buyer
 		// (storefront.Terms, storefront.Privacy); completing it is the
 		// buyer's acceptance. Django records it as an agent checkout,
-		// proven by the internal secret.
-		TermsAccepted: true,
-		Attribution:   agentAttribution(s.Protocol),
+		// proven by the internal secret, with the versions of the texts
+		// the render that showed the total linked, and refuses an order
+		// whose versions are no longer in force (legal_document_changed).
+		TermsAccepted:  true,
+		LegalDocuments: s.Shown.documents(),
+		Attribution:    agentAttribution(s.Protocol),
 		// Django creates the order only at the total the buyer was
 		// shown, and answers another with django.ErrTotalChanged; only
 		// from the cart that total was quoted for, and answers another
@@ -547,6 +556,16 @@ func (f *Flow) place(
 	}
 	if err != nil {
 		s.Status = StatusReadyForComplete
+		// The versions the checkout linked are no longer in force, or the
+		// store has no text in its language: none is sent again before a
+		// render presents the texts as they are now (ErrTermsNotShown).
+		if s.Shown != nil &&
+			(errors.Is(err, django.ErrLegalDocumentChanged) ||
+				errors.Is(err, django.ErrLegalDocumentUnavailable)) {
+			shown := *s.Shown
+			shown.Legal = nil
+			s.Shown = &shown
+		}
 		// A street line the store cannot split, a pickup point it does
 		// not know, or a region it does not deliver to, is the
 		// destination's to correct: until it changes, the checkout is not

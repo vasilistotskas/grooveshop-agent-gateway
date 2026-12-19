@@ -51,13 +51,31 @@ func (c *Client) PublicSettings(
 // ContentPage is a store page the merchant writes (FAQ, the legal
 // documents). Django serves a page anonymously only once the store has
 // published it, so ErrNotFound means the store publishes none at slug.
+//
+// ContentHashes is, for a page in CheckoutConsentSlugs, the version of the
+// text Django serves in each language, keyed by language code, a language
+// with no text left out; nil for any other page. The hash of the order's
+// language is what an order placed after showing the page sends back
+// (OrderCreate.LegalDocuments), exactly as served.
 type ContentPage struct {
-	Slug string `json:"slug"`
+	Slug          string            `json:"slug"`
+	ContentHashes map[string]string `json:"contentHashes" contract:"nullable"`
 }
 
-// ContentPageReturnPolicy is the return policy's slug
-// (page_config/legal_documents.py RETURN_POLICY_SLUG).
-const ContentPageReturnPolicy = "return-policy"
+// Content page slugs (page_config/legal_documents.py): the return policy
+// (RETURN_POLICY_SLUG), the terms of use (TERMS_SLUG) and the privacy
+// policy.
+const (
+	ContentPageReturnPolicy = "return-policy"
+	ContentPageTerms        = "terms"
+	ContentPagePrivacy      = "privacy"
+)
+
+// CheckoutConsentSlugs are the legal pages a buyer accepts by placing an
+// order, in Django's order (CHECKOUT_CONSENT_SLUGS, the schema's
+// CheckoutLegalDocumentEnum): an order names the version shown of each,
+// once (OrderCreate.LegalDocuments).
+var CheckoutConsentSlugs = []string{ContentPageTerms, ContentPagePrivacy}
 
 // ContentPage fetches the store's published page at slug.
 func (c *Client) ContentPage(
