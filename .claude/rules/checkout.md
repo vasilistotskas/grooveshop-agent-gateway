@@ -395,8 +395,9 @@ Loads when working on a checkout session on either surface, its completion, its 
     (`Session.Show`): the total and the cart digest, and the same total
     of another cart is a change to store. A render of an open checkout
     without an order also records the version of each checkout legal
-    text it links (`checkout.Present`, `Shown.Legal`, below), and
-    another version is a change to store too. The calls holding its lock store it with their
+    text it links first (`checkout.Present`, `Shown.Legal`, below): a
+    render that reads them, because the session holds none an order
+    can accept, stores what it read. The calls holding its lock store it with their
     own write: UCP's `rendered` with the status and expiry, ACP's
     `storeShown`, a create with its session. A read holds no lock
     (`mcpsrv.unlocked`, ACP's GET), and stores it only by taking

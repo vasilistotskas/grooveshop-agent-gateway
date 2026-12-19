@@ -1765,9 +1765,10 @@ func (h *Handler) renderBody(
 	shown := s.Shown
 	payload, err := Render(r.Context(), h.dj, t,
 		h.site.Links(t.Domain, t.DefaultLocale), s)
-	// A HEAD answers GET's status and headers without the body, so its
-	// caller is shown neither the total nor the legal texts: storing them
-	// would place the order at what nobody saw.
+	// A HEAD sends no body, so its caller is shown neither the total nor
+	// the legal texts: storing them would place the order at what nobody
+	// saw. It stores nothing, so a write in flight never refuses it, where
+	// a GET with something to store answers 409.
 	if err == nil && s.Shown != shown && s.Revision != "" &&
 		r.Method != http.MethodHead {
 		// A total that is not stored is not published: its order would
