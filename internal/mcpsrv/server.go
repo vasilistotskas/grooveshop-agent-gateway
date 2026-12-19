@@ -548,7 +548,9 @@ func toolset(h *handlers) []tool {
 				"for a cart in an open checkout cancels that checkout " +
 				"and starts this one. Then send update_checkout with the " +
 				"whole checkout until status is ready_for_complete. " +
-				"Stop if a message has severity unrecoverable. " +
+				"If a message has code " + django.CodeLegalDocumentUnavailable +
+				", stop: the store cannot take orders until it publishes " +
+				"that text; do not start another checkout. " +
 				"Requires meta.ucp-agent.profile.",
 		}, h.createCheckout))),
 

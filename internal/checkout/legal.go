@@ -42,14 +42,18 @@ func (p *Pricing) UnavailableLegal() []string {
 	return slugs
 }
 
-// UnavailableLegalContent tells the buyer what blocks completion.
+// UnavailableLegalContent tells the agent why to keep the checkout open.
 func UnavailableLegalContent(slug string) string {
-	name := "privacy policy"
-	if slug == django.ContentPageTerms {
+	name := slug
+	switch slug {
+	case django.ContentPageTerms:
 		name = "terms of service"
+	case django.ContentPagePrivacy:
+		name = "privacy policy"
 	}
-	return "The store must publish its " + name + " in this " +
-		"checkout's language before checkout can be completed."
+	return "The store has not published its " + name + " in this " +
+		"checkout's language, so no order can be placed until it does. " +
+		"Do not complete or start another checkout: tell the buyer to contact the store."
 }
 
 // Present renders what a checkout shows: its Pricing, and while it is

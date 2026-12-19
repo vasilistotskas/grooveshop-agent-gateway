@@ -898,8 +898,9 @@ func TestBuildCheckoutUnavailablePrivacy(t *testing.T) {
 	privacy := Message{
 		Type: "error", Code: "legal_document_unavailable",
 		Severity: "unrecoverable", Path: "$.links[1]",
-		Text: "The store must publish its privacy policy in this " +
-			"checkout's language before checkout can be completed.",
+		Text: "The store has not published its privacy policy in this " +
+			"checkout's language, so no order can be placed until it does. " +
+			"Do not complete or start another checkout: tell the buyer to contact the store.",
 	}
 	assert.Equal(t, []Message{privacy}, payload.Messages)
 
@@ -916,8 +917,9 @@ func TestBuildCheckoutUnavailablePrivacy(t *testing.T) {
 	assert.Equal(t, []Message{{
 		Type: "error", Code: "legal_document_unavailable",
 		Severity: "unrecoverable", Path: "$.links[0]",
-		Text: "The store must publish its terms of service in this " +
-			"checkout's language before checkout can be completed.",
+		Text: "The store has not published its terms of service in this " +
+			"checkout's language, so no order can be placed until it does. " +
+			"Do not complete or start another checkout: tell the buyer to contact the store.",
 	}, privacy, {
 		Type: "error", Code: "missing", Severity: "recoverable",
 		Path: "$.buyer", Text: "The buyer's first_name, last_name, " +

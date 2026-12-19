@@ -22,6 +22,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django/djangotest"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
@@ -92,10 +93,14 @@ func signedAs(
 	return context.WithValue(ctx, signerKey{}, signer)
 }
 
-// ucpDjango serves the pay ways and the placed order from their fixtures
-// and records every call it gets.
+// ucpDjango records every call and serves a store without a privacy policy.
 func ucpDjango(t *testing.T) (*django.Client, func() []string) {
 	t.Helper()
+	store := djangotest.Store{
+		Cart:            pickupFixture(t, "cart_with_items.json"),
+		ShippingOptions: pickupFixture(t, "shipping_options.json"),
+		PayWays:         map[int64][]byte{1: pickupFixture(t, "pay_way_1.json")},
+	}
 	var mu sync.Mutex
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(
@@ -103,7 +108,18 @@ func ucpDjango(t *testing.T) (*django.Client, func() []string) {
 			mu.Lock()
 			calls = append(calls, r.Method+" "+r.URL.Path)
 			mu.Unlock()
+			if r.Method == http.MethodPost && r.URL.Path == "/api/v1/cart/quote" {
+				store.Quote(w, r)
+				return
+			}
+			if r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page/privacy" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"slug":"privacy","contentHashes":{}}`))
+				return
+			}
 			fixture := map[string]string{
+				"/api/v1/content-page/terms":             "content_page_terms.json",
+				"/api/v1/pay_way/1":                      "pay_way_1.json",
 				"/api/v1/pay_way":                        "pay_way.json",
 				"/api/v1/order/uuid/" + fixtureOrderUUID: "order_by_uuid.json",
 			}[r.URL.Path]
@@ -144,6 +160,53 @@ func ucpHandlers(t *testing.T, dj *django.Client) *handlers {
 	return &handlers{deps: Deps{Site: testSite, Django: dj,
 		Profiles: profiles, Checkout: checkout.NewStore(rdb, dj.Timeout()),
 		AllowLocalWebhooks: true, Log: slog.New(slog.DiscardHandler)}}
+}
+
+func TestCheckoutResultNamesUnavailableLegalTexts(t *testing.T) {
+	dj, _ := ucpDjango(t)
+	h := ucpHandlers(t, dj)
+	h.deps.UCP = ucp.NewBuilder(dj, "https://{assets_host}/img/{path}.webp",
+		"assets.platform.test", "production", testSite)
+	const privacy = "The store has not published its privacy policy in this " +
+		"checkout's language, so no order can be placed until it does. " +
+		"Do not complete or start another checkout: tell the buyer to contact the store."
+	const terms = "The store has not published its terms of service in this " +
+		"checkout's language, so no order can be placed until it does. " +
+		"Do not complete or start another checkout: tell the buyer to contact the store."
+	for _, tc := range []struct {
+		status       checkout.Status
+		locale, want string
+	}{
+		{checkout.StatusIncomplete, "el", privacy},
+		{checkout.StatusReadyForComplete, "el", privacy},
+		{checkout.StatusIncomplete, "fr", terms + " " + privacy},
+	} {
+		t.Run(string(tc.status)+"/"+tc.locale, func(t *testing.T) {
+			tn := cartTenant()
+			tn.DefaultLocale = tc.locale
+			s := checkout.NewSession(tn.SchemaName, tn.Domain, checkout.ProtocolUCP, fixtureCartID)
+			s.Fulfillment = checkout.Fulfillment{
+				Kind: checkout.FulfillmentHomeDelivery, ProviderCode: "acs",
+				CountryCode: "GR", City: "Αθήνα", Zipcode: "10431",
+				Street: "Πανεπιστημίου 12", RegionID: "GR-14",
+			}
+			s.PayWayID = 1
+			if tc.status == checkout.StatusReadyForComplete {
+				s.Buyer = checkout.Buyer{
+					FirstName: "Μαρία", LastName: "Παπαδοπούλου",
+					Email: "maria@example.test", Phone: "+306912345678",
+				}
+			}
+			s.Recompute()
+			require.Equal(t, tc.status, s.Status)
+			// A repeated read of the same view needs no Redis write.
+			_, err := checkout.Present(t.Context(), dj, tn, s)
+			require.NoError(t, err)
+			res, _, err := h.checkoutResult(t.Context(), tn, s, ucp.Negotiated{})
+			require.NoError(t, err)
+			assert.Equal(t, "Checkout "+s.ID+" cannot be completed — "+tc.want, resultText(res))
+		})
+	}
 }
 
 // A payment the store refuses is refused before the cart is written:

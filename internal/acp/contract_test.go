@@ -361,8 +361,9 @@ func TestRenderUnavailablePrivacy(t *testing.T) {
 		assert.Equal(t, []Message{{
 			Type: "error", Code: "unsupported",
 			ContentType: "plain", Param: "$.links[1]",
-			Content: "The store must publish its privacy policy in this " +
-				"checkout's language before checkout can be completed.",
+			Content: "The store has not published its privacy policy in this " +
+				"checkout's language, so no order can be placed until it does. " +
+				"Do not complete or start another checkout: tell the buyer to contact the store.",
 		}}, payload.Messages)
 	}
 
