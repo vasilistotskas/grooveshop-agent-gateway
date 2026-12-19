@@ -278,10 +278,6 @@ func (b *Builder) BuildCheckout(
 		LineItems: []LineItem{},
 		Status:    string(s.Status),
 		Currency:  t.DefaultCurrency,
-		Links: []Link{
-			{Type: "terms_of_service", URL: links.Terms()},
-			{Type: "privacy_policy", URL: links.Privacy()},
-		},
 	}
 	if !s.ExpiresAt.IsZero() {
 		out.ExpiresAt = s.ExpiresAt.UTC().Format(time.RFC3339)
@@ -350,6 +346,23 @@ func (b *Builder) BuildCheckout(
 			return nil, fmt.Errorf("ucp: fulfillment: %w", err)
 		}
 	}
+
+	unavailable := pricing.UnavailableLegal()
+	addLink := func(slug, kind, url string) {
+		out.Links = append(out.Links, Link{Type: kind, URL: url})
+		if !slices.Contains(unavailable, slug) {
+			return
+		}
+		out.Status = string(checkout.StatusIncomplete)
+		out.Messages = append(out.Messages, Message{
+			Type: "error", Code: django.CodeLegalDocumentUnavailable,
+			Severity: "unrecoverable",
+			Path:     fmt.Sprintf("$.links[%d]", len(out.Links)-1),
+			Text:     checkout.UnavailableLegalContent(slug),
+		})
+	}
+	addLink(django.ContentPageTerms, "terms_of_service", links.Terms())
+	addLink(django.ContentPagePrivacy, "privacy_policy", links.Privacy())
 
 	if refusals := refusedChoices(s, pricing); len(refusals) > 0 &&
 		s.Open() {

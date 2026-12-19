@@ -119,20 +119,23 @@ func TestPresentReadsAgainAVersionNoOrderAccepts(t *testing.T) {
 	})
 	s := readySession()
 
-	_, err := Present(t.Context(), dj, pricingTenant(), s)
+	p, err := Present(t.Context(), dj, pricingTenant(), s)
 	require.NoError(t, err)
 	assert.Equal(t, []ShownText{
 		{Slug: django.ContentPageTerms, ContentHash: termsHash},
 		{Slug: django.ContentPagePrivacy},
 	}, s.Shown.Legal)
 
+	assert.Equal(t, []string{"privacy"}, p.UnavailableLegal())
+
 	privacy = `{"slug":"privacy","contentHashes":{"el":"` + privacyHash + `"}}`
-	_, err = Present(t.Context(), dj, pricingTenant(), s)
+	p, err = Present(t.Context(), dj, pricingTenant(), s)
 	require.NoError(t, err)
 	assert.Equal(t, []ShownText{
 		{Slug: django.ContentPageTerms, ContentHash: termsHash},
 		{Slug: django.ContentPagePrivacy, ContentHash: privacyHash},
 	}, s.Shown.Legal)
+	assert.Empty(t, p.UnavailableLegal())
 	assert.EqualValues(t, 4, reads.Load())
 }
 
@@ -147,6 +150,7 @@ func TestPresentReadsNoLegalPageOfACheckoutBeingPlaced(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Nil(t, p.Legal)
+	assert.Empty(t, p.UnavailableLegal())
 	assert.Nil(t, s.Shown)
 	assert.Zero(t, reads.Load())
 }

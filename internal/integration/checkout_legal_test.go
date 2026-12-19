@@ -166,8 +166,16 @@ func TestALegalTextTheStoreHasNoneOfPlacesNoOrder(t *testing.T) {
 				}
 			}
 
-			stack.faults.privacyUntranslated.Store(true)
 			id := surface.ready(t)
+			// As after a version change, the next read takes fresh texts.
+			stack.become(t, id, func(s *checkout.Session) {
+				s.Shown.Legal = nil
+			})
+			stack.faults.privacyUntranslated.Store(true)
+			want := map[string]string{
+				"ucp": "incomplete", "acp": "not_ready_for_payment",
+			}
+			require.Equal(t, want[surface.name], surface.read(ctx, id).status)
 			sent := stack.faults.orderCreates.Load()
 			unavailable(surface.answer(ctx, id, uuid.NewString(), nil))
 			assert.Equal(t, sent, stack.faults.orderCreates.Load(),

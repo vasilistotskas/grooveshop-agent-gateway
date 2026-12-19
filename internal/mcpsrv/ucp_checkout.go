@@ -1718,6 +1718,9 @@ func (h *handlers) checkoutResult(
 		text = fmt.Sprintf("Checkout %s is incomplete — %s", s.ID,
 			firstError(payload).Text)
 	}
+	if blocker := unavailableLegalText(payload); blocker != "" {
+		text = fmt.Sprintf("Checkout %s cannot be completed — %s", s.ID, blocker)
+	}
 	return textResult("%s", text), CheckoutResult{checkout: payload}, nil
 }
 
@@ -1810,6 +1813,18 @@ func firstError(c *ucp.Checkout) ucp.Message {
 		}
 	}
 	return ucp.Message{}
+}
+
+// A store missing either text cannot take an order even if the buyer
+// supplies every detail the checkout still needs.
+func unavailableLegalText(c *ucp.Checkout) string {
+	var texts []string
+	for _, m := range c.Messages {
+		if m.Type == "error" && m.Code == django.CodeLegalDocumentUnavailable {
+			texts = append(texts, m.Text)
+		}
+	}
+	return strings.Join(texts, " ")
 }
 
 // discountAnnotated appends the outcome of a discount submission to the

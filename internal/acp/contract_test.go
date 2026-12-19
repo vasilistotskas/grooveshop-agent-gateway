@@ -73,6 +73,14 @@ func readFixture(t *testing.T, name string) []byte {
 
 func fixtureDjango(t *testing.T, cartFixture ...string) *django.Client {
 	t.Helper()
+	return fixtureWithPrivacy(t, readFixture(t, "content_page_privacy.json"),
+		cartFixture...)
+}
+
+func fixtureWithPrivacy(
+	t *testing.T, privacy []byte, cartFixture ...string,
+) *django.Client {
+	t.Helper()
 	fixture := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			b, err := os.ReadFile(filepath.Join("..", "..", "testdata",
@@ -91,6 +99,13 @@ func fixtureDjango(t *testing.T, cartFixture ...string) *django.Client {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/cart", fixture(cart))
+	mux.HandleFunc("GET /api/v1/content-page/terms",
+		fixture("content_page_terms.json"))
+	mux.HandleFunc("GET /api/v1/content-page/privacy",
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(privacy)
+		})
 	mux.HandleFunc("GET /api/v1/pay_way", fixture("pay_way.json"))
 	mux.HandleFunc("GET /api/v1/agent/internal/order/b9be45e5-6062-4976-ae7b-2c31eb2ad689",
 		fixture("order_by_uuid.json"))
@@ -317,4 +332,45 @@ var testOrderRetry = checkout.OrderRetry{
 // testLinks are tn's storefront pages in its default language.
 func testLinks(tn *tenant.Tenant) storefront.Links {
 	return testSite.Links(tn.Domain, tn.DefaultLocale)
+}
+
+func TestRenderUnavailablePrivacy(t *testing.T) {
+	tn := testTenant()
+	dj := fixtureWithPrivacy(t, []byte(`{"slug":"privacy","contentHashes":{}}`))
+	s := checkout.NewSession("public", tn.Domain, "acp", renderSessionCart)
+	s.Buyer = checkout.Buyer{
+		FirstName: "Μαρία", LastName: "Παπαδοπούλου",
+		Email: "maria@example.test", Phone: "+306912345678",
+	}
+	s.Fulfillment = checkout.Fulfillment{
+		Kind: checkout.FulfillmentHomeDelivery, ProviderCode: "acs",
+		CountryCode: "GR", City: "Αθήνα", Zipcode: "10431",
+		Street: "Πανεπιστημίου 12", RegionID: "GR-14",
+	}
+	s.PayWayID = 1
+	s.Recompute()
+	require.Equal(t, checkout.StatusReadyForComplete, s.Status)
+
+	schema := compileACP(t, "CheckoutSession")
+	for _, id := range []int64{1, 0} {
+		s.PayWayID = id
+		payload, err := Render(t.Context(), dj, tn, testLinks(tn), s)
+		require.NoError(t, err)
+		require.NoError(t, schema.Validate(roundTrip(t, payload)))
+		assert.Equal(t, "not_ready_for_payment", payload.Status)
+		assert.Equal(t, []Message{{
+			Type: "error", Code: "unsupported",
+			ContentType: "plain", Param: "$.links[1]",
+			Content: "The store has not published its privacy policy in this " +
+				"checkout's language, so no order can be placed until it does. " +
+				"Do not complete or start another checkout: tell the buyer to contact the store.",
+		}}, payload.Messages)
+	}
+
+	s.PayWayID = 1
+	payload, err := Render(t.Context(), fixtureDjango(t), tn, testLinks(tn), s)
+	require.NoError(t, err)
+	require.NoError(t, schema.Validate(roundTrip(t, payload)))
+	assert.Equal(t, "ready_for_payment", payload.Status)
+	assert.Empty(t, payload.Messages)
 }

@@ -141,6 +141,14 @@ func readFixture(t *testing.T, name string) []byte {
 // optional cartFixture overrides the default cart payload.
 func fixtureDjango(t *testing.T, cartFixture ...string) *django.Client {
 	t.Helper()
+	return fixtureWithPrivacy(t, readFixture(t, "content_page_privacy.json"),
+		cartFixture...)
+}
+
+func fixtureWithPrivacy(
+	t *testing.T, privacy []byte, cartFixture ...string,
+) *django.Client {
+	t.Helper()
 	fixture := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			b, err := os.ReadFile(filepath.Join("..", "..", "testdata",
@@ -178,7 +186,10 @@ func fixtureDjango(t *testing.T, cartFixture ...string) *django.Client {
 	mux.HandleFunc("GET /api/v1/content-page/terms",
 		fixture("content_page_terms.json"))
 	mux.HandleFunc("GET /api/v1/content-page/privacy",
-		fixture("content_page_privacy.json"))
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(privacy)
+		})
 	mux.HandleFunc("GET /api/v1/pay_way/1", fixture("pay_way_1.json"))
 	mux.HandleFunc("GET /api/v1/pay_way/2", fixture("pay_way_2.json"))
 	mux.HandleFunc("GET /api/v1/shipping/options",
@@ -858,4 +869,66 @@ func TestBuildCheckoutNamesARefusedStreetLine(t *testing.T) {
 		Path: pathStreet, Severity: "recoverable",
 		Text: DestinationRefusedText(django.CodeStreetNumberIsPostcode),
 	}}, payload.Messages)
+}
+
+func TestBuildCheckoutUnavailablePrivacy(t *testing.T) {
+	tn := testTenant()
+	dj := fixtureWithPrivacy(t, []byte(`{"slug":"privacy","contentHashes":{}}`))
+	s := checkout.NewSession("public", tn.Domain, "ucp", fixtureCart)
+	s.Buyer = checkout.Buyer{
+		FirstName: "Μαρία", LastName: "Παπαδοπούλου",
+		Email: "maria@example.test", Phone: "+306912345678",
+	}
+	s.Fulfillment = checkout.Fulfillment{
+		Kind: checkout.FulfillmentHomeDelivery, ProviderCode: "acs",
+		CountryCode: "GR", City: "Αθήνα", Zipcode: "10431",
+		Street: "Πανεπιστημίου 12", RegionID: "GR-14",
+	}
+	s.PayWayID = 1
+	s.Recompute()
+	require.Equal(t, checkout.StatusReadyForComplete, s.Status)
+
+	b := NewBuilder(dj, "https://{assets_host}/img/{path}.webp",
+		"assets.platform.test", "production", storefront.NewSite("el"))
+	schema := checkoutSchema(t)
+	payload, err := b.BuildCheckout(t.Context(), tn, s, checkoutCaps)
+	require.NoError(t, err)
+	require.NoError(t, schema.Validate(roundTrip(t, payload)))
+	assert.Equal(t, "incomplete", payload.Status)
+	privacy := Message{
+		Type: "error", Code: "legal_document_unavailable",
+		Severity: "unrecoverable", Path: "$.links[1]",
+		Text: "The store has not published its privacy policy in this " +
+			"checkout's language, so no order can be placed until it does. " +
+			"Do not complete or start another checkout: tell the buyer to contact the store.",
+	}
+	assert.Equal(t, []Message{privacy}, payload.Messages)
+
+	// Neither page has French text. A missing buyer still gets a message.
+	fr := testTenant()
+	fr.DefaultLocale = "fr"
+	incomplete := *s
+	incomplete.Buyer = checkout.Buyer{}
+	incomplete.Recompute()
+	payload, err = b.BuildCheckout(t.Context(), fr, &incomplete, checkoutCaps)
+	require.NoError(t, err)
+	require.NoError(t, schema.Validate(roundTrip(t, payload)))
+	assert.Equal(t, "incomplete", payload.Status)
+	assert.Equal(t, []Message{{
+		Type: "error", Code: "legal_document_unavailable",
+		Severity: "unrecoverable", Path: "$.links[0]",
+		Text: "The store has not published its terms of use in this " +
+			"checkout's language, so no order can be placed until it does. " +
+			"Do not complete or start another checkout: tell the buyer to contact the store.",
+	}, privacy, {
+		Type: "error", Code: "missing", Severity: "recoverable",
+		Path: "$.buyer", Text: "The buyer's first_name, last_name, " +
+			"email and phone_number are required.",
+	}}, payload.Messages)
+
+	payload, err = testBuilder(t).BuildCheckout(t.Context(), tn, s, checkoutCaps)
+	require.NoError(t, err)
+	require.NoError(t, schema.Validate(roundTrip(t, payload)))
+	assert.Equal(t, "ready_for_complete", payload.Status)
+	assert.Empty(t, payload.Messages)
 }
