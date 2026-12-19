@@ -457,7 +457,13 @@ Loads when working on a checkout session on either surface, its completion, its 
     next read presents, and stores, the texts in force. UCP answers the
     tool error with Django's code (`legalChangedErr`, the claim
     released; `legalUnavailableErr`, do not complete again), ACP 400
-    `invalid_request` with the code (`completeError`).
+    `invalid_request` with the code (`completeError`). The pages are read
+    concurrently (`django.Client.ContentPages`), each recorded in its
+    slug's place. What a link leads to is the storefront's cached page:
+    for the short window after an edit before Django's purge of the
+    storefront cache lands (the `page_config` cache surface), a buyer can
+    read the old text while the render records, and the order accepts,
+    the new one. The gateway cannot close that window.
   - **A destination Django refuses is the platform's to correct.** A
     home delivery's order carries its one street line
     (`Fulfillment.Street`, the house number after the street) and its
