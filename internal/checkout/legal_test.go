@@ -59,9 +59,11 @@ func served(string) (int, string) { return http.StatusOK, "" }
 
 // A render of an open checkout links the store's terms and privacy policy
 // and records the version of each it links in the checkout's language,
-// as served: the order accepts those. The same versions read again are
-// nothing new to store; another version of one is.
-func TestPresentRecordsTheLegalVersionsItLinks(t *testing.T) {
+// as served: the order accepts those. A later render keeps them without
+// reading the pages, an edit since included: no read moves what the
+// order accepts. Once they are dropped (Django refused them, Flow.place),
+// the next render reads, and records, the texts in force.
+func TestPresentRecordsTheLegalVersionsItLinksFirst(t *testing.T) {
 	termsVersion := termsHash
 	dj, reads := legalDjango(t, func(slug string) (int, string) {
 		if slug != django.ContentPageTerms {
@@ -85,15 +87,53 @@ func TestPresentRecordsTheLegalVersionsItLinks(t *testing.T) {
 	assert.EqualValues(t, 2, reads.Load())
 
 	stored := s.Shown
-	_, err = Present(t.Context(), dj, pricingTenant(), s)
-	require.NoError(t, err)
-	assert.Same(t, stored, s.Shown, "the same versions: nothing to store")
-
 	termsVersion = strings.Repeat("ab", 32)
+	p, err = Present(t.Context(), dj, pricingTenant(), s)
+	require.NoError(t, err)
+	assert.Equal(t, want, p.Legal, "the versions linked first")
+	assert.Same(t, stored, s.Shown, "nothing new to store")
+	assert.EqualValues(t, 2, reads.Load(), "no page read again")
+
+	dropped := *s.Shown
+	dropped.Legal = nil
+	s.Shown = &dropped
 	_, err = Present(t.Context(), dj, pricingTenant(), s)
 	require.NoError(t, err)
-	assert.NotSame(t, stored, s.Shown, "an edited text is stored")
-	assert.Equal(t, termsVersion, s.Shown.Legal[0].ContentHash)
+	assert.Equal(t, []ShownText{
+		{Slug: django.ContentPageTerms, ContentHash: termsVersion},
+		{Slug: django.ContentPagePrivacy, ContentHash: privacyHash},
+	}, s.Shown.Legal, "the texts in force")
+	assert.EqualValues(t, 4, reads.Load())
+}
+
+// Versions no order can accept, a text the store had none of in the
+// checkout's language, are read again by the next render, which records
+// the text once the store publishes it.
+func TestPresentReadsAgainAVersionNoOrderAccepts(t *testing.T) {
+	privacy := `{"slug":"privacy","contentHashes":{"en":"` + privacyHash + `"}}`
+	dj, reads := legalDjango(t, func(slug string) (int, string) {
+		if slug == django.ContentPagePrivacy {
+			return http.StatusOK, privacy
+		}
+		return http.StatusOK, ""
+	})
+	s := readySession()
+
+	_, err := Present(t.Context(), dj, pricingTenant(), s)
+	require.NoError(t, err)
+	assert.Equal(t, []ShownText{
+		{Slug: django.ContentPageTerms, ContentHash: termsHash},
+		{Slug: django.ContentPagePrivacy},
+	}, s.Shown.Legal)
+
+	privacy = `{"slug":"privacy","contentHashes":{"el":"` + privacyHash + `"}}`
+	_, err = Present(t.Context(), dj, pricingTenant(), s)
+	require.NoError(t, err)
+	assert.Equal(t, []ShownText{
+		{Slug: django.ContentPageTerms, ContentHash: termsHash},
+		{Slug: django.ContentPagePrivacy, ContentHash: privacyHash},
+	}, s.Shown.Legal)
+	assert.EqualValues(t, 4, reads.Load())
 }
 
 // A checkout that is being placed links no versions to record: only an
