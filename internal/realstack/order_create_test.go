@@ -146,6 +146,63 @@ with schema_context("demostore"):
 	assertOrdersFromCart(t, cart, 1)
 }
 
+// An order accepts the versions of the terms of use and privacy policy
+// its checkout linked, and Django records them with it. The store edits
+// its terms in Django after the checkout read them: the order is refused
+// with 409 legal_document_changed, placing nothing; a complete before the
+// next read sends no order; the read links the edited terms, and the
+// order placed then records them.
+func TestTermsEditedAfterTheCheckoutLinkedThemAreNotAccepted(t *testing.T) {
+	const edited = "Edited after the checkout linked the terms."
+	s := connect(t, "")
+	cart := cartWith(t, s, productID(t, s))
+	created := checkoutOn(t, s, cart, payOnDelivery(t))
+	require.Equal(t, "ready_for_complete", created["status"],
+		"%v", created["messages"])
+	id := created["id"].(string)
+	managePy(t, fmt.Sprintf(`
+from django_tenants.utils import schema_context
+from page_config.models import ContentPage
+with schema_context("demostore"):
+    text = ContentPage.objects.get(slug="terms").translations.get(
+        language_code="el")
+    text.body = (text.body or "") + "<p>%s</p>"
+    text.save(update_fields=["body"])
+`, edited))
+
+	refused := errorText(t, completeOnDelivery(t, s, id))
+
+	assert.Contains(t, refused, `"code":"legal_document_changed"`)
+	assertOrdersFromCart(t, cart, 0)
+	// The versions Django refused are not sent again.
+	again := errorText(t, completeOnDelivery(t, s, id))
+	assert.Contains(t, again, `"code":"missing"`)
+	assert.Contains(t, again, "has not linked the store's terms of use")
+	assertOrdersFromCart(t, cart, 0)
+
+	read := structured(t, call(t, s, "get_checkout", map[string]any{
+		"meta": meta(""), "id": id,
+	}))
+	require.Equal(t, "ready_for_complete", read["status"],
+		"%v", read["messages"])
+	done := structured(t, completeOnDelivery(t, s, id))
+	require.Equal(t, "completed", done["status"])
+	assertOrdersFromCart(t, cart, 1)
+	managePy(t, fmt.Sprintf(`
+from django_tenants.utils import schema_context
+from order.models.order import Order
+with schema_context("demostore"):
+    order = Order.objects.get(agent_checkout=%q)
+    accepted = {
+        a.document.page.slug: a.document
+        for a in order.legal_acceptances.select_related("document__page")
+    }
+    assert sorted(accepted) == ["privacy", "terms"], sorted(accepted)
+    assert accepted["terms"].language_code == "el", accepted["terms"]
+    assert %q in accepted["terms"].body, "the edited terms are recorded"
+`, id, edited))
+}
+
 // pickupAt is the fulfillment extension's member choosing the pickup
 // method, its only one, at the point a location id names.
 func pickupAt(location string) map[string]any {
