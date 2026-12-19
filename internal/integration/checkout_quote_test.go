@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
@@ -162,6 +163,35 @@ func TestAQuoteThatCannotBeReadIsUnavailable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A HEAD of an ACP session sends its caller no body, so it shows nothing:
+// the session keeps what the last GET showed, and its order is made of
+// the cart that GET showed. One made after the cart changed at the same
+// total does not make the order take a cart nobody was shown; Django
+// refuses it, and nothing is placed.
+func TestAHeadOfACheckoutShowsNothingItsOrderIsPlacedAt(t *testing.T) {
+	stack := startUCPGateway(t)
+	base := stack.gw.URL + "/acp/checkout_sessions"
+	id := acpReady(t, base)
+	shown := stack.storedSession(t, id).Shown
+	require.NotNil(t, shown)
+	stack.faults.lineSwapped.Store(true)
+	defer stack.faults.lineSwapped.Store(false)
+
+	head, err := http.DefaultClient.Do(
+		acpRequest(t, http.MethodHead, base+"/"+id, nil, ""))
+	require.NoError(t, err)
+	_ = head.Body.Close()
+	require.Equal(t, http.StatusOK, head.StatusCode)
+	assert.Equal(t, shown, stack.storedSession(t, id).Shown,
+		"a HEAD stores nothing as shown")
+
+	placed := stack.faults.ordersPlaced.Load()
+	refused := acpAnswer(t.Context(), base+"/"+id+"/complete",
+		uuid.NewString(), map[string]any{"payment_data": map[string]any{}})
+	assert.Equal(t, "400 cart_changed", refused.refusal)
+	assert.Equal(t, placed, stack.faults.ordersPlaced.Load())
 }
 
 // A checkout's order is made of the cart it showed (#142). A cart that

@@ -1739,11 +1739,12 @@ func (h *Handler) render(
 // one that cannot be stored is not rendered (renderBody). A session not
 // created yet is stored by its create, with the total.
 //
-// A read (GET, HEAD) holds no lock, and stores it only by taking the
-// lock (checkout.Store.StoreShown): the update or complete holding it
-// never loses its save to a read.
+// A GET holds no lock, and stores it only by taking the lock
+// (checkout.Store.StoreShown): the update or complete holding it never
+// loses its save to a read. A HEAD sends no body, so it shows nothing
+// and stores nothing (renderBody).
 func (h *Handler) storeShown(r *http.Request, s *checkout.Session) error {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+	if r.Method == http.MethodGet {
 		return h.store.StoreShown(r.Context(), acpCaller, s)
 	}
 	err := h.store.Save(r.Context(), s)
@@ -1764,7 +1765,11 @@ func (h *Handler) renderBody(
 	shown := s.Shown
 	payload, err := Render(r.Context(), h.dj, t,
 		h.site.Links(t.Domain, t.DefaultLocale), s)
-	if err == nil && s.Shown != shown && s.Revision != "" {
+	// A HEAD answers GET's status and headers without the body, so its
+	// caller is shown neither the total nor the legal texts: storing them
+	// would place the order at what nobody saw.
+	if err == nil && s.Shown != shown && s.Revision != "" &&
+		r.Method != http.MethodHead {
 		// A total that is not stored is not published: its order would
 		// be placed at the one stored before.
 		if err := h.storeShown(r, s); err != nil {
