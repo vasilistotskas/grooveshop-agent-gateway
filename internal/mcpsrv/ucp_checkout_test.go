@@ -170,7 +170,7 @@ func TestCheckoutResultNamesUnavailableLegalTexts(t *testing.T) {
 	const privacy = "The store has not published its privacy policy in this " +
 		"checkout's language, so no order can be placed until it does. " +
 		"Do not complete or start another checkout: tell the buyer to contact the store."
-	const terms = "The store has not published its terms of service in this " +
+	const terms = "The store has not published its terms of use in this " +
 		"checkout's language, so no order can be placed until it does. " +
 		"Do not complete or start another checkout: tell the buyer to contact the store."
 	for _, tc := range []struct {

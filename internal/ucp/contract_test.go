@@ -917,7 +917,7 @@ func TestBuildCheckoutUnavailablePrivacy(t *testing.T) {
 	assert.Equal(t, []Message{{
 		Type: "error", Code: "legal_document_unavailable",
 		Severity: "unrecoverable", Path: "$.links[0]",
-		Text: "The store has not published its terms of service in this " +
+		Text: "The store has not published its terms of use in this " +
 			"checkout's language, so no order can be placed until it does. " +
 			"Do not complete or start another checkout: tell the buyer to contact the store.",
 	}, privacy, {

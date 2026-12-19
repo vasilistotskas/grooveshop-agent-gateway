@@ -47,7 +47,7 @@ func UnavailableLegalContent(slug string) string {
 	name := slug
 	switch slug {
 	case django.ContentPageTerms:
-		name = "terms of service"
+		name = "terms of use"
 	case django.ContentPagePrivacy:
 		name = "privacy policy"
 	}
