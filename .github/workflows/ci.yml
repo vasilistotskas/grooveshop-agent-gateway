@@ -15,9 +15,13 @@ on:
       - 'LICENSE'
       - '.editorconfig'
 
+# A new push to a pull request cancels the run it supersedes: those runs
+# share a group named after the pull request's number (not its branch: two
+# forks may both send a branch called ``main``). Every other run (a push to
+# main) is a group of its own, so it is never cancelled and never waits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
