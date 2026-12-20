@@ -47,7 +47,7 @@ func testFeedContext() *feedContext {
 		Schema:           "demostore",
 		Currency:         "EUR",
 		Locale:           "el",
-		ImageURLTemplate: "https://{assets_host}/media_stream-image/{path}/1000/1000/contain/center/FFFFFF/5/85.jpeg",
+		ImageURLTemplate: "https://{assets_host}/media_stream-image/{path}/1000/1000/contain/center/%23FFFFFF/5/85.jpeg",
 		CategoryNames:    map[int64]string{262: "Ηλεκτρονικά & Gadgets"},
 	}
 }

@@ -50,7 +50,7 @@ import (
 )
 
 const feedmemImageTpl = "https://{assets_host}/media_stream-image/{path}" +
-	"/1000/1000/contain/center/FFFFFF/5/85.jpeg"
+	"/1000/1000/contain/center/%23FFFFFF/5/85.jpeg"
 
 var greekWords = strings.Fields(`και το της με για από στο που είναι
 	προϊόν ποιότητα υλικό σχεδιασμός άνεση αντοχή χρώμα μέγεθος ύφασμα

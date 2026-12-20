@@ -153,7 +153,10 @@ type Config struct {
 
 	// FeedImageURLTemplate builds feed image URLs — Meta/TikTok require
 	// >=500x500 JPEG/PNG (never WebP), hence a separate template from
-	// MediaURLTemplate. Same placeholders.
+	// MediaURLTemplate. Same placeholders. Its default is the storefront's
+	// SEARCH_IMAGE_VARIANT (shared/utils/mediaStream.ts), so Google sees
+	// one URL per image; its background is #FFFFFF, written %23FFFFFF,
+	// because media-stream reads a colour only with its '#'.
 	FeedImageURLTemplate string
 	FeedFreshTTL         time.Duration
 	FeedStaleTTL         time.Duration
@@ -252,7 +255,7 @@ func Load() (Config, error) {
 				"/800/800/contain/entropy/transparent/5/80.webp"),
 		FeedImageURLTemplate: envOr("FEED_IMAGE_URL_TEMPLATE",
 			"https://{assets_host}/media_stream-image/{path}"+
-				"/1000/1000/contain/center/FFFFFF/5/85.jpeg"),
+				"/1000/1000/contain/center/%23FFFFFF/5/85.jpeg"),
 	}
 
 	// The secret's minimum length is folded from ENV here, with the
