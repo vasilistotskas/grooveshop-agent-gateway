@@ -536,10 +536,12 @@ func isHTTPURL(u *url.URL) bool {
 // checkImageURLTemplate refuses a template whose URLs would be wrong for
 // every product: without {path} each names one image, without
 // {assets_host} a tenant's own assets host is ignored, and a misspelt
-// placeholder is published as it is. It is expanded as media.ImageURL
-// expands it, with the platform's assets host, so a template that
-// cannot take that host (a port after one that has its own) is refused.
-// The value is not echoed: user info would carry a credential.
+// placeholder is published as it is. A '#' starts a fragment no client
+// sends, so media-stream gets a cut path (a colour is written %23). It is
+// expanded as media.ImageURL expands it, with the platform's assets host,
+// so a template that cannot take that host (a port after one that has its
+// own) is refused. The value is not echoed: user info would carry a
+// credential.
 func checkImageURLTemplate(name, value, assetsHost string) error {
 	expanded := strings.NewReplacer(
 		"{assets_host}", assetsHost,
@@ -549,13 +551,13 @@ func checkImageURLTemplate(name, value, assetsHost string) error {
 	u, err := url.Parse(expanded)
 	if !strings.Contains(value, "{assets_host}") ||
 		!strings.Contains(value, "{path}") ||
-		strings.ContainsAny(expanded, "{}") ||
+		strings.ContainsAny(expanded, "{}#") ||
 		err != nil || !isHTTPURL(u) {
 		return fmt.Errorf(
 			"config: %s must expand, with ASSETS_HOST, to an absolute "+
-				"http or https URL without user info; it must contain "+
-				"{assets_host} and {path}, and no placeholder but those "+
-				"and {schema}", name)
+				"http or https URL without user info or '#' (write a "+
+				"colour as %%23); it must contain {assets_host} and "+
+				"{path}, and no placeholder but those and {schema}", name)
 	}
 	return nil
 }

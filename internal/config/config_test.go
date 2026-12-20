@@ -420,6 +420,7 @@ func TestLoadValidatesImageURLTemplates(t *testing.T) {
 		"{assets_host}/media_stream-image/{path}",
 		"ftp://{assets_host}/{path}",
 		"https://user@{assets_host}/{path}",
+		"https://{assets_host}/{path}/1000/1000/contain/center/#FFFFFF/5/85.jpeg",
 	}
 	for _, name := range []string{
 		"MEDIA_IMAGE_URL_TEMPLATE", "FEED_IMAGE_URL_TEMPLATE",
