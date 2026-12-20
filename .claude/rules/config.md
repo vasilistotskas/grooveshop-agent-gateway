@@ -13,8 +13,9 @@ Loads when working on the environment configuration. The code wins over this pag
   (parsed once, into `Config.LogLevel`); a
   `DJANGO_BASE_URL` that is not an absolute http(s)
   URL with a host and no user info, query or fragment; an image URL
-  template without `{assets_host}` and `{path}` or with another
-  placeholder than those and `{schema}`; an `INTERNAL_EVENTS_SECRET`
+  template without `{assets_host}` and `{path}`, with another
+  placeholder than those and `{schema}`, or with a `#` (it starts a
+  fragment no client sends; a colour is written `%23`); an `INTERNAL_EVENTS_SECRET`
   that is not a valid header value (control characters, leading or
   trailing blanks) or, in production and staging, shorter than
   `minInternalSecretLen`; a `SIGNING_KEY_ENCRYPTION_KEY` (required in

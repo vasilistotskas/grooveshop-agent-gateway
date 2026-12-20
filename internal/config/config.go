@@ -153,7 +153,10 @@ type Config struct {
 
 	// FeedImageURLTemplate builds feed image URLs — Meta/TikTok require
 	// >=500x500 JPEG/PNG (never WebP), hence a separate template from
-	// MediaURLTemplate. Same placeholders.
+	// MediaURLTemplate. Same placeholders. Its default is the storefront's
+	// SEARCH_IMAGE_VARIANT (shared/utils/mediaStream.ts), so Google sees
+	// one URL per image; its background is #FFFFFF, written %23FFFFFF,
+	// because media-stream reads a colour only with its '#'.
 	FeedImageURLTemplate string
 	FeedFreshTTL         time.Duration
 	FeedStaleTTL         time.Duration
@@ -252,7 +255,7 @@ func Load() (Config, error) {
 				"/800/800/contain/entropy/transparent/5/80.webp"),
 		FeedImageURLTemplate: envOr("FEED_IMAGE_URL_TEMPLATE",
 			"https://{assets_host}/media_stream-image/{path}"+
-				"/1000/1000/contain/center/FFFFFF/5/85.jpeg"),
+				"/1000/1000/contain/center/%23FFFFFF/5/85.jpeg"),
 	}
 
 	// The secret's minimum length is folded from ENV here, with the
@@ -533,10 +536,12 @@ func isHTTPURL(u *url.URL) bool {
 // checkImageURLTemplate refuses a template whose URLs would be wrong for
 // every product: without {path} each names one image, without
 // {assets_host} a tenant's own assets host is ignored, and a misspelt
-// placeholder is published as it is. It is expanded as media.ImageURL
-// expands it, with the platform's assets host, so a template that
-// cannot take that host (a port after one that has its own) is refused.
-// The value is not echoed: user info would carry a credential.
+// placeholder is published as it is. A '#' starts a fragment no client
+// sends, so media-stream gets a cut path (a colour is written %23). It is
+// expanded as media.ImageURL expands it, with the platform's assets host,
+// so a template that cannot take that host (a port after one that has its
+// own) is refused. The value is not echoed: user info would carry a
+// credential.
 func checkImageURLTemplate(name, value, assetsHost string) error {
 	expanded := strings.NewReplacer(
 		"{assets_host}", assetsHost,
@@ -546,13 +551,13 @@ func checkImageURLTemplate(name, value, assetsHost string) error {
 	u, err := url.Parse(expanded)
 	if !strings.Contains(value, "{assets_host}") ||
 		!strings.Contains(value, "{path}") ||
-		strings.ContainsAny(expanded, "{}") ||
+		strings.ContainsAny(expanded, "{}#") ||
 		err != nil || !isHTTPURL(u) {
 		return fmt.Errorf(
 			"config: %s must expand, with ASSETS_HOST, to an absolute "+
-				"http or https URL without user info; it must contain "+
-				"{assets_host} and {path}, and no placeholder but those "+
-				"and {schema}", name)
+				"http or https URL without user info or '#' (write a "+
+				"colour as %%23); it must contain {assets_host} and "+
+				"{path}, and no placeholder but those and {schema}", name)
 	}
 	return nil
 }

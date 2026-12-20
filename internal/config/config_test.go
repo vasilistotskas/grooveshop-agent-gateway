@@ -151,6 +151,11 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 8192, cfg.BuilderReferencePlanMaxTokens)
 	assert.Equal(t, 12, cfg.BuilderReferencePlanMaxItems)
 	assert.Equal(t, 500, cfg.BuilderReferencePlanMaxFieldChars)
+	// media-stream reads a background only with its '#' (bare hex falls
+	// back to white), and the storefront's SEARCH_IMAGE_VARIANT names
+	// the same URL.
+	assert.Equal(t, "https://{assets_host}/media_stream-image/{path}"+
+		"/1000/1000/contain/center/%23FFFFFF/5/85.jpeg", cfg.FeedImageURLTemplate)
 }
 
 func TestLoadRefusesAReferenceJPEGQualityAboveOneHundred(t *testing.T) {
@@ -415,6 +420,7 @@ func TestLoadValidatesImageURLTemplates(t *testing.T) {
 		"{assets_host}/media_stream-image/{path}",
 		"ftp://{assets_host}/{path}",
 		"https://user@{assets_host}/{path}",
+		"https://{assets_host}/{path}/1000/1000/contain/center/#FFFFFF/5/85.jpeg",
 	}
 	for _, name := range []string{
 		"MEDIA_IMAGE_URL_TEMPLATE", "FEED_IMAGE_URL_TEMPLATE",
