@@ -338,10 +338,10 @@ func brandCatalog(t *testing.T, pages *atomic.Int32) *django.Client {
 }
 
 // One generation, one catalogue sweep, stores every format, and
-// google.xml differs from meta.xml and tiktok.xml only in g:brand: the
+// google.xml differs from meta.xml and tiktok.xml only in g:brand (the
 // store's name for the two products without a brand on Meta and TikTok,
-// nothing on Google.
-func TestGoogleFeedDiffersOnlyInBrand(t *testing.T) {
+// nothing on Google) and in g:identifier_exists, which only Google's has.
+func TestGoogleFeedDiffersOnlyInIdentifiers(t *testing.T) {
 	var pages atomic.Int32
 	m, rdb := newMemRedis(map[string]string{})
 	s := feedService(brandCatalog(t, &pages), rdb, io.Discard)
@@ -371,15 +371,18 @@ func TestGoogleFeedDiffersOnlyInBrand(t *testing.T) {
 	assert.Equal(t, bodies[KindMeta], bodies[KindTikTok])
 	const storeBrand = "\n      <g:brand>Demo Store</g:brand>"
 	assert.Equal(t, 2, strings.Count(bodies[KindMeta], storeBrand))
+	const noIdentifiers = "\n      <g:identifier_exists>no</g:identifier_exists>"
+	assert.Equal(t, 1, strings.Count(bodies[KindGoogle], noIdentifiers))
 	assert.Equal(t, strings.ReplaceAll(bodies[KindMeta], storeBrand, ""),
-		bodies[KindGoogle])
+		strings.ReplaceAll(bodies[KindGoogle], noIdentifiers, ""))
 	assert.Equal(t, 1, strings.Count(bodies[KindGoogle], "<g:brand>"))
 	assert.Contains(t, bodies[KindGoogle], "<g:brand>Spigen</g:brand>")
 }
 
-// Only the product the store declares to have no identifiers says so, on
-// every RSS document: one whose flag is false or absent gets no element,
-// and ACP's feed schema has no field for it.
+// Only the product the store declares to have no identifiers says so, and
+// only on Google's document: one whose flag is false or absent gets no
+// element. Meta counts the brand its document always carries as an
+// identifier, and TikTok's and ACP's have no such field.
 func TestFeedsStateThatAProductHasNoIdentifiers(t *testing.T) {
 	var pages atomic.Int32
 	_, rdb := newMemRedis(map[string]string{})
@@ -406,13 +409,15 @@ func TestFeedsStateThatAProductHasNoIdentifiers(t *testing.T) {
 			} `xml:"channel>item"`
 		}
 		require.NoError(t, xml.Unmarshal([]byte(get(kind, kind+".xml")), &doc))
+		want := map[string][]string{"1": nil, "2": nil, "3": nil}
+		if kind == KindGoogle {
+			want["3"] = []string{"no"}
+		}
 		got := map[string][]string{}
 		for _, item := range doc.Items {
 			got[item.ID] = item.IdentifierExists
 		}
-		assert.Equal(t, map[string][]string{
-			"1": nil, "2": nil, "3": {"no"},
-		}, got, kind)
+		assert.Equal(t, want, got, kind)
 	}
 	assert.NotContains(t, get(KindACP, "acp.json"), "identifier")
 }

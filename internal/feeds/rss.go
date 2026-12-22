@@ -103,8 +103,8 @@ type feedItem struct {
 	Gtin  string
 	Mpn   string
 	// NoIdentifiers is the store's declaration that the product has no
-	// GTIN or MPN, which the RSS documents state as
-	// g:identifier_exists. ACP's feed schema has no such field.
+	// GTIN or MPN, which Google's document states as
+	// g:identifier_exists.
 	NoIdentifiers bool
 	CategoryName  string
 	VariantGroup  *int64
@@ -270,11 +270,13 @@ func feedHighlights(highlights []string) []string {
 // rssWriter writes one RSS-dialect document to out, one item at a time,
 // so the document is never held whole: pending holds only the part being
 // written. brandFallback is the g:brand of an item without a brand of its
-// own; empty, such an item has no g:brand.
+// own; empty, such an item has no g:brand. statesNoIdentifiers makes the
+// document say which items their store declares to have no GTIN or MPN.
 type rssWriter struct {
-	out           io.Writer
-	pending       bytes.Buffer
-	brandFallback string
+	out                 io.Writer
+	pending             bytes.Buffer
+	brandFallback       string
+	statesNoIdentifiers bool
 }
 
 // newGoogleWriter writes google.xml. Google asks for the brand of whoever
@@ -283,26 +285,32 @@ type rssWriter struct {
 // (support.google.com/merchants/answer/7052112). A store's name in its
 // place would state a brand the product does not carry, so an item
 // without a brand of its own has no g:brand. A store that makes its own
-// goods gives them a brand named after the store.
+// goods gives them a brand named after the store. An item without a GTIN
+// or MPN says so, a brand beside it or not
+// (support.google.com/merchants/answer/6324478).
 func newGoogleWriter(ctx *feedContext, out io.Writer) (*rssWriter, error) {
-	return newRSSWriter(ctx, "", out)
+	return newRSSWriter(ctx, rssWriter{out: out, statesNoIdentifiers: true})
 }
 
 // newMetaTikTokWriter writes the document meta.xml and tiktok.xml share.
 // Both list brand as a required field, and TikTok rejects an upload
 // without one, so an item without a brand of its own carries the store's
-// name.
+// name. No item says it has no identifiers: Meta counts the brand as one
+// (developers.facebook.com/documentation/ads-commerce/catalog/reference),
+// and TikTok has no such field.
 func newMetaTikTokWriter(
 	ctx *feedContext, out io.Writer,
 ) (*rssWriter, error) {
-	return newRSSWriter(ctx, text.Runes(ctx.StoreName, feedBrandMax), out)
+	return newRSSWriter(ctx, rssWriter{
+		out: out, brandFallback: text.Runes(ctx.StoreName, feedBrandMax),
+	})
 }
 
-// newRSSWriter writes the document's head to out.
+// newRSSWriter writes the document's head to document's out.
 func newRSSWriter(
-	ctx *feedContext, brandFallback string, out io.Writer,
+	ctx *feedContext, document rssWriter,
 ) (*rssWriter, error) {
-	w := &rssWriter{out: out, brandFallback: brandFallback}
+	w := &document
 	w.pending.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	w.pending.WriteString(
 		`<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">` + "\n")
@@ -362,13 +370,9 @@ func (w *rssWriter) Item(it *feedItem) error {
 		fields = append(fields,
 			fmt.Sprintf("<g:mpn>%s</g:mpn>", escapeXML(it.Mpn)))
 	}
-	// Without the element both platforms take the product to have
-	// identifiers, so only "no" is ever stated. Google:
-	// support.google.com/merchants/answer/6324478. Meta:
-	// developers.facebook.com/documentation/ads-commerce/catalog/reference.
-	// TikTok's catalog parameters have no such field; it reads the same
-	// document as Meta.
-	if it.NoIdentifiers {
+	// Without the element Google takes the product to have identifiers,
+	// so only "no" is ever stated.
+	if w.statesNoIdentifiers && it.NoIdentifiers {
 		fields = append(fields,
 			"<g:identifier_exists>no</g:identifier_exists>")
 	}

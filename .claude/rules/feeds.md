@@ -12,16 +12,15 @@ Loads when working on the feeds or the header parsing they share with the Server
   Redis (`ag:{schema}:feed:{format}` plus `:meta`) between
   `FEED_FRESH_TTL` and `FEED_STALE_TTL`. Three documents (`formats`):
   Google's RSS (`google`), the RSS Meta and TikTok share (`rss`), and
-  ACP's JSON (`acp`). The two RSS documents differ only in `g:brand` for
-  a product without a brand of its own: the store's name for Meta and
-  TikTok, which require one, and none for Google, which asks for the
-  manufacturer's (`newGoogleWriter`, `newMetaTikTokWriter`). A product
-  Django declares without identifiers (`hasNoIdentifiers`) carries
-  `g:identifier_exists` `no` in both RSS documents and nothing else
-  changes; otherwise the element is left out. Google and Meta define it;
-  TikTok does not, but reads the document Meta does. ACP's feed schema
-  has no such field. Each document is written an
-  item at a time into its gzip stream (`docStream`), which hashes and
+  ACP's JSON (`acp`). The two RSS documents differ in two things.
+  `g:brand` for a product without a brand of its own: the store's name
+  for Meta and TikTok, which require one, and none for Google, which
+  asks for the manufacturer's (`newGoogleWriter`, `newMetaTikTokWriter`). And
+  `g:identifier_exists` `no`, on Google's document only, for a product
+  Django declares without identifiers (`hasNoIdentifiers`); otherwise
+  the element is left out. Meta counts the brand its document always
+  carries as an identifier, and TikTok's and ACP's have no such field.
+  Each document is written an item at a time into its gzip stream (`docStream`), which hashes and
   counts it for the ETag and `Meta.Size`: no feed is ever whole and
   uncompressed in memory, so a sweep costs the fetch window plus the
   gzip output, about a tenth of the documents (`memory_measure_test.go`,
