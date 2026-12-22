@@ -67,10 +67,12 @@ type Product struct {
 
 // ProductFeed is a row of /product/feed: a product and what only the feeds
 // read. Highlights are its selling points in the request language, in the
-// store's order.
+// store's order. HasNoIdentifiers is the store's declaration that the
+// product has no GTIN or MPN; Django never sends it true beside either.
 type ProductFeed struct {
 	Product
-	Highlights []string `json:"highlights"`
+	Highlights       []string `json:"highlights"`
+	HasNoIdentifiers bool     `json:"hasNoIdentifiers" contract:"optional"`
 }
 
 // ProductAttribute is one of a product's attribute values, translated.

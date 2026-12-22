@@ -14,6 +14,7 @@
       <g:condition>new</g:condition>
       <g:price>464.68 EUR</g:price>
       <g:brand>Demo Store</g:brand>
+      <g:identifier_exists>no</g:identifier_exists>
       <g:product_type>Ηλεκτρονικά &amp; Gadgets</g:product_type>
     </item>
     <item>

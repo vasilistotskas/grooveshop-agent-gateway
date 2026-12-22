@@ -2477,6 +2477,9 @@
           "gtin": {
             "type": "string"
           },
+          "hasNoIdentifiers": {
+            "type": "boolean"
+          },
           "highlights": {
             "items": {
               "type": "string"

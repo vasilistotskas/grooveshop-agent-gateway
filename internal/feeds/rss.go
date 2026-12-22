@@ -99,11 +99,15 @@ type feedItem struct {
 	PriorMinor     int64
 	// Brand is the product's own brand, empty when it has none; what a
 	// document sends in its place is the document's writer's choice.
-	Brand        string
-	Gtin         string
-	Mpn          string
-	CategoryName string
-	VariantGroup *int64
+	Brand string
+	Gtin  string
+	Mpn   string
+	// NoIdentifiers is the store's declaration that the product has no
+	// GTIN or MPN, which the RSS documents state as
+	// g:identifier_exists. ACP's feed schema has no such field.
+	NoIdentifiers bool
+	CategoryName  string
+	VariantGroup  *int64
 	// ItemGroupTitle and VariantOptions describe a variant: the group's
 	// name, and the attributes (flagged variant axes) its siblings
 	// differ by. Google disapproves items of one group that no
@@ -239,6 +243,7 @@ func newFeedItem(p *django.ProductFeed, ctx *feedContext) (*feedItem, error) {
 		Brand:                brand,
 		Gtin:                 p.Gtin,
 		Mpn:                  p.Mpn,
+		NoIdentifiers:        p.HasNoIdentifiers,
 		CategoryName:         categoryName,
 		VariantGroup:         p.VariantGroup,
 		ItemGroupTitle:       groupTitle,
@@ -356,6 +361,16 @@ func (w *rssWriter) Item(it *feedItem) error {
 	if it.Mpn != "" {
 		fields = append(fields,
 			fmt.Sprintf("<g:mpn>%s</g:mpn>", escapeXML(it.Mpn)))
+	}
+	// Without the element both platforms take the product to have
+	// identifiers, so only "no" is ever stated. Google:
+	// support.google.com/merchants/answer/6324478. Meta:
+	// developers.facebook.com/documentation/ads-commerce/catalog/reference.
+	// TikTok's catalog parameters have no such field; it reads the same
+	// document as Meta.
+	if it.NoIdentifiers {
+		fields = append(fields,
+			"<g:identifier_exists>no</g:identifier_exists>")
 	}
 	if it.CategoryName != "" {
 		fields = append(fields, fmt.Sprintf(

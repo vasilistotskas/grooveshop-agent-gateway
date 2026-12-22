@@ -57,6 +57,8 @@ func fixtureProducts() []django.ProductFeed {
 	for _, p := range fixtureCatalogue() {
 		rows = append(rows, django.ProductFeed{Product: p})
 	}
+	// The plain product has no brand, GTIN or MPN, and its store says so.
+	rows[0].HasNoIdentifiers = true
 	return rows
 }
 
