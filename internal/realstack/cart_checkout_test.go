@@ -187,11 +187,11 @@ func cancelOrder(t *testing.T, order string) {
 	managePy(t, fmt.Sprintf(`
 from django_tenants.utils import tenant_context
 from order.enum.status import OrderStatus
+from order.lifecycle.cancel import OrderCancellation
 from order.models.order import Order
-from order.lifecycle.service import OrderLifecycleService
 from tenant.models import Tenant
 with tenant_context(Tenant.objects.get(schema_name="demostore")):
-    OrderLifecycleService.cancel_order(
+    OrderCancellation.cancel_order(
         Order.objects.get(uuid=%q),
         reason="the payment window ended",
         refund_payment=False,
