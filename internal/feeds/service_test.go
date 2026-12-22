@@ -305,7 +305,9 @@ func TestGenerationStoresEachDocumentWithItsMetadata(t *testing.T) {
 
 // brandCatalog serves an empty category tree and one page of three
 // products: one with a brand, one without a brand but with a GTIN and an
-// MPN, and one with neither. It counts the catalogue pages it serves.
+// MPN, and one with neither, which the store declares to have no
+// identifiers. The first omits hasNoIdentifiers, as a Django without the
+// field does. It counts the catalogue pages it serves.
 func brandCatalog(t *testing.T, pages *atomic.Int32) *django.Client {
 	t.Helper()
 	product := func(id int, extra string) string {
@@ -326,8 +328,9 @@ func brandCatalog(t *testing.T, pages *atomic.Int32) *django.Client {
 				`"count":3,"totalPages":1,"pageSize":3,"page":1,`+
 				`"results":[%s,%s,%s]}`,
 				product(1, `,"brandName":"Spigen"`),
-				product(2, `,"gtin":"5901234123457","mpn":"WS-20"`),
-				product(3, ""))
+				product(2, `,"gtin":"5901234123457","mpn":"WS-20",`+
+					`"hasNoIdentifiers":false`),
+				product(3, `,"hasNoIdentifiers":true`))
 		}))
 	t.Cleanup(srv.Close)
 	return django.New(srv.URL+"/api/v1", "api.example.test", "secret",
@@ -335,10 +338,10 @@ func brandCatalog(t *testing.T, pages *atomic.Int32) *django.Client {
 }
 
 // One generation, one catalogue sweep, stores every format, and
-// google.xml differs from meta.xml and tiktok.xml only in g:brand: the
+// google.xml differs from meta.xml and tiktok.xml only in g:brand (the
 // store's name for the two products without a brand on Meta and TikTok,
-// nothing on Google.
-func TestGoogleFeedDiffersOnlyInBrand(t *testing.T) {
+// nothing on Google) and in g:identifier_exists, which only Google's has.
+func TestGoogleFeedDiffersOnlyInIdentifiers(t *testing.T) {
 	var pages atomic.Int32
 	m, rdb := newMemRedis(map[string]string{})
 	s := feedService(brandCatalog(t, &pages), rdb, io.Discard)
@@ -368,10 +371,55 @@ func TestGoogleFeedDiffersOnlyInBrand(t *testing.T) {
 	assert.Equal(t, bodies[KindMeta], bodies[KindTikTok])
 	const storeBrand = "\n      <g:brand>Demo Store</g:brand>"
 	assert.Equal(t, 2, strings.Count(bodies[KindMeta], storeBrand))
+	const noIdentifiers = "\n      <g:identifier_exists>no</g:identifier_exists>"
+	assert.Equal(t, 1, strings.Count(bodies[KindGoogle], noIdentifiers))
 	assert.Equal(t, strings.ReplaceAll(bodies[KindMeta], storeBrand, ""),
-		bodies[KindGoogle])
+		strings.ReplaceAll(bodies[KindGoogle], noIdentifiers, ""))
 	assert.Equal(t, 1, strings.Count(bodies[KindGoogle], "<g:brand>"))
 	assert.Contains(t, bodies[KindGoogle], "<g:brand>Spigen</g:brand>")
+}
+
+// Only the product the store declares to have no identifiers says so, and
+// only on Google's document: one whose flag is false or absent gets no
+// element. Meta counts the brand its document always carries as an
+// identifier, and TikTok's and ACP's have no such field.
+func TestFeedsStateThatAProductHasNoIdentifiers(t *testing.T) {
+	var pages atomic.Int32
+	_, rdb := newMemRedis(map[string]string{})
+	s := feedService(brandCatalog(t, &pages), rdb, io.Discard)
+	ctx := tenant.NewContext(t.Context(), &tenant.Tenant{
+		SchemaName: "demostore", StoreName: "Demo Store",
+		DefaultLocale: "el", DefaultCurrency: "EUR",
+		Domain: "demo.example.test",
+	})
+	get := func(kind, file string) string {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet,
+			"/feeds/"+file, nil)
+		rec := httptest.NewRecorder()
+		s.Handler(kind).ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, kind)
+		return rec.Body.String()
+	}
+
+	for _, kind := range []string{KindGoogle, KindMeta, KindTikTok} {
+		var doc struct {
+			Items []struct {
+				ID               string   `xml:"http://base.google.com/ns/1.0 id"`
+				IdentifierExists []string `xml:"http://base.google.com/ns/1.0 identifier_exists"`
+			} `xml:"channel>item"`
+		}
+		require.NoError(t, xml.Unmarshal([]byte(get(kind, kind+".xml")), &doc))
+		want := map[string][]string{"1": nil, "2": nil, "3": nil}
+		if kind == KindGoogle {
+			want["3"] = []string{"no"}
+		}
+		got := map[string][]string{}
+		for _, item := range doc.Items {
+			got[item.ID] = item.IdentifierExists
+		}
+		assert.Equal(t, want, got, kind)
+	}
+	assert.NotContains(t, get(KindACP, "acp.json"), "identifier")
 }
 
 // Invalidate drops every format's blob and metadata, and the failure

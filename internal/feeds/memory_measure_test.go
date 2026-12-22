@@ -149,6 +149,7 @@ type fakeProduct struct {
 	UpdatedAt                string            `json:"updatedAt"`
 	UUID                     string            `json:"uuid"`
 	Highlights               []string          `json:"highlights"`
+	HasNoIdentifiers         bool              `json:"hasNoIdentifiers"`
 }
 
 // fakeProductRow is product id of the synthetic catalogue: Greek and

@@ -57,6 +57,8 @@ func fixtureProducts() []django.ProductFeed {
 	for _, p := range fixtureCatalogue() {
 		rows = append(rows, django.ProductFeed{Product: p})
 	}
+	// The plain product has no brand, GTIN or MPN, and its store says so.
+	rows[0].HasNoIdentifiers = true
 	return rows
 }
 
@@ -205,11 +207,16 @@ func TestFeedBrandPerTarget(t *testing.T) {
 		},
 		"no brand, GTIN and MPN": func(p *django.ProductFeed) {
 			p.Gtin, p.Mpn = "5901234123457", "WS-20"
+			p.HasNoIdentifiers = false
 		},
 		"no brand, GTIN": func(p *django.ProductFeed) {
 			p.Gtin = "5901234123457"
+			p.HasNoIdentifiers = false
 		},
-		"no brand, MPN":            func(p *django.ProductFeed) { p.Mpn = "WS-20" },
+		"no brand, MPN": func(p *django.ProductFeed) {
+			p.Mpn = "WS-20"
+			p.HasNoIdentifiers = false
+		},
 		"no brand, no identifiers": func(*django.ProductFeed) {},
 		"empty brand name": func(p *django.ProductFeed) {
 			p.BrandName = new("")
@@ -325,12 +332,14 @@ func TestRSSItemRules(t *testing.T) {
 	tr.FeedTitle = "Φορτιστής USB-C 20W"
 	identified.Translations = map[string]django.Translation{"el": tr}
 	identified.Gtin, identified.Mpn = "5901234123457", "WS-20"
+	identified.HasNoIdentifiers = false
 	it, err := newFeedItem(&identified, ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "Φορτιστής USB-C 20W", it.Title)
 	doc := string(rssDocument(t, ctx, it))
 	assert.Contains(t, doc, "<g:gtin>5901234123457</g:gtin>")
 	assert.Contains(t, doc, "<g:mpn>WS-20</g:mpn>")
+	assert.NotContains(t, doc, "identifier_exists")
 
 	// Highlights go out only within Google's bounds: one is too few.
 	identified.Highlights = []string{"Μόνο ένα"}
