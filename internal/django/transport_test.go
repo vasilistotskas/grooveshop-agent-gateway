@@ -5,12 +5,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -150,6 +156,100 @@ func TestRedirectIsAnError(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Django tells the gateway apart by X-Internal-Gateway, so every call
+// carries it: a route that reads it, or the log line that names the
+// caller, must not depend on which method built the request.
+func TestEveryCallProvesTheGateway(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			got = append(got, r.Header.Get("X-Internal-Gateway"))
+			_, _ = w.Write([]byte(`{}`))
+		}))
+	defer srv.Close()
+	p := newProbe(t, srv, 2*time.Second)
+	host := "shop.example.test"
+
+	require.NoError(t, p.c.Ping(t.Context()))
+	for _, req := range []request{
+		{path: "/product", host: host},
+		{path: "/agent/me", host: host, headers: bearerHeaders("t")},
+		{path: "/.well-known/oauth-authorization-server", host: host,
+			atRoot: true},
+	} {
+		require.NoError(t, p.c.get(t.Context(), req))
+	}
+	require.NoError(t, p.c.send(t.Context(), http.MethodPost,
+		request{path: "/order/lookup", host: host}))
+
+	assert.Equal(t, slices.Repeat([]string{"test-secret"}, 5), got)
+}
+
+// The secret is Django's alone: a redirect to another host is not
+// followed (net/http would carry a custom header there), and no proxy
+// sits between.
+func TestRedirectToAnotherHostGetsNothing(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			elsewhere.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+	defer other.Close()
+	django := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/x", http.StatusTemporaryRedirect)
+		}))
+	defer django.Close()
+	p := newProbe(t, django, 2*time.Second)
+
+	for _, method := range bothMethods {
+		require.ErrorIs(t, p.call(t.Context(), method), ErrUpstreamDown)
+	}
+
+	assert.Zero(t, elsewhere.Load())
+	transport, ok := p.c.hc.Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.Nil(t, transport.Proxy)
+}
+
+// X-Internal-Gateway is written in Client.do and nowhere else in the
+// program: a second writer is either a copy that do already covers or
+// the secret on its way to a host that is not Django.
+func TestOnlyTheDjangoClientSendsTheGatewaySecret(t *testing.T) {
+	var writers []string
+	for _, root := range []string{"../../cmd", "../../internal"} {
+		require.NoError(t, filepath.WalkDir(root,
+			func(path string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() ||
+					!strings.HasSuffix(path, ".go") ||
+					strings.HasSuffix(path, "_test.go") {
+					return err
+				}
+				f, err := parser.ParseFile(
+					token.NewFileSet(), path, nil, 0)
+				if err != nil {
+					return err
+				}
+				ast.Inspect(f, func(n ast.Node) bool {
+					lit, ok := n.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						return true
+					}
+					// Header names match whatever their case or quoting.
+					if value, err := strconv.Unquote(lit.Value); err == nil &&
+						strings.EqualFold(value, "X-Internal-Gateway") {
+						writers = append(writers, filepath.ToSlash(path))
+					}
+					return true
+				})
+				return nil
+			}))
+	}
+
+	assert.Equal(t, []string{"../../internal/django/client.go"}, writers)
 }
 
 // A redirect's body is read to its end before the call returns, so its

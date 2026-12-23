@@ -272,8 +272,8 @@ not serve. The rule and how to split a change are in
   `.claude/rules/chat-sse-contract.md` (loads with `internal/chat/**`).
   A change there is a storefront change too.
 - Cart source: every agent cart add sends `attribution.agentProtocol`,
-  which Django believes beside the internal secret every cart call
-  carries and books as "AI agent": UCP/ACP checkouts their protocol
+  which Django believes beside the internal secret every call carries
+  and books as "AI agent": UCP/ACP checkouts their protocol
   (`checkout.SyncCartLines`, like their orders), `/mcp`'s `add_to_cart`
   `mcp` (`django.AgentProtocolMCP`, `handlers.cartAttribution`). The
   chat's `add_to_cart` never sends a protocol: it sends the shopper's

@@ -39,12 +39,11 @@ var credentialHeaders = map[string]bool{
 	"X-Internal-Token": true,
 }
 
-// transportHeaders are the throttle and cart-routing headers carried
-// outside the per-endpoint OpenAPI parameter list.
+// transportHeaders are the cart-routing headers carried outside the
+// per-endpoint OpenAPI parameter list.
 var transportHeaders = map[string]bool{
-	"X-Internal-Gateway": true,
-	"X-Cart-Id":          true,
-	"X-Cart-Token":       true,
+	"X-Cart-Id":    true,
+	"X-Cart-Token": true,
 }
 
 // observeClientCalls reads this package's source and returns, per Client

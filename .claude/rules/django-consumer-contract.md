@@ -19,7 +19,11 @@ contract files. The code wins over this page.
   `aiProfile` absent or null means the store has no AI profile. Every tenant-scoped
   call sends
   `X-Forwarded-Host: <tenant domain>` + `X-Forwarded-Proto: https` (+
-  `X-Language`). A GET is retried twice on a 5xx or a lost connection
+  `X-Language`). Every call, tenant-scoped or not, also sends the internal
+  secret as `X-Internal-Gateway`, set in `Client.do` and nowhere else:
+  Django tells the gateway apart by it (its throttles, an agent order's
+  attribution and checkout id, the `feature_gate:refused` log line). It is
+  no per-call credential and is not in the consumer contract. A GET is retried twice on a 5xx or a lost connection
   (refused, reset, closed, before the headers or in the body); never on a
   call cut by `UPSTREAM_TIMEOUT` (a hung Django would get it three
   times), never once its context has ended. Mutations, the `/readyz`
