@@ -59,6 +59,11 @@ then `go tool cover -html=coverage.out`. `-race` requires
 cgo; the local Go builds with `CGO_ENABLED=0` and has no C compiler, so
 `go test -race` fails at once with `-race requires cgo`. Run it in CI.
 
+A pull request also runs `docs-claims.yml`, grooveshop-docs' reusable
+`claims.yml`: it fails a change that moves or deletes something a
+documentation page cites. Fix the pages in a grooveshop-docs pull request
+from a branch of the same name, then run the job again.
+
 The `/gateway-test` skill wraps these. `.claude/` also registers a
 `gateway-contract-reviewer` subagent for the invariants below and in
 `.claude/rules/`, and hooks that
