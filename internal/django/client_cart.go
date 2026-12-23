@@ -9,15 +9,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// cartHeaders builds the per-call header set for cart operations. The
-// X-Cart-Id UUID is the cart's identity. X-Internal-Gateway, Django's
-// proof that the gateway calls, keys its throttles on the cart a call
-// names (cart writes, the quote, order creation, coupons), or on the
-// order for the payment calls, instead of on the relayed visitor, whom
-// every buyer of one AI platform shares (core/api/throttling.py,
-// GatewayIdentMixin).
-func (c *Client) cartHeaders(cartID string) map[string]string {
-	h := map[string]string{"X-Internal-Gateway": c.internalSecret}
+// cartHeaders names the cart of a call: its X-Cart-Id UUID is the cart's
+// identity. An empty id names none.
+func cartHeaders(cartID string) map[string]string {
+	h := map[string]string{}
 	if cartID != "" {
 		h["X-Cart-Id"] = cartID
 	}
@@ -40,14 +35,14 @@ func (c *Client) cartTarget(
 ) (headers map[string]string, named string, err error) {
 	tok, ok := cartTokenFrom(ctx)
 	if !ok {
-		return c.cartHeaders(cartID), cartID, nil
+		return cartHeaders(cartID), cartID, nil
 	}
 	// A refused token stays refused for the turn; asking again would
 	// only spend another round trip on the same 401.
 	if tok.Refused() {
 		return nil, "", ErrCartTokenRefused
 	}
-	h := c.cartHeaders("")
+	h := cartHeaders("")
 	h["X-Cart-Token"] = tok.value
 	return h, "", nil
 }

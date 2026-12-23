@@ -213,7 +213,6 @@ func (c *Client) CreateProductAlert(
 		path:     "/product/alert",
 		host:     host,
 		language: lang,
-		headers:  map[string]string{"X-Internal-Gateway": c.internalSecret},
 		body: productAlertCreate{
 			Kind:        kind,
 			Product:     productID,

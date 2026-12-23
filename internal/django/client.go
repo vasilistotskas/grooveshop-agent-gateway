@@ -251,6 +251,18 @@ func (c *Client) do(ctx context.Context, r request) error {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	setCaller(ctx, req.Header)
+	// Proof to Django that the gateway calls, on every call, so that
+	// what Django decides or logs by it holds whichever route it is.
+	// Here and nowhere else: do is the only place a request to Django
+	// is built, the client follows no redirect and takes no proxy, and
+	// no other client of the gateway is given the secret. It keys
+	// Django's throttles on the cart a call names (cart writes, the
+	// quote, order creation, coupons), or on the order for the payment
+	// calls, instead of on the relayed visitor, whom every buyer of
+	// one AI platform shares (core/api/throttling.py,
+	// GatewayIdentMixin), and it is what makes Django believe an
+	// order's agent attribution and checkout id.
+	req.Header.Set("X-Internal-Gateway", c.internalSecret)
 	// Django logs a request under this id (core/middleware/
 	// correlation_id.py), so one id finds both sides of a call.
 	if id := obs.RequestID(ctx); id != "" {
