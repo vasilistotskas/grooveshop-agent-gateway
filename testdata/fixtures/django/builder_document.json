@@ -10,20 +10,27 @@
     "settings": {"seoTitle": "Σχετικά με εμάς"},
     "sections": {
       "hero_1": {
-        "type": "hero_banner@3",
+        "type": "hero_banner@5",
         "disabled": false,
-        "settings": {"heading": "Καλώς ήρθατε", "align": "left"}
+        "settings": {"heading": "Καλώς ήρθατε", "align": "left"},
+        "blocks": {
+          "hero_1-primaryButton": {"type": "button@1", "settings": {}},
+          "hero_1-secondaryButton": {"type": "button@1", "settings": {}},
+          "hero_1-image": {"type": "image@1", "settings": {}}
+        },
+        "blockOrder": ["hero_1-primaryButton", "hero_1-secondaryButton", "hero_1-image"]
       },
       "faq_1": {
-        "type": "faq@2",
+        "type": "faq@3",
         "settings": {"heading": "Συχνές ερωτήσεις"},
         "blocks": {
           "q_1": {
             "type": "faq_item@1",
             "settings": {"question": "Πώς στέλνετε;", "answer": "Με courier."}
-          }
+          },
+          "faq_1-contactButton": {"type": "button@1", "settings": {}}
         },
-        "blockOrder": ["q_1"]
+        "blockOrder": ["q_1", "faq_1-contactButton"]
       }
     },
     "order": ["hero_1", "faq_1"]

@@ -293,7 +293,7 @@ func TestOfferIdeasChecksEachIdea(t *testing.T) {
 
 	valid := map[string]any{
 		"title": "Warmer", "summary": "A warmer welcome.",
-		"settings": map[string]any{"align": "left", "imageDecorative": true},
+		"settings": map[string]any{"align": "left", "decor": "orbs"},
 		"texts": map[string]any{"/heading": map[string]any{
 			"el": "Καλώς ήρθες", "en": "Welcome in"}},
 	}
@@ -326,7 +326,7 @@ func TestOfferIdeasChecksEachIdea(t *testing.T) {
 	require.Len(t, ideas, 1)
 	assert.Equal(t, "Warmer", ideas[0].Title)
 	assert.Contains(t, string(ideas[0].Draft), `"heading":"Καλώς ήρθες"`)
-	assert.Contains(t, string(ideas[0].Draft), `"imageDecorative":true`)
+	assert.Contains(t, string(ideas[0].Draft), `"decor":"orbs"`)
 	assert.Contains(t, string(ideas[0].I18n), `"Welcome in"`)
 	after, _ := turn.Document()
 	assert.JSONEq(t, string(before), string(after))
