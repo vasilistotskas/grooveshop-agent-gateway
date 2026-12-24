@@ -76,12 +76,14 @@ func TestProductReviewsMarkWhatTheReviewerTyped(t *testing.T) {
 		"count": 2,
 		"results": []map[string]any{
 			{"id": 1, "rate": 9, "createdAt": "2026-01-30T21:15:21+02:00",
-				"user": map[string]any{"firstName": "Μαρία"},
+				"isVerifiedPurchase": true,
+				"user":               map[string]any{"firstName": "Μαρία"},
 				"translations": map[string]any{
 					"el": map[string]any{"comment": "Πολύ καλό."}}},
 			{"id": 2, "rate": 7, "createdAt": "2026-01-31T10:00:00+02:00",
-				"user":         map[string]any{"firstName": ""},
-				"translations": map[string]any{}},
+				"isVerifiedPurchase": false,
+				"user":               map[string]any{"firstName": ""},
+				"translations":       map[string]any{}},
 		},
 	})
 	require.NoError(t, err)
@@ -110,13 +112,19 @@ func TestProductReviewsMarkWhatTheReviewerTyped(t *testing.T) {
 	assert.JSONEq(t, `[
 		{"reviewer": {"untrusted": true, "source": "customer",
 			"text": "Μαρία"},
-		 "rating": 9,
+		 "rating": 9, "verifiedPurchase": true,
 		 "comment": {"untrusted": true, "source": "customer",
 			"text": "Πολύ καλό."},
 		 "date": "2026-01-30T21:15:21+02:00"},
-		{"rating": 7, "date": "2026-01-31T10:00:00+02:00"}
+		{"rating": 7, "verifiedPurchase": false,
+		 "date": "2026-01-31T10:00:00+02:00"}
 	]`, string(raw), "nothing typed, nothing marked")
-	assert.Contains(t, byName()["get_product_reviews"].def.Description,
+	description := byName()["get_product_reviews"].def.Description
+	assert.Contains(t, description, "The store's approved reviews")
+	assert.Contains(t, description, "Call a review a verified purchase "+
+		"only when its verifiedPurchase is true")
+	assert.NotContains(t, description, "verified-purchase comments")
+	assert.Contains(t, description,
 		mcptool.UntrustedNote("Text a customer typed (the reviewer's "+
 			"name, the comment)"))
 }
