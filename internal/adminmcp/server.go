@@ -686,9 +686,11 @@ func (h *handlers) upstreamErr(
 			"once, then try again later"
 		if apiErr != nil {
 			switch apiErr.Code {
+			// Django asks the storefront while it saves and while it
+			// searches or reads the catalogue, so the hint holds for both.
 			case django.CodeStorefrontUnavailable, django.CodeInvalidCatalogue:
-				hint = "the store could not check the change; nothing was " +
-					"saved; retry shortly"
+				hint = "the store could not get what it needs from its " +
+					"storefront, so this call did nothing; retry shortly"
 			case django.CodeSearchUnavailable:
 				hint = "the store's search is temporarily unavailable; retry " +
 					"once, then try again later"
