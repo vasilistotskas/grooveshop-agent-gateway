@@ -58,10 +58,15 @@ type catalogueBlock struct {
 	// Static names the block's static parts: slot -> the block type of
 	// the one child in it, whose id is derived (staticPartID). A part may
 	// be hidden, never removed or moved; it is not in Children.Allowed.
-	Static     map[string]string `json:"static,omitempty"`
-	Kinds      []string          `json:"kinds"`
-	Groups     []string          `json:"groups"`
-	Templates  []string          `json:"templates"`
+	Static    map[string]string `json:"static,omitempty"`
+	Kinds     []string          `json:"kinds"`
+	Groups    []string          `json:"groups"`
+	Templates []string          `json:"templates"`
+	// AnchorOf names the pages whose working part this section is (the
+	// contact page's form): such a page holds it exactly once, shown,
+	// which Django enforces (anchor_missing, anchor_hidden,
+	// anchor_repeated).
+	AnchorOf   []string          `json:"anchorOf,omitempty"`
 	Deprecated bool              `json:"deprecated,omitempty"`
 	Presets    []cataloguePreset `json:"presets"`
 }

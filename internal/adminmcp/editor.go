@@ -146,7 +146,7 @@ func sectionTypes(blocks []catalogueBlock, key string) []SectionType {
 	var types []SectionType
 	for _, b := range blocks {
 		if !b.Deprecated && slices.Contains(b.Kinds, "section") &&
-			placementAllowed(b.Groups, b.Templates, key) {
+			placementAllowed(&b, key) {
 			types = append(types, SectionType{Type: b.Type, Purpose: b.Purpose})
 		}
 	}

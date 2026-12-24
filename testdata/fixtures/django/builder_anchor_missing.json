@@ -1,0 +1,16 @@
+{
+  "detail": "The document has problems that must be fixed first.",
+  "code": "invalid_document",
+  "errors": [
+    {
+      "document": null,
+      "params": {
+        "type": "contact_form",
+        "template": "contact"
+      },
+      "path": "/sections",
+      "code": "anchor_missing",
+      "message": "The contact_form section is missing: it is what this page is for."
+    }
+  ]
+}

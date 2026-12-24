@@ -258,6 +258,8 @@ type OutlineNode struct {
 	// Slot names the static part of its parent this block is: made with
 	// its section, it can be hidden, never removed or moved.
 	Slot string `json:"slot,omitempty" jsonschema:"this block is its section's fixed part in this slot (e.g. secondaryButton is the second button): change it with update_section and set_texts by its id, hide it with disabled, never remove or move it"`
+	// AnchorOf is the block's own (catalogueBlock.AnchorOf).
+	AnchorOf []string `json:"anchorOf,omitempty" jsonschema:"set on the page's working part (the contact page's form): the page holds it exactly once, shown; it may be moved, never hidden, removed or added again"`
 	// Unavailable marks a block this store does not offer (its feature is
 	// off, or the storefront no longer defines it), shown without its copy.
 	Unavailable bool `json:"unavailable,omitempty" jsonschema:"this store does not offer the block type (feature off or no longer defined); only remove_section can change it"`
@@ -356,6 +358,7 @@ type BlockSummary struct {
 	Type         string               `json:"type"`
 	Purpose      string               `json:"purpose,omitempty" jsonschema:"what the block looks like and when to use it"`
 	Kinds        []string             `json:"kinds"`
+	AnchorOf     []string             `json:"anchorOf,omitempty" jsonschema:"the pages whose working part this section is: such a page holds it exactly once, shown"`
 	Children     BlockChildrenSummary `json:"children"`
 	Limits       map[string]int       `json:"limits"`
 	Translatable []string             `json:"translatable"`
@@ -394,7 +397,7 @@ func (h *handlers) listBlocks(
 			continue
 		}
 		if slices.Contains(b.Kinds, "section") &&
-			placementAllowed(b.Groups, b.Templates, in.Page) {
+			placementAllowed(&b, in.Page) {
 			included[b.Type] = true
 			queue = append(queue, b.Type)
 		}
@@ -452,6 +455,7 @@ func (h *handlers) listBlocks(
 			Type:         b.Type,
 			Purpose:      b.Purpose,
 			Kinds:        kinds,
+			AnchorOf:     b.AnchorOf,
 			Children:     BlockChildrenSummary{Allowed: allowed, MaxDepth: b.Children.MaxDepth},
 			Limits:       limits,
 			Translatable: translatable,
@@ -479,6 +483,7 @@ type GetBlockIn struct {
 type GetBlockOut struct {
 	Type          string            `json:"type"`
 	Purpose       string            `json:"purpose,omitempty" jsonschema:"what the block looks like and when to use it"`
+	AnchorOf      []string          `json:"anchorOf,omitempty" jsonschema:"the pages whose working part this section is: such a page holds it exactly once, shown"`
 	Version       int               `json:"version"`
 	Schema        map[string]any    `json:"schema"`
 	Translatable  []string          `json:"translatable"`
@@ -552,6 +557,7 @@ func (h *handlers) getBlock(
 	return nil, GetBlockOut{
 		Type:          b.Type,
 		Purpose:       b.Purpose,
+		AnchorOf:      b.AnchorOf,
 		Version:       b.Version,
 		Schema:        schema,
 		Translatable:  translatable,
@@ -1268,7 +1274,7 @@ func (h *handlers) addSection(
 	var targetOrder *[]string
 	var targetMap map[string]*draftNode
 	if in.Parent == "" {
-		if !slices.Contains(b.Kinds, "section") || !placementAllowed(b.Groups, b.Templates, in.Page) {
+		if !slices.Contains(b.Kinds, "section") || !placementAllowed(b, in.Page) {
 			return nil, NodeWriteOut{}, &mcptool.ToolError{
 				Code: mcptool.CodeInvalid,
 				Problems: []mcptool.Problem{{

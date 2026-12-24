@@ -52,6 +52,13 @@ func TestSystemPrompt(t *testing.T) {
 	// fixed parts, hidden, never removed (gateway#249).
 	assert.Contains(t, p, `"the second button" is its secondaryButton part`)
 	assert.Contains(t, p, "a part can never be removed or moved")
+	// The contact page's form is its working part: Django refuses a page
+	// without it, and the editor's copy never reaches Django (gateway#313).
+	assert.Contains(t, p, "- A section with anchorOf is the page's working "+
+		"part (the contact page's form): the page holds it exactly once and "+
+		"always shown. Move it, or put sections above or below it, when "+
+		"asked; never hide it, remove it or add another. When a plan names "+
+		"its type, use the one on the page.")
 
 	p = promptFor(t, "hero_1", adminmcp.EditorIdeas, "en", nil)
 	assert.Contains(t, p, `selected "hero_1" (a hero_banner block)`)

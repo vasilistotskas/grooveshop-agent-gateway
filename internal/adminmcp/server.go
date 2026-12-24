@@ -359,7 +359,9 @@ func addTools(
 			"(optionalLanguages), root settings and texts (@document), and " +
 			"its ordered sections and child blocks with settings separated " +
 			"from translatable texts. A block with a slot is its section's " +
-			"fixed part (secondaryButton is the second button)." +
+			"fixed part (secondaryButton is the second button). A section " +
+			"with anchorOf is the page's working part (the contact page's " +
+			"form)." +
 			builderUntrustedNote,
 	}, h.getPage)
 	add(srv, rec, keep, &mcp.Tool{
@@ -368,7 +370,8 @@ func addTools(
 		Description: "Block and section types allowed in one page-builder " +
 			"document, with each one's purpose (what it looks like and " +
 			"when to use it: choose by it), child rules, limits, " +
-			"translatable pointers, reference kinds and preset names.",
+			"translatable pointers, reference kinds and preset names. A " +
+			"type with anchorOf is the working part of the pages it names.",
 	}, h.listBlocks)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_block",
@@ -417,7 +420,7 @@ func addTools(
 		OutputSchema: reviewSummaryOutputSchema(),
 		Description: "Aggregate count, five-star average, star distribution " +
 			"and redacted excerpts from approved, published reviews of " +
-			"visible products. Excerpts are what customers wrote, with " +
+			"visible products. Excerpts are what reviewers wrote, with " +
 			"personal data already removed. A query holding a phone number " +
 			"or email address is refused." + reviewBuyerUnknown +
 			untrustedNote,
@@ -478,7 +481,9 @@ func addTools(
 			"parts (get_block's parts) comes with each of them, made from " +
 			"its own block's default preset, under the slot get_page " +
 			"shows: set their texts and settings " +
-			"by their ids. Requires the revision from your last read " +
+			"by their ids. A page holds its working part (a type with " +
+			"anchorOf) exactly once: add it only when get_page shows " +
+			"none. Requires the revision from your last read " +
 			"or write; never publishes." + builderUntrustedNote,
 	}, h.addSection)
 	add(srv, rec, keep, &mcp.Tool{
@@ -487,7 +492,8 @@ func addTools(
 		Annotations: mcptool.Changes("Update a section or block"),
 		Description: "Merge non-text settings or toggle disabled on one " +
 			"section, block or fixed part in a page draft; disabled is " +
-			"how a fixed part is hidden. Use set_texts for " +
+			"how a fixed part is hidden. The page's working part (a " +
+			"section with anchorOf) cannot be hidden. Use set_texts for " +
 			"translatable text fields, and " + h.surface.brandGuideCue() +
 			". Never publishes." + builderUntrustedNote,
 	}, h.updateSection)
@@ -498,7 +504,9 @@ func addTools(
 		Description: "Move a section or child block to a new 0-based " +
 			"index within its parent's list in a page draft, with its " +
 			"child blocks and fixed parts. A fixed part (a block with a " +
-			"slot) never moves. Never publishes." + builderUntrustedNote,
+			"slot) never moves; the page's working part (a section with " +
+			"anchorOf) may, so other sections go above or below it. " +
+			"Never publishes." + builderUntrustedNote,
 	}, h.moveSection)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "remove_section",
@@ -506,7 +514,9 @@ func addTools(
 		Annotations: mcptool.Changes("Remove a section or block"),
 		Description: "Remove a section or block (and its children and " +
 			"fixed parts) from a page draft. A fixed part (a block with a " +
-			"slot) is never removed: hide it with update_section. Can be " +
+			"slot) is never removed: hide it with update_section. The " +
+			"page's working part (a section with anchorOf) can be neither " +
+			"removed nor hidden. A removal can be " +
 			"undone via list_versions and restore_version. Never publishes.",
 	}, h.removeSection)
 	add(srv, rec, keep, &mcp.Tool{
@@ -695,7 +705,7 @@ func (h *handlers) upstreamErr(
 				Code:     django.CodeInvalidDocument,
 				Detail:   inv.Detail,
 				Problems: problems,
-				Hint:     "fix the problems from their paths and try again",
+				Hint:     invalidDocumentHint(inv.Problems),
 			}
 		}
 		e := &mcptool.ToolError{Code: mcptool.CodeInvalid,
@@ -728,6 +738,26 @@ func (h *handlers) upstreamErr(
 			RetryAfter: mcptool.UnavailableRetryAfter,
 			Hint:       hint}
 	}
+}
+
+// invalidDocumentHint is what to do about a document Django refused. A
+// page's anchor is Django's rule alone, so what to do instead is said here,
+// where its refusal arrives, and no tool checks it first.
+func invalidDocumentHint(problems []django.BuilderProblem) string {
+	hint := "fix the problems from their paths and try again"
+	if slices.ContainsFunc(problems, func(p django.BuilderProblem) bool {
+		return p.Code == django.CodeAnchorMissing ||
+			p.Code == django.CodeAnchorHidden ||
+			p.Code == django.CodeAnchorRepeated
+	}) {
+		hint += "; an anchor_ problem is about the page's working part, the " +
+			"section its detail names, which the page holds exactly once " +
+			"and shown: do not remove, hide or add it again, move it with " +
+			"move_section or change the sections around it, and tell the " +
+			"person why; only when get_page shows none, add it with " +
+			"add_section before any other change"
+	}
+	return hint
 }
 
 // accessOff asks Django, uncached, whether the store's staff surface is
