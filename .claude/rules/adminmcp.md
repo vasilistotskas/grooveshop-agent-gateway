@@ -196,6 +196,10 @@ Loads when working on the staff server. It must not import
   product reviews on: the server cache keys on it; Django's 404 to a call
   without a product is read as reviews switched off),
   `list_versions`;
+  `review_summary` and `list_reviews` get no `isVerifiedPurchase` from
+  Django (only the public product reviews carry it), so both descriptions
+  say a review is never to be called a verified purchase
+  (`reviewBuyerUnknown`), and the editor's prompt says it too;
   except `check_page` which checks `admin:builder:write` because Django's
   `POST /builder/publish/check` is not a safe method while keeping its
   `ReadOnly` annotation) and draft-writing tools (`admin:builder:write`,

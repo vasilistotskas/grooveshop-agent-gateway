@@ -311,8 +311,10 @@ type BoxNowLocker struct {
 type Review struct {
 	ID   int64 `json:"id"`
 	Rate int   `json:"rate"`
-	// IsVerifiedPurchase: the reviewer completed an order holding the
-	// product (Django's one definition of a verified purchase).
+	// IsVerifiedPurchase is Django's one definition of a verified
+	// purchase (product.managers.review.purchase_items): the reviewer has
+	// an order holding the product that is completed, or delivered and
+	// paid on delivery.
 	IsVerifiedPurchase bool `json:"isVerifiedPurchase"`
 	Translations       map[string]struct {
 		Comment string `json:"comment"`

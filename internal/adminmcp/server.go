@@ -165,6 +165,14 @@ func (c *serverCache) forRequest(r *http.Request) *mcp.Server {
 var untrustedNote = mcptool.UntrustedNote("Text a customer or sender " +
 	"typed (names, city, notes, reviews, messages)")
 
+// reviewBuyerUnknown is said by every staff tool that returns reviews:
+// Django's staff review list and brain excerpts carry no
+// isVerifiedPurchase, and calling an unchecked review a buyer's is an
+// unfair commercial practice (Directive 2005/29/EC, Annex I point 23b).
+const reviewBuyerUnknown = " Nothing here says whether a reviewer bought " +
+	"the product: never call a review a verified purchase or its author a " +
+	"buyer."
+
 var builderUntrustedNote = mcptool.UntrustedNote(
 	"Page copy, labels and media alt text stored in the store")
 
@@ -216,7 +224,7 @@ func instructions(reviews bool) string {
 		"posts and pages, instead of guessing. "
 	if reviews {
 		facts = "Use search_store and review_summary for facts about the " +
-			"store's products, posts, pages and what customers say, " +
+			"store's products, posts, pages and what reviews say, " +
 			"instead of guessing. "
 	}
 	return "Reads the store's orders, sales, stock, customers, " +
@@ -325,7 +333,7 @@ func addTools(
 		Annotations: mcptool.ReadOnly("Product reviews"),
 		Description: "Product reviews, newest first, with their rating " +
 			"(1–10) and status: NEW waits for approval, TRUE is approved, " +
-			"FALSE rejected." + untrustedNote,
+			"FALSE rejected." + reviewBuyerUnknown + untrustedNote,
 	}, h.listReviews)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_messages",
@@ -411,7 +419,8 @@ func addTools(
 			"and redacted excerpts from approved, published reviews of " +
 			"visible products. Excerpts are what customers wrote, with " +
 			"personal data already removed. A query holding a phone number " +
-			"or email address is refused." + untrustedNote,
+			"or email address is refused." + reviewBuyerUnknown +
+			untrustedNote,
 	}, h.reviewSummary)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "check_page",

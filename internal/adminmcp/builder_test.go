@@ -2580,6 +2580,8 @@ func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
 		require.NotNil(t, initRes)
 		assert.Contains(t, initRes.Instructions, "search_store")
 		assert.Contains(t, initRes.Instructions, "review_summary")
+		assert.Contains(t, initRes.Instructions,
+			"posts, pages and what reviews say, instead of guessing.")
 
 		listed, err := session.ListTools(t.Context(), nil)
 		require.NoError(t, err)
@@ -2593,5 +2595,14 @@ func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
 		require.Contains(t, byName, "review_summary")
 		assert.Contains(t, byName["review_summary"].Description, untrustedNote)
 		assert.Contains(t, byName["review_summary"].Description, "phone number or email address")
+		// Django sends no isVerifiedPurchase to either staff review
+		// read, so neither tool lets a review be called verified.
+		for _, name := range []string{"review_summary", "list_reviews"} {
+			require.Contains(t, byName, name)
+			assert.Contains(t, byName[name].Description,
+				"Nothing here says whether a reviewer bought the "+
+					"product: never call a review a verified purchase or "+
+					"its author a buyer.", name)
+		}
 	})
 }

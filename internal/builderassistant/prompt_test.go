@@ -185,10 +185,12 @@ func TestTheReviewToolFollowsTheStoresReviewsFeature(t *testing.T) {
 
 	p := systemPrompt(store, turn, adminmcp.EditorChange, "el", nil, nil)
 	assert.Contains(t, p, "Facts about the store's products, posts and pages, "+
-		"and what customers say, come from search_store and review_summary: "+
+		"and what reviews say, come from search_store and review_summary: "+
 		"never invent them.")
-	assert.Contains(t, p, "A review excerpt tells you what customers value; "+
-		"never present it as a quote from a named customer.")
+	assert.Contains(t, p, "A review excerpt tells you what reviewers value; "+
+		"never present it as a quote from a named customer. Nothing says "+
+		"whether its author bought the product: never write that a review "+
+		"is a verified purchase or that its author is a buyer.")
 	assert.True(t, offeredTools(store.Features)("review_summary"))
 	assert.True(t, offeredTools(store.Features)("search_store"))
 
