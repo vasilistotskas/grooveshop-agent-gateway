@@ -194,8 +194,13 @@ func TestAProposalIsApprovedOnTheAdminPage(t *testing.T) {
 	for _, tc := range []struct {
 		name, answer, state, code, hint string
 		out                             *ActionOut
+		// lapsed: the proposal's expiry has passed when the call comes
+		// back.
+		lapsed bool
 	}{
 		{name: "approved", answer: "accept", state: "applied", out: applied},
+		{name: "approved in time, answered late", answer: "accept",
+			state: "applied", out: applied, lapsed: true},
 		{name: "approved without opening the link", answer: "cancel",
 			state: "applied", out: applied},
 		{name: "opened and still waiting", answer: "accept",
@@ -208,10 +213,15 @@ func TestAProposalIsApprovedOnTheAdminPage(t *testing.T) {
 		{name: "declined in the admin", answer: "accept", state: "declined",
 			code: mcptool.CodeProposalDeclined, hint: "nothing changed"},
 		{name: "expired", answer: "accept", state: "expired",
-			code: mcptool.CodeProposalExpired, hint: "nothing changed"},
+			code: mcptool.CodeProposalExpired, hint: "nothing changed",
+			lapsed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := publishDjango(t, tc.state)
+			if tc.lapsed {
+				f.runBody = expiring(t, f.runBody, time.Now().
+					Add(-time.Minute).UTC().Format(time.RFC3339))
+			}
 			session, p := linkClient(t, f, tc.answer)
 
 			res := callPublish(t, session)
@@ -434,12 +444,12 @@ func TestAForeignRequestStateRunsNothing(t *testing.T) {
 	assert.Equal(t, "applied", applied.State)
 }
 
-// A state whose proposal has expired names the proposal to ask after,
-// whatever became of it.
+// A state outlives its proposal by a margin; past that it names the
+// proposal to ask after, whatever became of it.
 func TestAnExpiredRequestStateNamesItsProposal(t *testing.T) {
 	f := publishDjango(t, "applied")
-	f.runBody = expiring(t, f.runBody,
-		time.Now().Add(-time.Minute).UTC().Format(time.RFC3339))
+	f.runBody = expiring(t, f.runBody, time.Now().
+		Add(-stateOutlivesProposal-time.Minute).UTC().Format(time.RFC3339))
 	session, p := linkClient(t, f, "accept")
 
 	res := callPublish(t, session)
@@ -496,6 +506,28 @@ func TestARequestStateHoldsForItsCallAlone(t *testing.T) {
 	}
 	_, _, ok = newStateSigner([]byte("another secret")).open(state, base, now)
 	assert.False(t, ok, "another deployment's secret")
+	other := "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c99"
+	_, _, ok = signer.open(
+		strings.Replace(state, proposalID, other, 1), base, now)
+	assert.False(t, ok, "another proposal's id")
+}
+
+// The binding names the store's schema, the person, the action and the
+// arguments' digest.
+func TestAStateIsBoundToTheCallThatProposed(t *testing.T) {
+	args := django.StaffActionArgs{"post": json.RawMessage(`7`)}
+	digest, err := argumentsDigest(args)
+	require.NoError(t, err)
+
+	got, err := bindingOf(acme(),
+		&Staff{Profile: &django.StaffProfile{Email: "owner@acme.test"}},
+		django.StaffAction{Name: proposalTool}, args)
+
+	require.NoError(t, err)
+	assert.Equal(t, binding{store: acme().SchemaName,
+		person: "owner@acme.test", action: proposalTool,
+		arguments: digest}, got)
+	assert.NotEmpty(t, got.store)
 }
 
 // A call that comes back with input responses but no usable state runs

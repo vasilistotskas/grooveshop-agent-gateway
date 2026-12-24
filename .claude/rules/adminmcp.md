@@ -132,8 +132,10 @@ Loads when working on the staff server. It must not import
       server requirements) asks of a state that decides what is answered.
       The key is derived from `SIGNING_KEY_ENCRYPTION_KEY`
       (`Deps.StateSecret`), which every pod shares. A state replayed or
-      mixed up with another call's, or past its proposal's expiry, reads and
-      runs nothing.
+      mixed up with another call's reads and runs nothing. It outlives its
+      proposal by a day (`stateOutlivesProposal`), so a change approved in
+      time, or one that lapsed, is answered by Django when the call comes
+      back late; past that it reads and runs nothing.
     - **The call that comes back** carries a state or input responses (this
       server never asks for input without a state) and never runs the
       action again, whatever its tier is by then: it reads

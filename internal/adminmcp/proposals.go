@@ -49,6 +49,10 @@ const (
 	// proposedNote goes with a proposal answered as an ordinary result.
 	proposedNote = "Nothing has changed yet: give the person the link in " +
 		"adminUrl, where someone on the store's team approves or declines it."
+	// stateOutlivesProposal is how long past its proposal's expiry a
+	// request state is still read, so that a change approved in time, or one
+	// that lapsed, is answered by the store when the call comes back late.
+	stateOutlivesProposal = 24 * time.Hour
 	// stateKeyLabel separates the request state's key from the secret's
 	// other uses.
 	stateKeyLabel = "grooveshop-agent-gateway admin-mcp request-state v1"
@@ -214,7 +218,8 @@ func (h *handlers) proposed(
 				URL: res.AdminURL,
 			},
 		},
-		RequestState: h.state.seal(res.Change, until, b),
+		RequestState: h.state.seal(res.Change,
+			until.Add(stateOutlivesProposal), b),
 	}, ActionOut{}, nil
 }
 
@@ -234,9 +239,10 @@ func (h *handlers) resumeProposal(
 	id, expired, ok := h.state.open(req.Params.RequestState, b, time.Now())
 	if !ok {
 		return nil, ActionOut{}, &mcptool.ToolError{Code: mcptool.CodeInvalid,
-			Hint: "the requestState is missing or was not given for this " +
-				"call and these arguments; nothing was run. Look in " +
-				aiChangesList + " before asking for the change again"}
+			Hint: "the requestState is missing, is no longer valid or was " +
+				"not given for this call and these arguments; nothing was " +
+				"run. Look in " + aiChangesList + " before asking for the " +
+				"change again"}
 	}
 	if expired {
 		return nil, ActionOut{}, &mcptool.ToolError{Code: mcptool.CodeInvalid,
