@@ -1,0 +1,21 @@
+{
+  "description": "A made-up about page of a pottery studio.",
+  "store": "Test Pottery",
+  "domain": "demo.example",
+  "documentKey": "page:about",
+  "catalogue": "default",
+  "locale": "en",
+  "message": "Build this page.",
+  "images": [],
+  "html": "page.html",
+  "textsAreMine": true,
+  "expected": {
+    "sections": [
+      {"type": "rich_text", "texts": ["About our workshop"]},
+      {"type": "story_timeline", "texts": ["How we got here", "The first wheel", "A kiln of our own", "The online shop"]},
+      {"type": "testimonials", "texts": ["What people say", "The mugs survived two house moves.", "Packed better than anything I have ordered."]},
+      {"type": "location_map", "texts": ["Visit the studio", "12 Harbour Street, Test Town"]},
+      {"type": "cta_banner", "texts": ["Looking for a gift?", "Sets of two arrive boxed and ready to give."]}
+    ]
+  }
+}

@@ -120,14 +120,37 @@ func (e *Editor) SectionTypes(
 	if err != nil {
 		return nil, 0, err
 	}
+	return sectionTypes(cat.blocks, turn.key), childLimit(cat, nil), nil
+}
+
+// SectionTypesIn are SectionTypes for the document key, read from a
+// block catalogue as the storefront publishes it (the `catalogue` member
+// of Django's builder/catalogue, or a catalogue file Django pins), for a
+// tool that plans outside a store (cmd/plan-eval).
+func SectionTypesIn(catalogue []byte, key string) ([]SectionType, error) {
+	var file struct {
+		Blocks []catalogueBlock `json:"blocks"`
+	}
+	if err := json.Unmarshal(catalogue, &file); err != nil {
+		return nil, fmt.Errorf("adminmcp: catalogue: %w", err)
+	}
+	types := sectionTypes(file.Blocks, key)
+	if len(types) == 0 {
+		return nil, fmt.Errorf("adminmcp: the catalogue has no section "+
+			"type %q can hold", key)
+	}
+	return types, nil
+}
+
+func sectionTypes(blocks []catalogueBlock, key string) []SectionType {
 	var types []SectionType
-	for _, b := range cat.blocks {
+	for _, b := range blocks {
 		if !b.Deprecated && slices.Contains(b.Kinds, "section") &&
-			placementAllowed(b.Groups, b.Templates, turn.key) {
+			placementAllowed(b.Groups, b.Templates, key) {
 			types = append(types, SectionType{Type: b.Type, Purpose: b.Purpose})
 		}
 	}
-	return types, childLimit(cat, nil), nil
+	return types
 }
 
 // Server is the server of mode (EditorChange or EditorIdeas).
