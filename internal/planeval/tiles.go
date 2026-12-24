@@ -1,6 +1,7 @@
 package planeval
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,11 +16,14 @@ func bounds(img image.Image) (int, int) {
 	return img.Bounds().Dx(), img.Bounds().Dy()
 }
 
+// tileName is the file of a case's image i, from 0.
+func tileName(i int) string { return fmt.Sprintf("page-%d.jpg", i+1) }
+
 // tile cuts a full-page screenshot into the images a plan request may
 // carry: at most caps.MaxImages of at most caps.MaxEdge pixels each way,
 // from the top, scaled down as a whole when the page is larger than they
 // hold. It answers their file names in dir.
-func tile(shot, dir string, caps ImageCaps) ([]string, error) {
+func tile(shot, dir string, caps PlanCaps) ([]string, error) {
 	f, err := os.Open(shot)
 	if err != nil {
 		return nil, err
@@ -46,9 +50,8 @@ func tile(shot, dir string, caps ImageCaps) ([]string, error) {
 					src.Bounds().Min.Y+top+y))
 			}
 		}
-		name := fmt.Sprintf("page-%d.jpg", len(names)+1)
-		if err := writeJPEG(filepath.Join(dir, name), part,
-			caps.JPEGQuality); err != nil {
+		name := tileName(len(names))
+		if err := writeJPEG(filepath.Join(dir, name), part, caps); err != nil {
 			return nil, err
 		}
 		names = append(names, name)
@@ -56,16 +59,21 @@ func tile(shot, dir string, caps ImageCaps) ([]string, error) {
 	return names, nil
 }
 
-func writeJPEG(path string, img image.Image, quality int) error {
-	f, err := os.Create(path)
-	if err != nil {
+// writeJPEG writes img at path, unless it is larger than a plan request's
+// image may be: the case would fail on every provider.
+func writeJPEG(path string, img image.Image, caps PlanCaps) error {
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, img,
+		&jpeg.Options{Quality: caps.JPEGQuality}); err != nil {
 		return err
 	}
-	if err := jpeg.Encode(f, img, &jpeg.Options{Quality: quality}); err != nil {
-		_ = f.Close()
-		return err
+	if b.Len() > caps.MaxImageBytes {
+		return fmt.Errorf("%s would be %d bytes, more than the %d of "+
+			"BUILDER_REFERENCE_MAX_IMAGE_BYTES; lower "+
+			"BUILDER_REFERENCE_JPEG_QUALITY", filepath.Base(path), b.Len(),
+			caps.MaxImageBytes)
 	}
-	return f.Close()
+	return os.WriteFile(path, b.Bytes(), 0o600)
 }
 
 // shrink is src at w by h, each pixel the average of those it covers.

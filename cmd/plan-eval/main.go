@@ -37,6 +37,12 @@ import (
 
 const usage = "usage: plan-eval fetch|run [flags]; -h after either lists them"
 
+// What a run writes under its -out.
+const (
+	resultsFile = "results.json"
+	reportFile  = "report.md"
+)
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := run(ctx, os.Args[1:], os.Stderr)
@@ -74,8 +80,12 @@ func measure(ctx context.Context, args []string, stderr io.Writer) error {
 	if err := parse(flags, args, "cases", "providers", "catalogues", "out"); err != nil {
 		return err
 	}
-	if err := planeval.OutsideRepository(*out); err != nil {
-		return err
+	// The files too: a link under out can lead one into a repository.
+	for _, name := range []string{"", resultsFile, reportFile} {
+		if err := planeval.OutsideRepository(
+			filepath.Join(*out, name)); err != nil {
+			return err
+		}
 	}
 	cfg, err := config.LoadPlan()
 	if err != nil {
@@ -133,10 +143,12 @@ func fetch(ctx context.Context, args []string, stderr io.Writer) error {
 	return planeval.Fetch(ctx,
 		&http.Client{Timeout: cfg.BuilderAssistantTurnTimeout},
 		planeval.Playwright(*playwright, *storage, *wait), list,
-		*catalogues, *out, planeval.ImageCaps{
-			MaxImages:   cfg.BuilderReferenceMaxImages,
-			MaxEdge:     cfg.BuilderReferenceMaxImageEdge,
-			JPEGQuality: cfg.BuilderReferenceJPEGQuality})
+		*catalogues, *out, planeval.PlanCaps{
+			MaxImages:     cfg.BuilderReferenceMaxImages,
+			MaxImageBytes: cfg.BuilderReferenceMaxImageBytes,
+			MaxEdge:       cfg.BuilderReferenceMaxImageEdge,
+			JPEGQuality:   cfg.BuilderReferenceJPEGQuality,
+			MaxTextChars:  cfg.BuilderReferencePlanMaxFieldChars})
 }
 
 // parse parses args and refuses a missing required flag.
@@ -160,7 +172,7 @@ func write(out string, m planeval.Measurement) error {
 		return err
 	}
 	return errors.Join(
-		os.WriteFile(filepath.Join(out, "results.json"), raw, 0o600),
-		os.WriteFile(filepath.Join(out, "report.md"),
+		os.WriteFile(filepath.Join(out, resultsFile), raw, 0o600),
+		os.WriteFile(filepath.Join(out, reportFile),
 			[]byte(planeval.Report(m)), 0o600))
 }

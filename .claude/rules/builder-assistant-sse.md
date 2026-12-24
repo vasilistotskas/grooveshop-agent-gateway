@@ -356,8 +356,10 @@ what the page can hold), the ordinary cap for every other.
   Playwright CLI; pass `-load-storage` with an answered consent, or the
   cookie banner covers the page). The answer leaves out what a screenshot
   does not show (`recently_viewed`, image descriptions, folded answers) and
-  takes `{count}` as any number. Cases hold a real store's page and results
-  a reference's texts, so an `-out` inside a git work tree is refused. Every case goes to every provider
+  any text longer than a plan's text may be, and takes `{count}` as any
+  number. An image over `MAX_IMAGE_BYTES` fails the fetch. Cases hold a real
+  store's page and results a reference's texts, so a file that would be
+  written inside a git work tree, links followed, is refused. Every case goes to every provider
   with a key, and a run that could make more than `-max-calls` model calls
   is refused before the first. A failed call keeps what the provider
   answered. It reports, per provider, passed

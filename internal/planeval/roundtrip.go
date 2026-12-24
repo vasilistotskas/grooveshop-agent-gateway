@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 )
@@ -42,7 +43,7 @@ var visitorSeesNothing = []string{"recently_viewed"}
 
 // unshown are the translatable settings a screenshot does not show: a
 // picture's description, and an answer folded away until it is asked for.
-var unshown = []string{"/alt", "/answer"}
+var unshown = []string{"/alt", "/imageAlt", "/answer"}
 
 // Screens are the viewports each target is captured in, by case suffix.
 var Screens = map[string]string{"desktop": "1280,800", "mobile": "390,844"}
@@ -75,8 +76,14 @@ func Playwright(command, storageState string, wait time.Duration) Capture {
 	}
 }
 
-// ImageCaps are the plan mode's caps on a reference's images.
-type ImageCaps struct{ MaxImages, MaxEdge, JPEGQuality int }
+// PlanCaps are the plan mode's caps that a case must fit: on a reference's
+// images, and on the length of a text in a plan.
+type PlanCaps struct {
+	MaxImages, MaxImageBytes, MaxEdge, JPEGQuality, MaxTextChars int
+}
+
+// shotFile is a case's screenshot, which its images are cut from.
+const shotFile = "page.png"
 
 // LoadTargets reads the targets file: a JSON array.
 func LoadTargets(path string) ([]Target, error) {
@@ -108,10 +115,22 @@ func LoadTargets(path string) ([]Target, error) {
 // published document and its screenshots.
 func Fetch(
 	ctx context.Context, client *http.Client, capture Capture,
-	targets []Target, catalogues, out string, caps ImageCaps,
+	targets []Target, catalogues, out string, caps PlanCaps,
 ) error {
+	// Refused before the first write: a link under out can lead one into a
+	// repository.
 	for _, t := range targets {
-		key, expected, err := published(ctx, client, t, catalogues)
+		for screen := range Screens {
+			for _, path := range caseFiles(caseDir(out, t, screen), caps) {
+				if err := OutsideRepository(path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, t := range targets {
+		key, expected, err := published(ctx, client, t, catalogues,
+			caps.MaxTextChars)
 		if err != nil {
 			return fmt.Errorf("planeval: %s: %w", t.Name, err)
 		}
@@ -120,11 +139,11 @@ func Fetch(
 			return fmt.Errorf("planeval: %s: %w", t.Name, err)
 		}
 		for screen, viewport := range Screens {
-			dir := filepath.Join(out, t.Name+"-"+screen)
+			dir := caseDir(out, t, screen)
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("planeval: %w", err)
 			}
-			shot := filepath.Join(dir, "page.png")
+			shot := filepath.Join(dir, shotFile)
 			if err := capture(ctx, t.URL, viewport, shot); err != nil {
 				return err
 			}
@@ -150,6 +169,21 @@ func Fetch(
 	return nil
 }
 
+// caseDir is the folder of t's case for screen.
+func caseDir(out string, t Target, screen string) string {
+	return filepath.Join(out, t.Name+"-"+screen)
+}
+
+// caseFiles are a case's folder and every file Fetch may write in it.
+func caseFiles(dir string, caps PlanCaps) []string {
+	files := []string{dir, filepath.Join(dir, shotFile),
+		filepath.Join(dir, caseFile)}
+	for i := range caps.MaxImages {
+		files = append(files, filepath.Join(dir, tileName(i)))
+	}
+	return files
+}
+
 // node is a section or a block of a published page.
 type node struct {
 	Type       string           `json:"type"`
@@ -159,9 +193,11 @@ type node struct {
 }
 
 // published reads t's page as the store serves it: its document's key and
-// the sections and texts it shows.
+// the sections and texts it shows. A text longer than maxChars is left out:
+// no plan that passes the checks can hold it.
 func published(
 	ctx context.Context, client *http.Client, t Target, catalogues string,
+	maxChars int,
 ) (string, *Expected, error) {
 	blocks, err := catalogueTexts(filepath.Join(catalogues, t.Catalogue+".json"))
 	if err != nil {
@@ -208,6 +244,11 @@ func published(
 		if err != nil {
 			return "", nil, err
 		}
+		shown = slices.DeleteFunc(shown, func(s string) bool {
+			// A plan's texts are counted with their spaces collapsed.
+			return utf8.RuneCountInString(
+				strings.Join(strings.Fields(s), " ")) > maxChars
+		})
 		expected.Sections = append(expected.Sections, ExpectedSection{
 			Type: kind, Texts: shown})
 	}

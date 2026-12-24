@@ -58,7 +58,7 @@ func holder(want string) *regexp.Regexp {
 	for i, p := range parts {
 		parts[i] = regexp.QuoteMeta(p)
 	}
-	return regexp.MustCompile(strings.Join(parts, "[0-9][0-9.,]*"))
+	return regexp.MustCompile(strings.Join(parts, "[0-9]+(?:[.,][0-9]+)*"))
 }
 
 // similarity is 1 less the edit distance of a and b over the longer one's

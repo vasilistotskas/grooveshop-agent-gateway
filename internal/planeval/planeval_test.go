@@ -46,7 +46,7 @@ func catalogueDir(t *testing.T, types ...string) string {
 			"kinds":   []string{"section"},
 			"purpose": "Shows " + kind + ".",
 			"translatable": []string{"/heading", "/content", "/prompt/title",
-				"/alt", "/answer"},
+				"/alt", "/imageAlt", "/answer"},
 			"schema": map[string]any{"properties": map[string]any{
 				"content": map[string]any{"contentMediaType": "text/html"}}}})
 	}
@@ -468,7 +468,13 @@ func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
 				`"heading":"Cables <USB-C> and more","alt":"A picture",`+
 				`"answer":"Folded away."}},`+
 				`"a":{"type":"hero_banner@3","settings":{"heading":"Hi",`+
-				`"prompt":{"title":"Ask"}},"blockOrder":["c"],"blocks":{`+
+				`"prompt":{"title":"Ask"},"imageAlt":"A described picture",`+
+				// One paragraph over the text limit below, one at it, and one
+				// within it once its spaces are collapsed.
+				`"content":"<p>`+strings.Repeat("α", 41)+`</p>`+
+				`<p>`+strings.Repeat("β", 40)+`</p>`+
+				`<p>γ`+strings.Repeat(" ", 60)+`δ</p>"},`+
+				`"blockOrder":["c"],"blocks":{`+
 				`"c":{"type":"rich_text@1","settings":{"heading":"Child"}}}}}}}`)
 		}))
 	t.Cleanup(srv.Close)
@@ -486,7 +492,8 @@ func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
 	err := Fetch(t.Context(), srv.Client(), capture, []Target{{
 		Name: "home", URL: "https://shop.example/", API: srv.URL + "/api/v1",
 		PageKey: "home", Locale: "el", Catalogue: "default"}},
-		catalogues, out, ImageCaps{MaxImages: 2, MaxEdge: 200, JPEGQuality: 85})
+		catalogues, out, PlanCaps{MaxImages: 2, MaxImageBytes: 1 << 20,
+			MaxEdge: 200, JPEGQuality: 85, MaxTextChars: 40})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/api/v1/builder/published/home?locale=el"}, asked)
@@ -498,7 +505,9 @@ func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
 	assert.Equal(t, "template:home", c.DocumentKey)
 	assert.Equal(t, "shop.example", c.Domain)
 	assert.Equal(t, &Expected{Sections: []ExpectedSection{
-		{Type: "hero_banner", Texts: []string{"Hi", "Ask", "Child"}},
+		{Type: "hero_banner", Texts: []string{"Hi",
+			strings.Repeat("β", 40), "γ" + strings.Repeat(" ", 60) + "δ",
+			"Ask", "Child"}},
 		{Type: "rich_text", Texts: []string{"Cables <USB-C> and more",
 			"One & two.", "More.", "Three", "Size", "Price"}},
 	}}, c.Expected)
@@ -522,7 +531,8 @@ func TestACountIsAnyNumber(t *testing.T) {
 		Texts: []string{"All {count} posts (new)"}}}}
 	for seen, placed := range map[string]int{
 		"all 287 posts (new)": 1, "All 1,204 posts (new)": 1,
-		"All the posts (new)": 0,
+		"All the posts (new)": 0, "All 1..,,2 posts (new)": 0,
+		"All 12. posts (new)": 0,
 	} {
 		got := score(want, builderassistant.Plan{
 			Sections: []builderassistant.PlanSection{
@@ -562,7 +572,7 @@ func TestAPageThatCannotBeAnsweredIsRefused(t *testing.T) {
 			err := Fetch(t.Context(), srv.Client(), nil, []Target{{
 				Name: "x", URL: "https://shop.example/", API: srv.URL,
 				PageKey: "x", Locale: "el", Catalogue: "default"}},
-				catalogueDir(t, "hero_banner"), t.TempDir(), ImageCaps{})
+				catalogueDir(t, "hero_banner"), t.TempDir(), PlanCaps{})
 
 			require.ErrorContains(t, err, tc.problem)
 		})
@@ -596,4 +606,62 @@ func TestAnOutputInsideARepositoryIsRefused(t *testing.T) {
 	err := OutsideRepository(filepath.Join(dir, "deep", "out"))
 
 	require.ErrorContains(t, err, "is inside the repository at "+dir)
+}
+
+// A link is followed to where a write through it would land.
+func TestALinkIntoARepositoryIsRefused(t *testing.T) {
+	repo, outside := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(repo, "data"), 0o750))
+	link := func(name, to string) string {
+		at := filepath.Join(outside, name)
+		require.NoError(t, os.Symlink(to, at))
+		return at
+	}
+	folder := link("folder", filepath.Join(repo, "data"))
+	dangling := link("results.json", filepath.Join(repo, "not-yet.json"))
+
+	for _, path := range []string{folder, filepath.Join(folder, "new")} {
+		require.ErrorContains(t, OutsideRepository(path),
+			"is inside the repository at "+repo, path)
+	}
+	require.ErrorContains(t, OutsideRepository(dangling),
+		"is a symbolic link to nothing")
+}
+
+// A case's folder or file that leads into a repository is refused before
+// anything is fetched or written.
+func TestFetchWritesNothingThroughALinkIntoARepository(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o750))
+	for _, name := range []string{"x-mobile", "x-desktop/page-2.jpg"} {
+		t.Run(name, func(t *testing.T) {
+			out := t.TempDir()
+			at := filepath.Join(out, name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(at), 0o750))
+			require.NoError(t, os.Symlink(repo, at))
+
+			// No client and no capture: neither may be reached.
+			err := Fetch(t.Context(), nil, nil, []Target{{Name: "x"}},
+				"", out, PlanCaps{MaxImages: 2})
+
+			require.ErrorContains(t, err, "is inside the repository at "+repo)
+		})
+	}
+}
+
+// An image over the plan request's byte cap makes no case.
+func TestAnImageOverTheByteCapIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	shot := filepath.Join(dir, shotFile)
+	f, err := os.Create(shot)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, image.NewRGBA(image.Rect(0, 0, 50, 50))))
+	require.NoError(t, f.Close())
+
+	_, err = tile(shot, dir, PlanCaps{MaxImages: 1, MaxImageBytes: 100,
+		MaxEdge: 200, JPEGQuality: 85})
+
+	require.ErrorContains(t, err, "BUILDER_REFERENCE_MAX_IMAGE_BYTES")
+	assert.NoFileExists(t, filepath.Join(dir, "page-1.jpg"))
 }
