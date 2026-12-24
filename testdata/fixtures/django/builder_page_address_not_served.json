@@ -1,0 +1,13 @@
+{
+  "detail": "The document has problems that must be fixed first.",
+  "code": "invalid_document",
+  "errors": [
+    {
+      "document": null,
+      "params": null,
+      "path": "",
+      "code": "page_address_not_served",
+      "message": "No address serves the page key cart: it is a name the storefront already uses. Choose another."
+    }
+  ]
+}

@@ -26,46 +26,25 @@ const (
 	// pages it may (BUILDER_MAX_PAGES).
 	codeTooManyPages = "too_many_pages"
 	codeInvalidKey   = "invalid_key"
+	// codePageAddressNotServed is Django's problem when the storefront
+	// already answers the new page's address with something else.
+	codePageAddressNotServed = "page_address_not_served"
 )
 
-// servedSlug is a slug the storefront serves and Django keeps: lowercase
-// letters, digits and hyphens (customPageSlug.ts), starting with a letter or
-// digit and 1 to 64 long (Django's document key), checked before any call.
+// servedSlug is the shape of a custom page's slug: lowercase letters,
+// digits and hyphens, starting with a letter or digit and 1 to 64 long
+// (Django's document key, less the underscore no address serves). Checked
+// before any call: Django has no route for a key with a slash, and its 404
+// would say nothing about the key.
 var servedSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
-// answeredSegments are the first path segments something other than a
-// custom page answers on a storefront host: a page keyed after one is
-// never served at /<slug>. Mirrors RESERVED_SEGMENTS and SUPPORTED_LOCALES
-// of the storefront's isCustomPageSlug (shared/utils/customPageSlug.ts),
-// which the gateway cannot read; the storefront's code wins. The page
-// types a static route renders (STATIC_LAYOUT_ROUTES) are not copied: the
-// store's catalogue lists them as its templates, and slugServed reads
-// those. Django's key pattern refuses none of this (django#1011).
-var answeredSegments = map[string]struct{}{
-	// app/pages
-	"about": {}, "alerts": {}, "account": {}, "blog": {}, "cart": {},
-	"checkout": {}, "contact": {}, "cookies-policy": {}, "email": {},
-	"feedback": {}, "gift-cards": {}, "info": {}, "loyalty-program": {},
-	"newsletter": {}, "offers": {}, "privacy-policy": {}, "products": {},
-	"return-policy": {}, "search": {}, "terms-of-use": {}, "vision": {},
-	"what-is-microlearning": {}, "why-microlearning": {},
-	// server/routes and server/api
-	"auth": {}, "api": {},
-	// public/
-	"img": {}, "maps": {}, "platform-favicon": {}, "screenshots": {},
-	// the agent gateway
-	"acp": {}, "chat": {}, "feeds": {}, "mcp": {},
-	// the locale prefixes
-	"el": {}, "en": {},
-}
-
-// slugServed is isCustomPageSlug: whether the storefront serves a page
-// with this slug at /<slug>. templates are the catalogue's, the page types
-// that have a route of their own.
-func slugServed(slug string, templates []string) bool {
-	_, taken := answeredSegments[slug]
-	return servedSlug.MatchString(slug) && !taken &&
-		!slices.Contains(templates, slug)
+// customSlug reports whether slug can be a custom page's. templates are the
+// catalogue's page types: Django takes their keys, but each is a page the
+// storefront already serves by a route of its own (home at /), never a new
+// one. Whether anything else answers the address (a route, a language,
+// a service) is Django's to say (codePageAddressNotServed).
+func customSlug(slug string, templates []string) bool {
+	return servedSlug.MatchString(slug) && !slices.Contains(templates, slug)
 }
 
 type CreatePageIn struct {
@@ -104,16 +83,16 @@ func (h *handlers) createPage(
 	if err != nil {
 		return nil, CreatePageOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	if slug, ok := strings.CutPrefix(in.Key, pageKeyPrefix); ok && !slugServed(slug, cat.templates) {
+	if slug, ok := strings.CutPrefix(in.Key, pageKeyPrefix); ok && !customSlug(slug, cat.templates) {
 		return nil, CreatePageOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeInvalid,
 			Problems: []mcptool.Problem{{
 				Path: "/key",
 				Code: codeInvalidKey,
 				Message: fmt.Sprintf("the storefront cannot serve a page at /%s: "+
-					"a slug is lowercase letters, digits and hyphens only, and "+
-					"not an address the store already answers (its own routes, "+
-					"a language code, or a page type such as home)", slug),
+					"a slug is 1 to 64 lowercase letters, digits and hyphens, "+
+					"starting with a letter or digit, and not a page type of "+
+					"the store such as home", slug),
 			}},
 			Hint: invalidKeyHint,
 		}
@@ -301,14 +280,15 @@ func (h *handlers) createPageErr(ctx context.Context, err error) error {
 	if !ok {
 		return err
 	}
-	for _, pr := range te.Problems {
+	for i, pr := range te.Problems {
 		switch pr.Code {
 		case codeTooManyPages:
 			te.Hint = "the store has as many pages as it may hold; tell the " +
 				"person: a page they no longer need can be deleted in the " +
 				"editor (an app cannot delete one); or add to an existing " +
 				"page with get_page and add_section; nothing was saved"
-		case codeInvalidKey:
+		case codePageAddressNotServed:
+			te.Problems[i].Path = "/key"
 			te.Hint = invalidKeyHint
 		}
 	}
