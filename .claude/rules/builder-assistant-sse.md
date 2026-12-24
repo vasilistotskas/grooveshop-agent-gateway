@@ -353,8 +353,11 @@ what the page can hold), the ordinary cap for every other.
   ones are committed (`testdata/planeval`). `plan-eval fetch` makes
   round-trip cases from published builder pages (a targets file:
   `[{name, url, api, pageKey, locale, catalogue}]`; screenshots by the
-  Playwright CLI), which hold a real store's page: keep them and the
-  results' plans out of the repository. Every case goes to every provider
+  Playwright CLI; pass `-load-storage` with an answered consent, or the
+  cookie banner covers the page). The answer leaves out what a screenshot
+  does not show (`recently_viewed`, image descriptions, folded answers) and
+  takes `{count}` as any number. Cases hold a real store's page and results
+  a reference's texts, so an `-out` inside a git work tree is refused. Every case goes to every provider
   with a key, and a run that could make more than `-max-calls` model calls
   is refused before the first. A failed call keeps what the provider
   answered. It reports, per provider, passed

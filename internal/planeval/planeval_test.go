@@ -43,9 +43,12 @@ func catalogueDir(t *testing.T, types ...string) string {
 	var blocks []map[string]any
 	for _, kind := range types {
 		blocks = append(blocks, map[string]any{"type": kind, "version": 1,
-			"kinds":        []string{"section"},
-			"purpose":      "Shows " + kind + ".",
-			"translatable": []string{"/heading", "/content", "/prompt/title"}})
+			"kinds":   []string{"section"},
+			"purpose": "Shows " + kind + ".",
+			"translatable": []string{"/heading", "/content", "/prompt/title",
+				"/alt", "/answer"},
+			"schema": map[string]any{"properties": map[string]any{
+				"content": map[string]any{"contentMediaType": "text/html"}}}})
 	}
 	raw, err := json.Marshal(map[string]any{"blocks": blocks})
 	require.NoError(t, err)
@@ -457,15 +460,20 @@ func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) {
 			asked = append(asked, r.URL.String())
 			_, _ = io.WriteString(w, `{"release":3,"page":{"key":"template:home",`+
-				`"order":["a","b"],"sections":{`+
+				`"order":["a","b","r"],"sections":{`+
+				`"r":{"type":"recently_viewed@1","settings":{"heading":"Seen"}},`+
 				`"b":{"type":"rich_text@1","settings":{"content":`+
-				`"<p>One &amp; two.</p><ul><li><b>Three</b></li></ul>"}},`+
+				`"<p>One &amp; two.</p><p>More.</p><ul><li><b>Three</b></li></ul>`+
+				`<table><tr><th>Size</th><td>Price</td></tr></table>",`+
+				`"heading":"Cables <USB-C> and more","alt":"A picture",`+
+				`"answer":"Folded away."}},`+
 				`"a":{"type":"hero_banner@3","settings":{"heading":"Hi",`+
 				`"prompt":{"title":"Ask"}},"blockOrder":["c"],"blocks":{`+
 				`"c":{"type":"rich_text@1","settings":{"heading":"Child"}}}}}}}`)
 		}))
 	t.Cleanup(srv.Close)
-	catalogues := catalogueDir(t, "hero_banner", "rich_text")
+	catalogues := catalogueDir(t, "hero_banner", "rich_text",
+		"recently_viewed")
 	out := t.TempDir()
 	// 100 by 500: taller than two tiles of 200 hold, so scaled to 400.
 	capture := func(_ context.Context, _, _, file string) error {
@@ -491,7 +499,8 @@ func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
 	assert.Equal(t, "shop.example", c.Domain)
 	assert.Equal(t, &Expected{Sections: []ExpectedSection{
 		{Type: "hero_banner", Texts: []string{"Hi", "Ask", "Child"}},
-		{Type: "rich_text", Texts: []string{"One & two.", "Three"}},
+		{Type: "rich_text", Texts: []string{"Cables <USB-C> and more",
+			"One & two.", "More.", "Three", "Size", "Price"}},
 	}}, c.Expected)
 	assert.Equal(t, []string{"page-1.jpg", "page-2.jpg"}, c.Images)
 	var heights []int
@@ -505,4 +514,86 @@ func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
 		heights = append(heights, img.Height)
 	}
 	assert.Equal(t, []int{200, 200}, heights)
+}
+
+// A page number stands where a setting says {count}.
+func TestACountIsAnyNumber(t *testing.T) {
+	want := Expected{Sections: []ExpectedSection{{Type: "a",
+		Texts: []string{"All {count} posts (new)"}}}}
+	for seen, placed := range map[string]int{
+		"all 287 posts (new)": 1, "All 1,204 posts (new)": 1,
+		"All the posts (new)": 0,
+	} {
+		got := score(want, builderassistant.Plan{
+			Sections: []builderassistant.PlanSection{
+				{Type: "a", TextsSeen: []string{seen}}}})
+		assert.Equal(t, placed, got.TextsPlaced, seen)
+	}
+}
+
+// A published page that cannot give a whole answer makes no case.
+func TestAPageThatCannotBeAnsweredIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		page    string
+		problem string
+	}{
+		"not published": {status: http.StatusNotFound, problem: "404"},
+		"an order of what it does not hold": {
+			page:    `{"key":"page:x","order":["gone"],"sections":{}}`,
+			problem: `orders "gone"`},
+		"a block the catalogue does not name": {
+			page: `{"key":"page:x","order":["a"],"sections":{"a":{` +
+				`"type":"hero_banner@1","blockOrder":["b"],"blocks":{` +
+				`"b":{"type":"unheard_of@1"}}}}}`,
+			problem: `no block "unheard_of"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					if tc.status != 0 {
+						w.WriteHeader(tc.status)
+						return
+					}
+					_, _ = io.WriteString(w, `{"page":`+tc.page+`}`)
+				}))
+			t.Cleanup(srv.Close)
+
+			err := Fetch(t.Context(), srv.Client(), nil, []Target{{
+				Name: "x", URL: "https://shop.example/", API: srv.URL,
+				PageKey: "x", Locale: "el", Catalogue: "default"}},
+				catalogueDir(t, "hero_banner"), t.TempDir(), ImageCaps{})
+
+			require.ErrorContains(t, err, tc.problem)
+		})
+	}
+}
+
+// A targets file names each page once, completely.
+func TestAMistakenTargetsFileIsRefused(t *testing.T) {
+	const one = `{"name":"x","url":"https://a.example/","api":"https://a.example",` +
+		`"pageKey":"home","locale":"el","catalogue":"default"}`
+	for body, problem := range map[string]string{
+		`[]`:                        "names no target",
+		`[` + one + `,` + one + `]`: `two targets are named "x"`,
+		`[{"name":"x"}]`:            "needs name",
+	} {
+		file := filepath.Join(t.TempDir(), "targets.json")
+		require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+
+		_, err := LoadTargets(file)
+
+		require.ErrorContains(t, err, problem, body)
+	}
+}
+
+// Nothing is written inside a repository, however deep.
+func TestAnOutputInsideARepositoryIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, OutsideRepository(filepath.Join(dir, "out")))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o750))
+
+	err := OutsideRepository(filepath.Join(dir, "deep", "out"))
+
+	require.ErrorContains(t, err, "is inside the repository at "+dir)
 }

@@ -36,6 +36,14 @@ type Target struct {
 	Catalogue string `json:"catalogue"`
 }
 
+// visitorSeesNothing are the blocks a fresh visitor is shown nothing of, so
+// no screenshot holds them: they are left out of the answer.
+var visitorSeesNothing = []string{"recently_viewed"}
+
+// unshown are the translatable settings a screenshot does not show: a
+// picture's description, and an answer folded away until it is asked for.
+var unshown = []string{"/alt", "/answer"}
+
 // Screens are the viewports each target is captured in, by case suffix.
 var Screens = map[string]string{"desktop": "1280,800", "mobile": "390,844"}
 
@@ -76,7 +84,16 @@ func LoadTargets(path string) ([]Target, error) {
 	if err := readJSON(path, &targets); err != nil {
 		return nil, err
 	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("planeval: %s names no target", path)
+	}
+	names := map[string]bool{}
 	for _, t := range targets {
+		// The second of one name would overwrite the first's cases.
+		if names[t.Name] {
+			return nil, fmt.Errorf("planeval: two targets are named %q", t.Name)
+		}
+		names[t.Name] = true
 		if t.Name == "" || t.Name != filepath.Base(t.Name) || t.URL == "" ||
 			t.API == "" || t.PageKey == "" || t.Locale == "" ||
 			t.Catalogue == "" {
@@ -146,22 +163,9 @@ type node struct {
 func published(
 	ctx context.Context, client *http.Client, t Target, catalogues string,
 ) (string, *Expected, error) {
-	var catalogue struct {
-		Blocks []struct {
-			Type         string   `json:"type"`
-			Translatable []string `json:"translatable"`
-		} `json:"blocks"`
-	}
-	raw, err := os.ReadFile(filepath.Join(catalogues, t.Catalogue+".json"))
+	blocks, err := catalogueTexts(filepath.Join(catalogues, t.Catalogue+".json"))
 	if err != nil {
 		return "", nil, err
-	}
-	if err := json.Unmarshal(raw, &catalogue); err != nil {
-		return "", nil, fmt.Errorf("catalogue %s: %w", t.Catalogue, err)
-	}
-	translatable := map[string][]string{}
-	for _, b := range catalogue.Blocks {
-		translatable[b.Type] = b.Translatable
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -197,8 +201,15 @@ func published(
 				"which it does not hold", id)
 		}
 		kind, _, _ := strings.Cut(n.Type, "@")
+		if slices.Contains(visitorSeesNothing, kind) {
+			continue
+		}
+		shown, err := texts(n, blocks)
+		if err != nil {
+			return "", nil, err
+		}
 		expected.Sections = append(expected.Sections, ExpectedSection{
-			Type: kind, Texts: texts(n, translatable)})
+			Type: kind, Texts: shown})
 	}
 	if body.Page.Key == "" || len(expected.Sections) == 0 {
 		return "", nil, errors.New("the published page has no section")
@@ -206,22 +217,75 @@ func published(
 	return body.Page.Key, expected, nil
 }
 
-// texts are what n and its blocks show: each translatable setting, a rich
-// text one paragraph by paragraph.
-func texts(n *node, translatable map[string][]string) []string {
+// blockTexts are a block type's settings that hold text: rich marks those
+// that hold markup.
+type blockTexts struct {
+	pointers []string
+	rich     map[string]bool
+}
+
+// catalogueTexts reads each block type's text settings from the catalogue
+// file at path.
+func catalogueTexts(path string) (map[string]blockTexts, error) {
+	var catalogue struct {
+		Blocks []struct {
+			Type         string   `json:"type"`
+			Translatable []string `json:"translatable"`
+			Schema       struct {
+				Properties map[string]struct {
+					ContentMediaType string `json:"contentMediaType"`
+				} `json:"properties"`
+			} `json:"schema"`
+		} `json:"blocks"`
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &catalogue); err != nil {
+		return nil, fmt.Errorf("catalogue %s: %w", path, err)
+	}
+	blocks := map[string]blockTexts{}
+	for _, b := range catalogue.Blocks {
+		rich := map[string]bool{}
+		for name, property := range b.Schema.Properties {
+			rich["/"+name] = property.ContentMediaType == "text/html"
+		}
+		blocks[b.Type] = blockTexts{pointers: b.Translatable, rich: rich}
+	}
+	return blocks, nil
+}
+
+// texts are what n and its blocks show: each text setting a screenshot
+// holds, a rich one paragraph by paragraph. A block the catalogue does not
+// name is refused: its texts would silently leave the answer.
+func texts(n *node, blocks map[string]blockTexts) ([]string, error) {
 	out := []string{}
 	kind, _, _ := strings.Cut(n.Type, "@")
-	for _, pointer := range translatable[kind] {
-		if s, ok := at(n.Settings, pointer); ok {
+	block, ok := blocks[kind]
+	if !ok {
+		return nil, fmt.Errorf("the catalogue has no block %q", kind)
+	}
+	for _, pointer := range block.pointers {
+		s, ok := at(n.Settings, pointer)
+		switch {
+		case !ok || slices.Contains(unshown, pointer):
+		case block.rich[pointer]:
 			out = append(out, plain(s)...)
+		case strings.TrimSpace(s) != "":
+			out = append(out, strings.TrimSpace(s))
 		}
 	}
 	for _, id := range n.BlockOrder {
 		if child := n.Blocks[id]; child != nil {
-			out = append(out, texts(child, translatable)...)
+			shown, err := texts(child, blocks)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, shown...)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // at reads the string at a JSON pointer of object members, the form a
@@ -260,7 +324,7 @@ func plain(s string) []string {
 		case html.EndTagToken, html.SelfClosingTagToken, html.StartTagToken:
 			switch name, _ := z.TagName(); string(name) {
 			case "p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "br",
-				"blockquote":
+				"blockquote", "div", "td", "th", "summary":
 				flush()
 			}
 		}

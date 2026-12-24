@@ -74,6 +74,9 @@ func measure(ctx context.Context, args []string, stderr io.Writer) error {
 	if err := parse(flags, args, "cases", "providers", "catalogues", "out"); err != nil {
 		return err
 	}
+	if err := planeval.OutsideRepository(*out); err != nil {
+		return err
+	}
 	cfg, err := config.LoadPlan()
 	if err != nil {
 		return err
@@ -114,6 +117,9 @@ func fetch(ctx context.Context, args []string, stderr io.Writer) error {
 	wait := flags.Duration("wait", 3*time.Second,
 		"wait before each screenshot")
 	if err := parse(flags, args, "targets", "catalogues", "out"); err != nil {
+		return err
+	}
+	if err := planeval.OutsideRepository(*out); err != nil {
 		return err
 	}
 	cfg, err := config.LoadPlan()
