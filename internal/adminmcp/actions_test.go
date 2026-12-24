@@ -427,9 +427,8 @@ func TestAnActionsScopeNotGrantedIsRefusedFirst(t *testing.T) {
 	assert.Empty(t, runsOf(f))
 }
 
-// An entry this server cannot serve is left out: a tier B or C action
-// is of a tier this server does not know, a name one of the server's
-// own tools has would shadow it, and arguments whose schema is not an
+// An entry this server cannot serve is left out: a tier this server does
+// not know, a name one of the server's own tools has would shadow it, and arguments whose schema is not an
 // object are no tool's.
 func TestACatalogueEntryThisServerCannotServeIsNotListed(t *testing.T) {
 	entry := func(name, tier, schemaType string) map[string]any {

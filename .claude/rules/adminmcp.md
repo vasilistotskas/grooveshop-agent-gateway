@@ -73,9 +73,9 @@ Loads when working on the staff server. It must not import
   omits `DestructiveHint` (`*bool` with `omitempty`; meaningful only when
   `ReadOnlyHint` is false) and keeps Django's `IdempotentHint` (a plain
   `bool` in the SDK without `omitempty`); a write passes Django's
-  destructive and idempotent hints as they are; `openWorldHint` follows
-  the tier, C alone reaching people outside the store
-  (`actionAnnotations`). A call goes through `handlers.call` with the
+  destructive hint as it is and its idempotent hint only in tier A (each
+  call of another tier adds a proposal); `openWorldHint` follows the tier,
+  C alone reaching people outside the store (`actionAnnotations`). A call goes through `handlers.call` with the
   action's scope (refused before Django is asked), then:
   - for a read (`readOnlyHint` true), `POST /agent/staff/actions/<name>/read`
     once with the arguments as given (`django.ReadStaffAction`),
@@ -96,7 +96,9 @@ Loads when working on the staff server. It must not import
   timeout, a dropped connection, a 5xx, a 200 that cannot be read) is
   `outcome_unknown`: Django commits a change before it writes the answer,
   so the hint says to check the store before calling again, never to
-  retry. For a read, nothing changed, so a lost answer falls through to
+  retry; for a listed tier other than A it says the change may be waiting
+  as a proposal, which reading the item does not show, and names the
+  admin's AI Changes list. For a read, nothing changed, so a lost answer falls through to
   `upstreamErr`'s ordinary `unavailable` error with `retryAfter`. A write
   run Django neither applied nor proposed is never reported as done.
   - **What is listed**: `withActions` reads the set before the SDK picks
@@ -112,8 +114,9 @@ Loads when working on the staff server. It must not import
     challenge, 404, 429, else 503).
   - **A tier B or C action waits for a person** (gateway#285, django#987,
     `proposals.go`): Django runs nothing and answers 202 with a proposal,
-    its expiry and `adminUrl`, where the connected person approves or
-    declines it in their own signed-in admin. This server has no route to
+    its expiry and `adminUrl`, where someone on the store's team who holds
+    the action's permission approves or declines it in their own signed-in
+    admin. This server has no route to
     decide it. Django's answer, not the listed tier, picks the flow. An
     entry of a tier this server does not know is left out and logged, as is
     one named like one of the server's own tools (`ownToolNames`) or whose
@@ -122,9 +125,17 @@ Loads when working on the staff server. It must not import
       `req.ClientCapabilities()`, so protocol 2026-07-28; forms only is not
       enough) is answered `CallToolResult{InputRequests, RequestState}`
       (SEP-2322): one URL-mode request to the plain admin page, never signed
-      in for anyone, with a message in the store's language, and the
-      proposal's id as the state.
-    - **The call that comes back** carries the state and never runs the
+      in for anyone, with a message in the store's language.
+    - **The request state** is the proposal's id, its expiry and an HMAC
+      over them and the store, the person, the action and a digest of the
+      arguments (`stateSigner`), as MCP 2026-07-28 (basic/patterns/mrtr,
+      server requirements) asks of a state that decides what is answered.
+      The key is derived from `SIGNING_KEY_ENCRYPTION_KEY`
+      (`Deps.StateSecret`), which every pod shares. A state replayed or
+      mixed up with another call's, or past its proposal's expiry, reads and
+      runs nothing.
+    - **The call that comes back** carries a state or input responses (this
+      server never asks for input without a state) and never runs the
       action again, whatever its tier is by then: it reads
       `GET /agent/staff/proposals/<id>`. Only `applied` is reported as
       done. Still waiting after `accept` (which only says the link was
@@ -136,13 +147,10 @@ Loads when working on the staff server. It must not import
       claude.com/docs/connectors/building/elicitation). Declined in the admin
       is `proposal_declined`, undecided in time `proposal_expired`. A
       proposal that cannot be read is named in the hint, so it is not
-      proposed twice.
-    - **The state is not signed.** Django answers a proposal only to the
-      person and the app that made it, and the action it names must be the
-      tool's, so a changed state reaches nothing `proposal_status` would not
-      (MCP 2026-07-28, patterns/mrtr, lets protection be left out when
-      tampering can only make the request fail or read the caller's own).
-    - **Every other client** gets the proposal and the link as the result.
+      proposed twice; one the store says is not this connection's sends the
+      person to the admin's list (an app connected again is another app).
+    - **Every other client** gets the proposal and the link as the result,
+      with a `note` that nothing has changed yet.
       `ServerSession.Elicit` is refused on 2026-07-28 and cannot reach a
       2025-11-25 client from a stateless server (gateway#275).
     - `proposal_status` reads a proposal by id, in any client, with no scope
@@ -171,7 +179,13 @@ Loads when working on the staff server. It must not import
     `TestAProposalWithoutAPageIsNotReportedAsDone`,
     `TestTooManyWaitingProposalsSaysWhatToDo`,
     `TestAProposalThatCannotBeReadIsNamed`,
-    `TestAForeignRequestStateRunsNothing`, `TestProposalStatusReadsAProposal`.
+    `TestALostAnswerToAProposalPointsAtTheAdminList`,
+    `TestAProposalOfAnotherConnectionIsNotSentToItsStatus`,
+    `TestAForeignRequestStateRunsNothing`,
+    `TestAnExpiredRequestStateNamesItsProposal`,
+    `TestARequestStateHoldsForItsCallAlone`,
+    `TestInputResponsesWithoutAStateRunNothing`,
+    `TestProposalStatusReadsAProposal`.
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,

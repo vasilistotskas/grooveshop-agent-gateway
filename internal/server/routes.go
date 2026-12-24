@@ -150,6 +150,9 @@ func New(d Deps) http.Handler {
 				Metrics: d.Metrics,
 				ListTTL: d.Cfg.TenantCacheTTL,
 				Version: d.Version,
+				// Shared by every pod, so the call that answers an approval
+				// request may reach any of them.
+				StateSecret: d.Cfg.SigningKeyKEK,
 			}))))
 	mux.Handle("GET /.well-known/oauth-protected-resource"+adminmcp.Path,
 		tenantMW(adminmcp.ResourceMetadataHandler(staffIssuer, d.Log)))

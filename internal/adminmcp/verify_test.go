@@ -213,7 +213,8 @@ func TestAFailedStaffVerificationIsUnavailableAndNotCached(t *testing.T) {
 // /mcp/admin refuses a batch its protocol has none of before the SDK
 // decodes it: the answer is the gateway's JSON, not the SDK's text.
 func TestABatchTheProtocolRefusesIsNotDecoded(t *testing.T) {
-	h := Handler(Deps{Log: quietLog(), Version: "test"})
+	h := Handler(Deps{Log: quietLog(), Version: "test",
+		StateSecret: stateSecret})
 	req := httptest.NewRequestWithContext(
 		tenant.NewContext(t.Context(), acme()), http.MethodPost, Path,
 		strings.NewReader(`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`))

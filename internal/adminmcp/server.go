@@ -34,6 +34,10 @@ type Deps struct {
 	// ListTTL is how long a client may keep tools/list.
 	ListTTL time.Duration
 	Version string
+	// StateSecret is a secret every pod shares, from which the key that
+	// authenticates an approval request's state is derived (proposals.go).
+	// Handler needs it; the editor's servers run no action.
+	StateSecret []byte
 }
 
 type serverIdentity struct{ Name, Title string }
@@ -69,6 +73,7 @@ func Handler(d Deps) http.Handler {
 		deps:    d,
 		cats:    newCatalogueCache(),
 		actions: actions,
+		state:   newStateSigner(d.StateSecret),
 		servers: map[string]*mcp.Server{},
 	}
 	return refuseBatches(withActions(actions, d.Django, d.Log,
@@ -117,6 +122,7 @@ type serverCache struct {
 	deps    Deps
 	cats    *catalogueCache
 	actions *actionCache
+	state   stateSigner
 	servers map[string]*mcp.Server
 }
 
@@ -150,7 +156,7 @@ func (c *serverCache) forRequest(r *http.Request) *mcp.Server {
 		cats = newCatalogueCache()
 		c.cats = cats
 	}
-	srv := newServer(c.deps, cats, id, reviews, c.actions, actions)
+	srv := newServer(c.deps, cats, id, reviews, c.actions, actions, c.state)
 	c.servers[key] = srv
 	return srv
 }
@@ -174,7 +180,7 @@ const brandGuideUntrustedNote = " Brand guide text is written by the store " +
 // actions (none when nil), each run through acts.
 func newServer(
 	d Deps, cats *catalogueCache, id serverIdentity, reviews bool,
-	acts *actionCache, actions *actionSet,
+	acts *actionCache, actions *actionSet, state stateSigner,
 ) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    id.Name,
@@ -190,7 +196,8 @@ func newServer(
 		SetCacheable: mcptool.Cacheable(d.ListTTL, mcptool.CachePrivate),
 		Instructions: instructions(reviews),
 	})
-	h := &handlers{deps: d, cats: cats, surface: adminSurface{dj: d.Django}}
+	h := &handlers{deps: d, cats: cats, surface: adminSurface{dj: d.Django},
+		state: state}
 	rec := mcptool.Recorder{Server: mcptool.ServerAdmin, Log: d.Log,
 		Metrics: d.Metrics}
 	addTools(srv, rec, h, func(name string) bool {
@@ -253,9 +260,9 @@ func addTools(
 		Name:        proposalStatusTool,
 		Annotations: mcptool.ReadOnly("Proposed change status"),
 		Description: "How a change an action of this connection proposed " +
-			"stands: proposed (still waiting for the person in the " +
-			"store's admin), applied, declined or expired. Only the person " +
-			"decides it. Use it to answer whether a change went through.",
+			"stands: proposed (still waiting in the store's admin), applied, " +
+			"declined or expired. Only someone on the store's team decides " +
+			"it, there. Use it to answer whether a change went through.",
 	}, h.proposalStatus)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_orders",
@@ -525,6 +532,8 @@ type handlers struct {
 	deps    Deps
 	cats    *catalogueCache
 	surface surface
+	// state is /mcp/admin's; the editor's servers run no action.
+	state stateSigner
 }
 
 // call is what every tool does first: the store, the language, the

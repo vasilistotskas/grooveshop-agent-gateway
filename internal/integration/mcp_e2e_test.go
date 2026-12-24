@@ -253,7 +253,8 @@ func startGatewayOn(t *testing.T, djangoH http.Handler) *httptest.Server {
 	log := slog.New(slog.DiscardHandler)
 	metrics := obs.NewMetrics()
 	cfg := config.Config{
-		Env: config.EnvTest,
+		Env:           config.EnvTest,
+		SigningKeyKEK: testKEK(t),
 		// Registers httptest webhook endpoints on 127.0.0.1.
 		AllowLocalWebhooks:      true,
 		PaymentHandlerEnv:       config.HandlerEnvSandbox,

@@ -1,9 +1,18 @@
 package adminmcp
 
 import (
+	"bytes"
 	"context"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,31 +24,42 @@ import (
 )
 
 // A tier B or C action changes nothing when it is called: Django records
-// a proposal (django#987) that the connected person approves or declines
-// in their own signed-in admin, never through this server, which has no
-// route to do it and only shows the way there and reports how it ended.
+// a proposal (django#987) that someone on the store's team approves or
+// declines in their own signed-in admin, never through this server, which
+// has no route to do it and only shows the way there and reports how it
+// ended.
 //
 // A client that can open links (elicitation.url, protocol 2026-07-28) is
-// asked to open the proposal's admin page, with the proposal's id as the
-// request state; its next call reads the proposal and never runs the
-// action again. The state is not signed: Django answers a proposal only
-// to the person and the app that made it, and the action it names is
-// checked against the tool, so a changed state reaches nothing the client
-// could not already read with proposal_status. Every other client gets
-// the proposal and the link as the call's result.
+// asked to open the proposal's admin page; its next call reads the
+// proposal and never runs the action again. The request state it echoes
+// is authenticated and bound to the store, the person, the action and the
+// arguments of the call that proposed it, and lasts as long as the
+// proposal (MCP 2026-07-28, basic/patterns/mrtr, server requirements),
+// so a state replayed or mixed up with another call's reports nothing.
+// Every other client gets the proposal and the link as the call's result.
 
 const (
 	proposalStatusTool = "proposal_status"
 	// approvalRequest is the id of the one input request.
 	approvalRequest = "approval"
+	// aiChangesList is where the store's admin lists every change an AI
+	// app made or proposed.
+	aiChangesList = "the AI Changes list in the store admin (Settings, " +
+		"AI Changes; «Αλλαγές AI» in Greek)"
+	// proposedNote goes with a proposal answered as an ordinary result.
+	proposedNote = "Nothing has changed yet: give the person the link in " +
+		"adminUrl, where someone on the store's team approves or declines it."
+	// stateKeyLabel separates the request state's key from the secret's
+	// other uses.
+	stateKeyLabel = "grooveshop-agent-gateway admin-mcp request-state v1"
 )
 
 // actionProposalNote is said by every action tool whose change waits for a
 // person.
 const actionProposalNote = " It does not change the store by itself: " +
-	"the store keeps it as a proposal that the connected person approves " +
-	"or declines in the store's admin, and it expires if they do " +
-	"neither. Never call it a second time for the same change: " +
+	"the store keeps it as a proposal that someone on the store's team " +
+	"approves or declines in the store's admin, and it expires if nobody " +
+	"does. Never call it a second time for the same change: " +
 	proposalStatusTool + " says how it ended."
 
 // approvalMessages is what the person reads beside the link, by language,
@@ -69,22 +89,121 @@ func opensLinks(req *mcp.CallToolRequest) bool {
 		caps.Elicitation.URL != nil
 }
 
+// stateSigner makes and reads request states: "<change>.<expiry>.<mac>",
+// the expiry in Unix seconds.
+type stateSigner struct{ key []byte }
+
+// newStateSigner derives the state's key from secret, which every pod
+// shares, so the call that comes back may reach any of them. No secret is
+// a wiring mistake that would leave states unauthenticated.
+func newStateSigner(secret []byte) stateSigner {
+	if len(secret) == 0 {
+		panic("adminmcp: no secret for the request state")
+	}
+	key, err := hkdf.Key(sha256.New, secret, nil, stateKeyLabel, sha256.Size)
+	if err != nil { // only a length past HKDF's limit fails
+		panic("adminmcp: request state key: " + err.Error())
+	}
+	return stateSigner{key: key}
+}
+
+// binding is what a state holds for: the call that proposed the change.
+type binding struct{ store, person, action, arguments string }
+
+func bindingOf(
+	t *tenant.Tenant, staff *Staff, a django.StaffAction,
+	args django.StaffActionArgs,
+) (binding, error) {
+	digest, err := argumentsDigest(args)
+	if err != nil {
+		return binding{}, err
+	}
+	return binding{store: t.SchemaName, person: staff.Profile.Email,
+		action: a.Name, arguments: digest}, nil
+}
+
+// argumentsDigest names arguments whatever the order of their members.
+func argumentsDigest(args django.StaffActionArgs) (string, error) {
+	decoded := make(map[string]any, len(args))
+	for name, raw := range args {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return "", fmt.Errorf("adminmcp: argument %q: %w", name, err)
+		}
+		decoded[name] = value
+	}
+	// encoding/json writes a map's keys in order, at every depth.
+	canonical, err := json.Marshal(decoded)
+	if err != nil {
+		return "", fmt.Errorf("adminmcp: arguments: %w", err)
+	}
+	sum := sha256.Sum256(canonical)
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+func (s stateSigner) mac(change, expiry string, b binding) string {
+	// A JSON array of strings separates the parts unambiguously, and
+	// strings always marshal.
+	message, _ := json.Marshal([]string{change, expiry, b.store, b.person,
+		b.action, b.arguments})
+	h := hmac.New(sha256.New, s.key)
+	_, _ = h.Write(message)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+func (s stateSigner) seal(change string, until time.Time, b binding) string {
+	expiry := strconv.FormatInt(until.Unix(), 10)
+	return change + "." + expiry + "." + s.mac(change, expiry, b)
+}
+
+// open answers the change a state names, when this server made the state
+// for b, and whether its time has passed.
+func (s stateSigner) open(
+	state string, b binding, now time.Time,
+) (change string, expired, ok bool) {
+	parts := strings.Split(state, ".")
+	if len(parts) != 3 || uuid.Validate(parts[0]) != nil ||
+		!hmac.Equal([]byte(parts[2]), []byte(s.mac(parts[0], parts[1], b))) {
+		return "", false, false
+	}
+	expiry, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return "", false, false
+	}
+	return parts[0], !now.Before(time.Unix(expiry, 0)), true
+}
+
+// proposedOut is a proposal answered as an ordinary result.
+func proposedOut(
+	action, state, change, expiresAt, adminURL string,
+) ActionOut {
+	return ActionOut{Action: action, State: state, Change: change,
+		ExpiresAt: expiresAt, AdminURL: adminURL, Note: proposedNote}
+}
+
 // proposed answers a run Django only proposed.
-func proposed(
-	req *mcp.CallToolRequest, lang string, a django.StaffAction,
+func (h *handlers) proposed(
+	req *mcp.CallToolRequest, t *tenant.Tenant, lang string, staff *Staff,
+	a django.StaffAction, args django.StaffActionArgs,
 	res *django.StaffActionRun,
 ) (*mcp.CallToolResult, ActionOut, error) {
-	if res.Change == "" || res.AdminURL == "" {
+	until, err := time.Parse(time.RFC3339, res.ExpiresAt)
+	if res.Change == "" || res.AdminURL == "" || err != nil {
 		return nil, ActionOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeOutcomeUnknown,
 			Hint: "the store kept the change as a proposal but did not " +
-				"say where to approve it; ask the person to look in the " +
-				"store admin's list of AI changes; do not call this again"}
+				"say where or until when to approve it; ask the person to " +
+				"look in " + aiChangesList + "; do not call this again"}
 	}
 	if !opensLinks(req) {
-		return nil, ActionOut{Action: res.Action, State: res.State,
-			Change: res.Change, ExpiresAt: res.ExpiresAt,
-			AdminURL: res.AdminURL}, nil
+		return nil, proposedOut(res.Action, res.State, res.Change,
+			res.ExpiresAt, res.AdminURL), nil
+	}
+	b, err := bindingOf(t, staff, a, args)
+	if err != nil {
+		return nil, ActionOut{}, err
 	}
 	return &mcp.CallToolResult{
 		InputRequests: mcp.InputRequestMap{
@@ -95,34 +214,40 @@ func proposed(
 				URL: res.AdminURL,
 			},
 		},
-		RequestState: res.Change,
+		RequestState: h.state.seal(res.Change, until, b),
 	}, ActionOut{}, nil
 }
 
 // resumeProposal answers the call that comes back after the person was
-// asked to open a proposal's page: it reads the proposal named by the
-// request state and never runs the action. A change that is not applied
-// is a tool error, never reported as done.
+// asked to open a proposal's page: it reads the proposal the request state
+// names and never runs the action. A change that is not applied is never
+// reported as done.
 func (h *handlers) resumeProposal(
 	ctx context.Context, req *mcp.CallToolRequest, t *tenant.Tenant,
 	lang string, staff *Staff, a django.StaffAction,
+	args django.StaffActionArgs,
 ) (*mcp.CallToolResult, ActionOut, error) {
-	id := req.Params.RequestState
-	if uuid.Validate(id) != nil {
+	b, err := bindingOf(t, staff, a, args)
+	if err != nil {
+		return nil, ActionOut{}, err
+	}
+	id, expired, ok := h.state.open(req.Params.RequestState, b, time.Now())
+	if !ok {
 		return nil, ActionOut{}, &mcptool.ToolError{Code: mcptool.CodeInvalid,
-			Hint: "the requestState is not one this tool gave; nothing was " +
-				"run. Call it again without one only if the person wants " +
-				"the change proposed anew"}
+			Hint: "the requestState is missing or was not given for this " +
+				"call and these arguments; nothing was run. Look in " +
+				aiChangesList + " before asking for the change again"}
+	}
+	if expired {
+		return nil, ActionOut{}, &mcptool.ToolError{Code: mcptool.CodeInvalid,
+			Hint: fmt.Sprintf("this approval request is too old to answer; "+
+				"nothing was run. Read how proposal %s ended with %s", id,
+				proposalStatusTool)}
 	}
 	p, err := h.deps.Django.StaffProposal(ctx, t.Domain, lang,
 		staff.Bearer, id)
 	if err != nil {
 		return nil, ActionOut{}, h.unreadProposal(ctx, err, id)
-	}
-	if p.Action != a.Name {
-		return nil, ActionOut{}, &mcptool.ToolError{Code: mcptool.CodeInvalid,
-			Hint: "the requestState belongs to another action's proposal; " +
-				"nothing was run"}
 	}
 	switch p.State {
 	case django.ActionStateApplied:
@@ -134,16 +259,16 @@ func (h *handlers) resumeProposal(
 			// client also does when it cannot show it: the person may
 			// never have seen it, so it goes back as to a client that
 			// opens none.
-			return nil, ActionOut{Action: p.Action, State: p.State,
-				Change: p.Change, ExpiresAt: p.ExpiresAt,
-				AdminURL: p.AdminURL}, nil
+			return nil, proposedOut(p.Action, p.State, p.Change,
+				p.ExpiresAt, p.AdminURL), nil
 		}
 		return nil, ActionOut{}, awaitingApproval(p)
 	case django.ActionStateDeclined:
 		return nil, ActionOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeProposalDeclined,
-			Hint: "the person declined this change in the store's admin; " +
-				"nothing changed. Do not propose it again unless they ask"}
+			Hint: "someone on the store's team declined this change in the " +
+				"admin; nothing changed. Do not propose it again unless the " +
+				"person asks"}
 	case django.ActionStateExpired:
 		return nil, ActionOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeProposalExpired,
@@ -153,7 +278,7 @@ func (h *handlers) resumeProposal(
 	return nil, ActionOut{}, &mcptool.ToolError{Code: mcptool.CodeUnavailable,
 		Hint: fmt.Sprintf("the store answered the state %q, which this "+
 			"server does not handle; tell the person to check the change "+
-			"in the store's admin", p.State)}
+			"in %s", p.State, aiChangesList)}
 }
 
 // acceptedApproval reports whether the client says the person opened the
@@ -163,14 +288,13 @@ func acceptedApproval(req *mcp.CallToolRequest) bool {
 	return ok && r.Action == "accept"
 }
 
-// awaitingApproval answers a person who opened the link while the proposal
+// awaitingApproval answers a call whose link was opened while the proposal
 // still waits. The link is not asked for again: a client would show the
 // same request twice with no explanation.
 func awaitingApproval(p *django.StaffProposal) error {
 	return &mcptool.ToolError{Code: mcptool.CodeAwaitingApproval,
-		Hint: fmt.Sprintf("nothing has changed: they opened the link but "+
-			"have not approved it yet. The change waits for the person at "+
-			"%s until %s. Do not call this again for it; call %s with "+
+		Hint: fmt.Sprintf("nothing has changed: the link was opened but "+
+			"the change is not approved yet. It waits at %s until %s. Do not call this again for it; call %s with "+
 			"change %s to see how it ended", p.AdminURL, p.ExpiresAt,
 			proposalStatusTool, p.Change)}
 }
@@ -187,6 +311,13 @@ func (h *handlers) unreadProposal(
 		return failed
 	}
 	named := *te
+	if te.Code == django.CodeUnknownProposal {
+		// An app that connected again is another app to the store, so
+		// proposal_status would not find it either.
+		named.Hint += fmt.Sprintf(". Ask the person to look for it in %s "+
+			"before this is called again", aiChangesList)
+		return &named
+	}
 	named.Hint += fmt.Sprintf(". The change is proposal %s: read it with "+
 		"%s, and do not call this again for it", id, proposalStatusTool)
 	return &named
@@ -198,7 +329,8 @@ func (h *handlers) proposalErr(ctx context.Context, err error) error {
 	if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
 		apiErr.Code == django.CodeUnknownProposal {
 		return &mcptool.ToolError{Code: apiErr.Code, Detail: apiErr.Detail,
-			Hint: "this connection has no such proposal in this store"}
+			Hint: "this connection has no such proposal in this store; " +
+				"every AI change is in " + aiChangesList}
 	}
 	return h.upstreamErr(ctx, err, "the store has no such proposal")
 }
@@ -211,10 +343,10 @@ type ProposalIn struct {
 // ProposalOut is how a proposed change stands.
 type ProposalOut struct {
 	Action    string `json:"action"`
-	State     string `json:"state" jsonschema:"proposed (waiting for the person), applied, declined or expired"`
+	State     string `json:"state" jsonschema:"proposed (waiting for a decision), applied, declined or expired"`
 	Change    string `json:"change"`
 	ExpiresAt string `json:"expiresAt" jsonschema:"after this a waiting change can no longer be approved"`
-	AdminURL  string `json:"adminUrl" jsonschema:"where the person approves or declines it, after signing in to the store's admin"`
+	AdminURL  string `json:"adminUrl" jsonschema:"where someone on the store's team approves or declines it, after signing in to the store's admin"`
 }
 
 // proposalStatus reads how a proposal of this connection stands. It needs

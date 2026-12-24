@@ -184,11 +184,15 @@ func stack(dj *django.Client, tn *tenant.Tenant) http.Handler {
 	inner := RequireStaff(NewVerifier(dj, quietLog()),
 		NewStaffIssuer(dj, testConnectHost), quietLog())(
 		Handler(Deps{Django: dj, Site: storefront.NewSite("el"),
-			Log: quietLog(), ListTTL: listTTL, Version: "test"}))
+			Log: quietLog(), ListTTL: listTTL, Version: "test",
+			StateSecret: stateSecret}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inner.ServeHTTP(w, r.WithContext(tenant.NewContext(r.Context(), tn)))
 	})
 }
+
+// stateSecret is the tests' pods' shared secret.
+var stateSecret = []byte("a shared secret for request state")
 
 type bearer struct{ token string }
 
@@ -797,7 +801,8 @@ func TestAToolCallIsLoggedAsTheAdminServers(t *testing.T) {
 	lines := &toolServers{}
 	inner := RequireStaff(NewVerifier(dj, quietLog()),
 		NewStaffIssuer(dj, testConnectHost), quietLog())(
-		Handler(Deps{Django: dj, Log: slog.New(lines), Version: "test"}))
+		Handler(Deps{Django: dj, Log: slog.New(lines), Version: "test",
+			StateSecret: stateSecret}))
 	session := connect(t, http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			inner.ServeHTTP(w, r.WithContext(

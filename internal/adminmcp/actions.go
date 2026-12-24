@@ -293,15 +293,16 @@ func refuseActions(
 // ActionOut is a write run's answer: the record of the change, and either
 // the action's own output (an applied change), as JSON text marked
 // untrusted because it is the store's data, which can hold text a customer
-// or anyone else wrote, or where and until when the person approves it (a
-// proposed one).
+// or anyone else wrote, or where and until when someone on the store's
+// team approves it (a proposed one).
 type ActionOut struct {
 	Action    string             `json:"action"`
-	State     string             `json:"state" jsonschema:"applied, or proposed: nothing has changed and a person must approve it"`
+	State     string             `json:"state" jsonschema:"applied, or proposed: nothing has changed until someone on the store's team approves it"`
 	Change    string             `json:"change" jsonschema:"the store's record of this change, the proposal's id while it is proposed"`
 	Result    *mcptool.Untrusted `json:"result,omitempty" jsonschema:"what the action made or changed, as JSON text"`
 	ExpiresAt string             `json:"expiresAt,omitempty" jsonschema:"after this a proposed change can no longer be approved"`
-	AdminURL  string             `json:"adminUrl,omitempty" jsonschema:"where the person approves or declines a proposed change, after signing in to the store's admin"`
+	AdminURL  string             `json:"adminUrl,omitempty" jsonschema:"where someone on the store's team approves or declines a proposed change, after signing in to the store's admin"`
+	Note      string             `json:"note,omitempty" jsonschema:"what to do about a proposed change"`
 }
 
 // ActionReadOut is a read action's answer: no change record and no
@@ -346,8 +347,9 @@ func addActionTools(
 // and omits DestructiveHint (meaningful only when ReadOnlyHint is false;
 // IdempotentHint is a plain bool in the SDK without omitempty and cannot
 // be omitted, so Django's hint is kept); a write passes Django's
-// destructive and idempotent hints as they are; open-world follows the
-// tier (C reaches people outside the store).
+// destructive hint as it is, and its idempotent hint only in tier A: each
+// call of another tier adds a proposal. Open-world follows the tier (C
+// reaches people outside the store).
 func actionAnnotations(a django.StaffAction) *mcp.ToolAnnotations {
 	if a.ReadOnlyHint {
 		return &mcp.ToolAnnotations{
@@ -360,7 +362,7 @@ func actionAnnotations(a django.StaffAction) *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{
 		Title:           a.Title,
 		DestructiveHint: new(a.DestructiveHint),
-		IdempotentHint:  a.IdempotentHint,
+		IdempotentHint:  a.IdempotentHint && a.Tier == django.ActionTierA,
 		OpenWorldHint:   new(a.Tier == django.ActionTierC),
 	}
 }
@@ -381,7 +383,7 @@ func (h *handlers) readAction(
 		res, err := h.deps.Django.ReadStaffAction(ctx, t.Domain, lang,
 			staff.Bearer, a.Name, in)
 		if err != nil {
-			return nil, ActionReadOut{}, h.actionErr(ctx, cache, err, true)
+			return nil, ActionReadOut{}, h.actionErr(ctx, cache, a, err)
 		}
 		if res.Result == nil {
 			res.Result = map[string]json.RawMessage{}
@@ -402,8 +404,9 @@ func (h *handlers) readAction(
 // runAction runs a through Django with the tool call's arguments as they
 // came: Django validates them, and its refusals are passed on. Django's
 // answer, not the listed tier, says whether the change was applied or
-// only proposed. A call that carries a request state comes back from an
-// approval request and runs nothing (resumeProposal).
+// only proposed. A call that carries a request state or input responses
+// comes back from an approval request and runs nothing (resumeProposal):
+// this server never asks for input without a state.
 func (h *handlers) runAction(
 	cache *actionCache, a django.StaffAction,
 ) mcp.ToolHandlerFor[django.StaffActionArgs, ActionOut] {
@@ -415,18 +418,18 @@ func (h *handlers) runAction(
 		if err != nil {
 			return nil, ActionOut{}, err
 		}
-		if req.Params.RequestState != "" {
-			return h.resumeProposal(ctx, req, t, lang, staff, a)
+		if req.Params.RequestState != "" || len(req.Params.InputResponses) > 0 {
+			return h.resumeProposal(ctx, req, t, lang, staff, a, in)
 		}
 		res, err := h.deps.Django.RunStaffAction(ctx, t.Domain, lang,
 			staff.Bearer, a.Name, in)
 		if err != nil {
-			return nil, ActionOut{}, h.actionErr(ctx, cache, err, false)
+			return nil, ActionOut{}, h.actionErr(ctx, cache, a, err)
 		}
 		switch res.State {
 		case django.ActionStateApplied:
 		case django.ActionStateProposed:
-			return proposed(req, lang, a, res)
+			return h.proposed(req, t, lang, staff, a, in, res)
 		default:
 			return nil, ActionOut{}, &mcptool.ToolError{
 				Code: mcptool.CodeUnavailable,
@@ -463,6 +466,14 @@ var outcomeUnknown = &mcptool.ToolError{Code: mcptool.CodeOutcomeUnknown,
 		"or ask the person to look in the store's admin) before calling " +
 		"it again"}
 
+// proposalUnknown answers a lost answer to an action that is only
+// proposed: reading what it changes cannot show a waiting proposal.
+var proposalUnknown = &mcptool.ToolError{Code: mcptool.CodeOutcomeUnknown,
+	Hint: "the store's answer was lost, so this change may or may not be " +
+		"waiting as a proposal; reading what it changes will not show " +
+		"that. Ask the person to look in " + aiChangesList + " before " +
+		"this is called again"}
+
 // actionErr is upstreamErr for an action: Django's own code for a
 // refusal the agent may explain (a scope not granted, a role without the
 // permission, an action gone, arguments refused, a conflict), with its
@@ -472,12 +483,15 @@ var outcomeUnknown = &mcptool.ToolError{Code: mcptool.CodeOutcomeUnknown,
 // read, nothing changed, so it falls through to upstreamErr's ordinary
 // unavailable error.
 func (h *handlers) actionErr(
-	ctx context.Context, cache *actionCache, err error, readOnly bool,
+	ctx context.Context, cache *actionCache, a django.StaffAction, err error,
 ) error {
 	apiErr, ok := errors.AsType[*django.APIError](err)
 	if !ok || apiErr.Status >= http.StatusInternalServerError {
-		if readOnly {
+		switch {
+		case a.ReadOnlyHint:
 			return h.upstreamErr(ctx, err, actionNotFound)
+		case a.Tier != django.ActionTierA:
+			return proposalUnknown
 		}
 		return outcomeUnknown
 	}
@@ -523,9 +537,8 @@ func (h *handlers) actionErr(
 			Hint:     "correct the arguments from the problems and try again"}
 	case apiErr.Code == django.CodeTooManyProposals:
 		return refusal("too many changes this app asked for are waiting; " +
-			"nothing was proposed. Ask the person to approve or decline " +
-			"them in the store admin (Settings, AI Changes), then call " +
-			"this again")
+			"nothing was proposed. Ask the person to have them approved or " +
+			"declined in " + aiChangesList + ", then call this again")
 	case errors.Is(err, django.ErrConflict):
 		return refusal("the store reported a conflict; read the current " +
 			"state, then try again")
