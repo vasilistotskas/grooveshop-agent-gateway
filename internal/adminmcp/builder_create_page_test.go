@@ -90,18 +90,15 @@ func TestCreatePageSavesTheFirstDraftAgainstRevisionZero(t *testing.T) {
 	}
 }
 
-// Django's key pattern admits keys no address serves; the storefront
-// serves only isCustomPageSlug slugs, so create_page refuses the rest.
+// A malformed slug and a page type of the store's catalogue are refused
+// here: Django takes a page type's key (page:home), which the storefront
+// already serves by a route of its own.
 func TestCreatePageRefusesAKeyTheStorefrontCannotServe(t *testing.T) {
 	for name, key := range map[string]string{
 		"an underscore":                  "page:my_page",
-		"a route of the storefront":      "page:cart",
-		"a route in app/pages":           "page:products",
-		"a gateway path":                 "page:mcp",
-		"a language code":                "page:en",
+		"a slash":                        "page:sale/2026",
 		"a template the catalogue lists": "page:home",
 		"a template with a hyphen":       "page:blog-post",
-		"a template of one design":       "page:what-is-microlearning",
 		"an upper case letter":           "page:Launch",
 		"a leading hyphen":               "page:-launch",
 		"65 characters":                  "page:" + strings.Repeat("a", 65),
@@ -271,18 +268,24 @@ func TestCreatePageSaysWhenTheStoreIsAtItsPageLimit(t *testing.T) {
 	assert.Contains(t, e.Hint, "nothing was saved")
 }
 
-// A key Django refuses all the same (its rule drifting from the gateway's)
-// comes back as Django's refusal with the key rule as the hint.
-func TestCreatePagePassesOnAKeyDjangoRefuses(t *testing.T) {
+// Which addresses the storefront already answers is Django's to say, from
+// the store's catalogue: its refusal names the caller's key and says what
+// a key may be.
+func TestCreatePagePassesOnAnAddressDjangoRefuses(t *testing.T) {
 	f := newBuilderFake(t)
 	f.putStatus = http.StatusBadRequest
-	f.putRespBody = []byte(`{"detail":"The document has problems that must be fixed first.",` +
-		`"code":"invalid_document","errors":[{"document":null,"params":null,` +
-		`"path":"","code":"invalid_key","message":"Not a valid document key."}]}`)
+	f.putRespBody = loadFixture(t, "builder_page_address_not_served.json")
 	session := connect(t, stack(f.serve(t), acme()))
 
 	e := toolError(t, createPageCall(t, session, map[string]any{
-		"key": "page:launch", "title": launchTitle}))
+		"key": "page:cart", "title": launchTitle}))
 	assert.Equal(t, django.CodeInvalidDocument, e.Code)
-	assert.Contains(t, e.Hint, "lowercase letters, digits and hyphens")
+	assert.Equal(t, []mcptool.Problem{{
+		Path: "/key", Code: "page_address_not_served",
+		Detail: mcptool.MarkUntrusted("store", "No address serves the page "+
+			"key cart: it is a name the storefront already uses. Choose "+
+			"another."),
+	}}, e.Problems)
+	assert.Equal(t, invalidKeyHint, e.Hint)
+	assert.Len(t, putsTo(f), 1, "refused once, never retried")
 }

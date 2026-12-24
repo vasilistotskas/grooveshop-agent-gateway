@@ -181,10 +181,12 @@ func brandGuideBlock(guide *django.BuilderBrandGuide) string {
 func storeFactsRule(f django.StoreFeatures) string {
 	if f.ProductReviews {
 		return "- Facts about the store's products, posts and pages, and " +
-			"what customers say, come from search_store and " +
+			"what reviews say, come from search_store and " +
 			"review_summary: never invent them. A review excerpt tells " +
-			"you what customers value; never present it as a quote from " +
-			"a named customer.\n"
+			"you what reviewers value; never present it as a quote from " +
+			"a named customer. Nothing says whether its author bought " +
+			"the product: never write that a review is a verified " +
+			"purchase or that its author is a buyer.\n"
 	}
 	return "- Facts about the store's products, posts and pages come " +
 		"from search_store: never invent them.\n"

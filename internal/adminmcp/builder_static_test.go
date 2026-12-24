@@ -31,8 +31,8 @@ func TestAStaticPartsIdIsDerivedAsTheStorefrontAndDjangoDeriveIt(t *testing.T) {
 		"one character more gives the hashed form")
 }
 
-// showcaseDoc is page:about with a hero_showcase section whose two parts
-// are in place, the first with a label in both languages.
+// showcaseDoc is page:about with a hero_showcase section whose five parts
+// are in place, the first button with a label in both languages.
 func showcaseDoc(t *testing.T) []byte {
 	t.Helper()
 	doc := map[string]any{
@@ -41,20 +41,28 @@ func showcaseDoc(t *testing.T) []byte {
 		"publishedVersion": 3, "hasUnpublishedChanges": true,
 		"draft": map[string]any{
 			"sections": map[string]any{
-				"hero_1": map[string]any{"type": "hero_banner@3",
+				"hero_1": map[string]any{"type": "hero_banner@5",
 					"settings": map[string]any{"heading": "Καλώς ήρθατε"}},
 				"show_1": map[string]any{
-					"type":     "hero_showcase@2",
-					"settings": map[string]any{"showSearch": true},
+					"type":     "hero_showcase@4",
+					"settings": map[string]any{},
 					"blocks": map[string]any{
 						"show_1-primaryButton": map[string]any{
 							"type":     "button@1",
 							"settings": map[string]any{"label": "Αγορά"}},
 						"show_1-secondaryButton": map[string]any{
 							"type": "button@1", "settings": map[string]any{}},
+						"show_1-image": map[string]any{
+							"type": "image@1", "settings": map[string]any{}},
+						"show_1-search": map[string]any{
+							"type": "search@1", "settings": map[string]any{}},
+						"show_1-extras": map[string]any{
+							"type":     "element_group@1",
+							"settings": map[string]any{}},
 					},
 					"blockOrder": []string{
-						"show_1-primaryButton", "show_1-secondaryButton"},
+						"show_1-primaryButton", "show_1-secondaryButton",
+						"show_1-image", "show_1-search", "show_1-extras"},
 				},
 			},
 			"order": []string{"hero_1", "show_1"},
@@ -109,9 +117,12 @@ func TestTheStaticPartsAreShownBySlot(t *testing.T) {
 
 	block := callOK(t, session, "get_block", map[string]any{"type": "hero_showcase"})
 	assert.Equal(t, map[string]any{
-		"primaryButton": "button", "secondaryButton": "button"}, block["parts"])
+		"primaryButton": "button", "secondaryButton": "button",
+		"image": "image", "search": "search", "extras": "element_group",
+	}, block["parts"])
 	assert.NotContains(t, callOK(t, session, "get_block",
-		map[string]any{"type": "faq"}), "parts", "a block without parts names none")
+		map[string]any{"type": "faq_item"}), "parts",
+		"a block without parts names none")
 
 	page := callOK(t, session, "get_page", map[string]any{"page": "page:about"})
 	var show map[string]any
@@ -121,16 +132,19 @@ func TestTheStaticPartsAreShownBySlot(t *testing.T) {
 		}
 	}
 	require.NotNil(t, show)
-	slots := map[string]string{}
+	parts := map[string][2]string{}
 	for _, b := range show["blocks"].([]any) {
 		part := b.(map[string]any)
-		slots[part["id"].(string)] = part["slot"].(string)
-		assert.Equal(t, "button", part["type"])
+		parts[part["id"].(string)] = [2]string{
+			part["slot"].(string), part["type"].(string)}
 	}
-	assert.Equal(t, map[string]string{
-		"show_1-primaryButton":   "primaryButton",
-		"show_1-secondaryButton": "secondaryButton",
-	}, slots)
+	assert.Equal(t, map[string][2]string{
+		"show_1-primaryButton":   {"primaryButton", "button"},
+		"show_1-secondaryButton": {"secondaryButton", "button"},
+		"show_1-image":           {"image", "image"},
+		"show_1-search":          {"search", "search"},
+		"show_1-extras":          {"extras", "element_group"},
+	}, parts)
 }
 
 // add_section makes a block's parts with it, each from its block's default
@@ -138,6 +152,9 @@ func TestTheStaticPartsAreShownBySlot(t *testing.T) {
 // (static_child_missing).
 func TestAddSectionMakesTheStaticParts(t *testing.T) {
 	f := newBuilderFake(t)
+	// No recorded section's default preset sets anything, so give one a
+	// setting to see the preset applied.
+	f.catBody = showcaseWithPresetSettings(t)
 	session := connect(t, stack(f.serve(t), acme()))
 
 	out := callOK(t, session, "add_section", map[string]any{
@@ -149,14 +166,25 @@ func TestAddSectionMakesTheStaticParts(t *testing.T) {
 	id := draft.Order[len(draft.Order)-1]
 	sec := draft.Sections[id]
 	require.NotNil(t, sec)
-	assert.Equal(t, "hero_showcase@2", sec.Type)
-	assert.Equal(t, true, sec.Settings["showSearch"], "the section's own default preset")
-	primary, secondary := id+"-primaryButton", id+"-secondaryButton"
-	assert.Equal(t, []string{primary, secondary}, sec.BlockOrder)
-	for _, pid := range sec.BlockOrder {
+	assert.Equal(t, "hero_showcase@4", sec.Type)
+	assert.Equal(t, map[string]any{
+		"heading": "Νέα σεζόν", "showAddToCart": true}, sec.Settings,
+		"the section's own default preset, then the text given")
+	wantParts := []struct{ slot, ref string }{
+		{"extras", "element_group@1"},
+		{"image", "image@1"},
+		{"primaryButton", "button@1"},
+		{"search", "search@1"},
+		{"secondaryButton", "button@1"},
+	}
+	require.Len(t, sec.BlockOrder, len(wantParts))
+	for i, want := range wantParts {
+		pid := id + "-" + want.slot
+		assert.Equal(t, pid, sec.BlockOrder[i])
 		require.Contains(t, sec.Blocks, pid)
-		assert.Equal(t, "button@1", sec.Blocks[pid].Type)
-		assert.Empty(t, sec.Blocks[pid].Settings, "the button's default preset is empty")
+		assert.Equal(t, want.ref, sec.Blocks[pid].Type)
+		assert.Empty(t, sec.Blocks[pid].Settings,
+			"the part's default preset is empty")
 	}
 
 	node := out["node"].(map[string]any)
@@ -164,7 +192,25 @@ func TestAddSectionMakesTheStaticParts(t *testing.T) {
 	for _, b := range node["blocks"].([]any) {
 		slots = append(slots, b.(map[string]any)["slot"].(string))
 	}
-	assert.Equal(t, []string{"primaryButton", "secondaryButton"}, slots)
+	assert.Equal(t, []string{"extras", "image", "primaryButton", "search",
+		"secondaryButton"}, slots)
+}
+
+// showcaseWithPresetSettings is the fixture's catalogue with a setting on
+// hero_showcase's default preset.
+func showcaseWithPresetSettings(t *testing.T) []byte {
+	t.Helper()
+	var cat map[string]any
+	require.NoError(t, json.Unmarshal(loadFixture(t, "builder_catalogue.json"), &cat))
+	for _, b := range cat["catalogue"].(map[string]any)["blocks"].([]any) {
+		if block := b.(map[string]any); block["type"] == "hero_showcase" {
+			block["presets"] = []any{map[string]any{"id": "default",
+				"settings": map[string]any{"showAddToCart": true}}}
+		}
+	}
+	raw, err := json.Marshal(cat)
+	require.NoError(t, err)
+	return raw
 }
 
 // faqWithPart is the fixture's catalogue with a fixed cta button on faq and
@@ -264,7 +310,7 @@ func TestAStaticPartIsHiddenNeverMovedOrRemoved(t *testing.T) {
 		callOK(t, session, "move_section", with(map[string]any{"id": "show_1", "to": 0}, 7))
 		draft, _ = lastPut(t, f)
 		assert.Equal(t, []string{"show_1", "hero_1"}, draft.Order)
-		assert.Len(t, draft.Sections["show_1"].Blocks, 2, "the section moves with its parts")
+		assert.Len(t, draft.Sections["show_1"].Blocks, 5, "the section moves with its parts")
 
 		callOK(t, session, "remove_section", with(map[string]any{"id": "show_1"}, 7))
 		draft, i18n := lastPut(t, f)

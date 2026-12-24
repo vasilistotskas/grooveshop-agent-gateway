@@ -672,9 +672,14 @@ func TestAddSectionPinsTheCurrentVersionAndStartsFromTheDefaultPreset(t *testing
 	assert.True(t, strings.HasPrefix(newID, "faq_"))
 	sec := putBody.Draft.Sections[newID]
 	require.NotNil(t, sec)
-	assert.Equal(t, "faq@2", sec.Type)
-	assert.Len(t, sec.BlockOrder, 3, "faq default preset creates 3 faq_item children")
-	for _, cid := range sec.BlockOrder {
+	assert.Equal(t, "faq@3", sec.Type)
+	// The preset's three items, then faq's fixed contact button.
+	require.Len(t, sec.BlockOrder, 4)
+	contact := newID + "-contactButton"
+	assert.Equal(t, contact, sec.BlockOrder[3])
+	require.Contains(t, sec.Blocks, contact)
+	assert.Equal(t, "button@1", sec.Blocks[contact].Type)
+	for _, cid := range sec.BlockOrder[:3] {
 		child := sec.Blocks[cid]
 		require.NotNil(t, child)
 		assert.Equal(t, "faq_item@1", child.Type)
@@ -1458,7 +1463,10 @@ func TestAddSectionStartsWithTheBlocksGiven(t *testing.T) {
 		}
 		sec := putBody.Draft.Sections[putBody.Draft.Order[len(putBody.Draft.Order)-1]]
 		require.NotNil(t, sec)
-		require.Len(t, sec.BlockOrder, 2, "the blocks given, not the preset's three")
+		require.Len(t, sec.BlockOrder, 3,
+			"the blocks given, not the preset's three, and the fixed button")
+		assert.Equal(t, putBody.Draft.Order[len(putBody.Draft.Order)-1]+
+			"-contactButton", sec.BlockOrder[2])
 		first := sec.Blocks[sec.BlockOrder[0]]
 		assert.Equal(t, "faq_item@1", first.Type)
 		assert.Equal(t, "Πότε;", first.Settings["question"])
@@ -2580,6 +2588,8 @@ func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
 		require.NotNil(t, initRes)
 		assert.Contains(t, initRes.Instructions, "search_store")
 		assert.Contains(t, initRes.Instructions, "review_summary")
+		assert.Contains(t, initRes.Instructions,
+			"posts, pages and what reviews say, instead of guessing.")
 
 		listed, err := session.ListTools(t.Context(), nil)
 		require.NoError(t, err)
@@ -2593,5 +2603,14 @@ func TestBrainToolsForwardParamsAndMapErrors(t *testing.T) {
 		require.Contains(t, byName, "review_summary")
 		assert.Contains(t, byName["review_summary"].Description, untrustedNote)
 		assert.Contains(t, byName["review_summary"].Description, "phone number or email address")
+		// Django sends no isVerifiedPurchase to either staff review
+		// read, so neither tool lets a review be called verified.
+		for _, name := range []string{"review_summary", "list_reviews"} {
+			require.Contains(t, byName, name)
+			assert.Contains(t, byName[name].Description,
+				"Nothing here says whether a reviewer bought the "+
+					"product: never call a review a verified purchase or "+
+					"its author a buyer.", name)
+		}
 	})
 }

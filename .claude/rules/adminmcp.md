@@ -196,6 +196,10 @@ Loads when working on the staff server. It must not import
   product reviews on: the server cache keys on it; Django's 404 to a call
   without a product is read as reviews switched off),
   `list_versions`;
+  `review_summary` and `list_reviews` get no `isVerifiedPurchase` from
+  Django (only the public product reviews carry it), so both descriptions
+  say a review is never to be called a verified purchase
+  (`reviewBuyerUnknown`), and the editor's prompt says it too;
   except `check_page` which checks `admin:builder:write` because Django's
   `POST /builder/publish/check` is not a safe method while keeping its
   `ReadOnly` annotation) and draft-writing tools (`admin:builder:write`,
@@ -215,18 +219,16 @@ Loads when working on the staff server. It must not import
     (`builder/services/drafts.py`): a key in use is a 409
     `revision_conflict`, reported as `conflict` with the page's revision
     and the way on (`createPageErr`); the page limit is a 400
-    `invalid_document` whose problem is `too_many_pages`; a key it
-    refuses is `invalid_key`. **A page's address**: the storefront serves
-    a published `page:<slug>` at `/<slug>` (`app/pages/[slug].vue`,
-    `isCustomPageSlug`: `^[a-z0-9-]+$`, not a route or language code it
-    already answers; `STATIC_LAYOUT_ROUTES` page types have their own
-    routes). Django's key pattern admits an underscore, `page:cart` or
-    `page:home`, none of which any address serves, so `create_page`
-    refuses a slug failing that rule (`slugServed`: `answeredSegments` mirrors the storefront's
-    `RESERVED_SEGMENTS` and `SUPPORTED_LOCALES`, which the gateway cannot
-    read: change it with them; the `STATIC_LAYOUT_ROUTES` page types are
-    the catalogue's `templates`, read from it; Django's own refusal is
-    django#1011, after which this check can go) with `invalid` on
+    `invalid_document` whose problem is `too_many_pages`. **A page's
+    address**: the storefront serves a published `page:<slug>` at
+    `/<slug>`, unless a route, a language code or a service already
+    answers it. Which those are is Django's to say, from the catalogue's
+    `reservedSegments` (`Catalogue.serves_page`): a 400 `invalid_document`
+    whose problem is `page_address_not_served`, reported at `/key` with
+    the key rule as the hint. The gateway holds no list of them. It refuses
+    itself, before any save, only a slug of the wrong shape and one of the
+    catalogue's `templates` (`customSlug`): Django takes `page:home`, a
+    page type the storefront already serves by a route of its own. Both are `invalid` on
     `/key`, and the result always names `path`. The
     result does not make a preview link (the draft view makes one on
     demand, and the store's open links are capped): it names
