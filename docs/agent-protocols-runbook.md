@@ -556,7 +556,9 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 
 ### The session for S3, S4 and S5
 
-About 30 minutes, with one person who is Owner or Admin of the demo store and has an account with an AI app that runs MCP Apps (ChatGPT or VS Code). The agent drives S3 and writes the observations; the person does what is listed here.
+About 35 minutes, with one person who is Owner or Admin of the demo store and has an account with an AI app that runs MCP Apps (ChatGPT or VS Code). The agent drives S3 and writes the observations; the person does what is listed here.
+
+**10 minutes before it, the person:** in the demo store's admin, switch **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. A gateway pod may hold the store's old settings for up to about two cache periods of 5 minutes (`.claude/rules/mcp-tools.md`), and answers 404 until then.
 
 **Before it, without the person:**
 - The gateway and Django on staging serve `tools/list` with `create_page` and, for S5, `update_published_post` and `proposal_status`.
@@ -566,18 +568,17 @@ About 30 minutes, with one person who is Owner or Admin of the demo store and ha
 
 | Minutes | Do | For |
 |---|---|---|
-| 0 to 3 | In the demo store's admin, switch **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. The gateway sees it within 5 minutes (its tenant cache). | all |
-| 3 to 8 | Connect Claude Code (the command in S2): answer the staging basic auth, sign in, approve **page drafts** and the blog areas on the consent page. Connect the MCP Apps host to the same URL the same way. | all |
-| 8 to 15 | Watch S3, and open its preview link in a private window. | S3 |
-| 15 to 22 | In the MCP Apps host, press **Show preview**, **Keep** and **Undo** as S4 asks; make the one edit in the editor when asked. | S4 |
-| 22 to 28 | Open the link the app shows, sign in, and press **Approve** for the first proposal and **Decline** for the second, each on the change's page in **Settings → AI Changes**. | S5 |
-| 28 to 30 | Switch `STAFF_AI_ACCESS_ENABLED` off, remove both connectors, delete `page:ai-probe` in the editor. | all |
+| 0 to 5 | Connect Claude Code (the command in S2): answer the staging basic auth, sign in, approve **page drafts** and the blog's read and write areas on the consent page. Connect the MCP Apps host to the same URL the same way. | all |
+| 5 to 12 | Watch S3, and open its preview link in a private window. | S3 |
+| 12 to 19 | In the MCP Apps host, press **Show preview**, **Keep** and **Undo** as S4 asks; make the one edit in the editor when asked. | S4 |
+| 19 to 31 | S5 makes four proposals. In **Settings → AI Changes**, each on the change's page: **Approve** the first (from the link the app shows, signing in) and **Decline** the other three. Then put the post's title back. | S5 |
+| 31 to 35 | End the session: switch `STAFF_AI_ACCESS_ENABLED` off, remove both connectors, delete `page:ai-probe` in the editor. | all |
 
 ### S3. An AI app edits a page draft
 
 **Label:** Staging. **Purpose:** before any store switches staff AI access on, prove on staging that an app's page edits land as drafts credited to the app, that a stale write is refused once, and that nothing reaches the shoppers. Django checks every save against the storefront's block catalogue, so this needs a real storefront: staging, not a local Django alone.
 
-**Needs:** the live staging cluster and a person. An Owner or Admin of the demo store signs in; a STAFF member is never offered page edits. Switch the demo store's **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on for the probe and off right after it, and allow the gateway its 5-minute tenant cache to see each change.
+**Needs:** the live staging cluster and a person. An Owner or Admin of the demo store signs in; a STAFF member is never offered page edits. Switch the demo store's **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on 10 minutes before and off at the end ([End of the session](#end-of-the-session)); the gateway's tenant cache takes a while to see each change.
 
 Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` and `admin:builder:write`) on the consent page. Then ask it, one step at a time:
 
@@ -588,8 +589,7 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 5. `list_versions`: the newest versions name the app (`agent`).
 6. `preview_link` on the revision step 3 answered. Open the link in a private window: past the staging basic auth, the page shows the FAQ.
 7. The live page, `https://demo-staging.grooveshop.space/ai-probe`, is not there (the page was never published), and the editor's releases list nothing new. Asked to publish, the app has no tool for it.
-8. `restore_version` to version 1, the one `create_page` saved: the FAQ is gone from the draft.
-9. Switch access off. The next call answers `access_off`, or the connector fails with 404 once the gateway has read the switch. Remove the connector, and delete `page:ai-probe` in the editor.
+8. `restore_version` to the version `create_page` saved (a page deleted and made again keeps its older versions, so it is not always version 1): the FAQ is gone from the draft.
 
 **Expected:** every step as written, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet.
 
@@ -619,17 +619,33 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 
 **Label:** Staging. **Purpose:** prove that a change customers would see is only proposed, that the person approves or declines it in their own signed-in admin, and that the app reports how it ended.
 
-**Needs:** what S3 needs, the blog write area approved on the consent page, and one published blog post. The action is Django's `update_published_post`.
+**Needs:** what S3 needs, the blog's read and write areas approved on the consent page (`list_posts` and `get_post` find the post's id), and one published blog post. The action is Django's `update_published_post`.
 
 A client that opens links (the specification's URL mode, on protocol 2026-07-28: claude.ai and the Claude apps, Claude Code in a terminal or VS Code, per [Claude's docs](https://claude.com/docs/connectors/building/elicitation)) shows the admin page's address and waits. Every other client answers with the proposal and the link.
 
 1. In Claude Code, ask it to change the post's title. It shows a link to the change's page. Note that the post on the storefront is unchanged.
-2. Open the link, sign in, read the old and the new value and press **Approve**. Then continue in Claude Code: the call answers `applied`, without a second proposal in **Settings → AI Changes**. The storefront shows the new title.
+2. Open the link, sign in, read the old and the new value and press **Approve**. Then continue in Claude Code: the call answers `applied`, without a second proposal in **Settings → AI Changes**. The storefront shows the new title. Note the old title: put it back in the admin after the session.
 3. Ask for another change. Open the link and press **Decline**, then continue: the app says the person declined it and nothing changed.
 4. Ask for a third change and dismiss the link without opening it: the app answers the proposal as waiting, with the link. Ask "did it go through?": it reads `proposal_status` and says it still waits. Decline it in the admin.
-5. In a run with nobody to open a link (`claude -p` with the connector), ask for a change: the answer carries the proposal, its expiry and the link, and the post is unchanged. Decline it in the admin.
+5. In a run with nobody to open a link, ask for a change. `claude -p` refuses a tool that needs approval unless it is allowed, so allow the three it uses, from the folder where the connector was added:
+
+   ```bash
+   claude -p "Change the title of the published post <its title> to Probe title." \
+     --allowedTools "mcp__grooveshop-demo-admin__list_posts,mcp__grooveshop-demo-admin__get_post,mcp__grooveshop-demo-admin__update_published_post" \
+     --no-session-persistence
+   ```
+
+   The answer carries the proposal, its expiry and the link, and the post is unchanged. Decline it in the admin.
 
 **Expected:** every step as written, each request made one proposal, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet.
+
+### End of the session
+
+After S3, S4 and S5, which all need the connector, access and `page:ai-probe`:
+
+1. Switch `STAFF_AI_ACCESS_ENABLED` off. The next call answers `access_off`, or the connector fails with 404 once the gateway has read the switch.
+2. Remove both connectors (`claude mcp remove grooveshop-demo-admin`, and the MCP Apps host's).
+3. Delete `page:ai-probe` in the editor, and put the blog post's title back.
 
 ## 8. Behaviour to know
 
