@@ -1,6 +1,8 @@
 package planeval
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -41,15 +43,22 @@ func score(want Expected, plan builderassistant.Plan) Score {
 				continue
 			}
 			out.TextsExpected++
-			for _, got := range seen[s.Type] {
-				if strings.Contains(got, t) {
-					out.TextsPlaced++
-					break
-				}
+			if slices.ContainsFunc(seen[s.Type], holder(t).MatchString) {
+				out.TextsPlaced++
 			}
 		}
 	}
 	return out
+}
+
+// holder matches a text that holds want. A page shows a number where a
+// setting says {count}.
+func holder(want string) *regexp.Regexp {
+	parts := strings.Split(want, "{count}")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	return regexp.MustCompile(strings.Join(parts, "[0-9]+(?:[.,][0-9]+)*"))
 }
 
 // similarity is 1 less the edit distance of a and b over the longer one's

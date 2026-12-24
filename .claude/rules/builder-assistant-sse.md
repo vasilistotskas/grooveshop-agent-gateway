@@ -350,11 +350,19 @@ what the page can hold), the ordinary cap for every other.
   the variable it names, and a provider without a key or a model is reported
   as not measured). A case is a folder with `case.json`, the images and HTML
   it names and, when known, the expected sections and texts; only made-up
-  ones are committed (`testdata/planeval`), and the results' plans, which
-  hold a reference's texts, stay out of the repository. Every case goes to
-  every provider with a key, and a run that could make more than
-  `-max-calls` model calls is refused before the first. A failed call keeps
-  what the provider answered. It reports, per provider, passed
+  ones are committed (`testdata/planeval`). `plan-eval fetch` makes
+  round-trip cases from published builder pages (a targets file:
+  `[{name, url, api, pageKey, locale, catalogue}]`; screenshots by the
+  Playwright CLI; pass `-load-storage` with an answered consent, or the
+  cookie banner covers the page). The answer leaves out what a screenshot
+  does not show (`recently_viewed`, image descriptions, folded answers) and
+  any text longer than a plan's text may be, and takes `{count}` as any
+  number. An image over `MAX_IMAGE_BYTES` fails the fetch. Cases hold a real
+  store's page and results a reference's texts, so a file that would be
+  written inside a git work tree, links followed, is refused. Every case goes to every provider
+  with a key, and a run that could make more than `-max-calls` model calls
+  is refused before the first. A failed call keeps what the provider
+  answered. It reports, per provider, passed
   first, repaired, refused and errors, the section sequence's match
   (edit distance), the texts recorded in a section of their type, tokens and
   cost; unmatched parts are listed for a person to judge. Run it again on

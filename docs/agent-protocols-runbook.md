@@ -28,7 +28,7 @@ Last run: the smoke check on 2026-11-07, gateway v1.37.2, on production (Django 
 | A1 ACP cash on delivery | Staging | PASS | **Not run:** needs the tenant's token |
 | A2 ACP cancel | Staging | PASS | **Not run:** needs the tenant's token |
 | Failure flows | Local | PASS | n/a |
-| S1 Store-admin smoke | Smoke | n/a | **No run recorded yet** |
+| S1 Store-admin smoke | Smoke | n/a | PASS on 2026-12-24, gateway v1.70.0, with access off in every store: the 404s and the connect host's metadata. A store with access on: **no run recorded yet** |
 | S2 Staff connects an AI app | Staging | Real-stack test | **Not run:** needs a store with staff AI access on and a staff member to sign in |
 | S3 An AI app edits a page draft | Staging | Real-stack test | **Not run:** needs the demo store's access switched on for the probe and an Owner or Admin to sign in |
 | S4 The draft view in an MCP Apps host | Staging | n/a | **Not run:** needs what S3 needs, in a host that runs MCP Apps |

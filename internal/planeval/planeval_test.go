@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,9 +43,12 @@ func catalogueDir(t *testing.T, types ...string) string {
 	var blocks []map[string]any
 	for _, kind := range types {
 		blocks = append(blocks, map[string]any{"type": kind, "version": 1,
-			"kinds":        []string{"section"},
-			"purpose":      "Shows " + kind + ".",
-			"translatable": []string{"/heading", "/content", "/prompt/title"}})
+			"kinds":   []string{"section"},
+			"purpose": "Shows " + kind + ".",
+			"translatable": []string{"/heading", "/content", "/prompt/title",
+				"/alt", "/imageAlt", "/answer"},
+			"schema": map[string]any{"properties": map[string]any{
+				"content": map[string]any{"contentMediaType": "text/html"}}}})
 	}
 	raw, err := json.Marshal(map[string]any{"blocks": blocks})
 	require.NoError(t, err)
@@ -445,4 +450,218 @@ func TestAPageCanHoldOnlyItsOwnSections(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, types, 1)
 	assert.Equal(t, "hero_banner", types[0].Type)
+}
+
+// A round trip makes a case per screen from a published page: its sections
+// and texts as the answer, its screenshot cut to the plan mode's caps.
+func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.URL.String())
+			_, _ = io.WriteString(w, `{"release":3,"page":{"key":"template:home",`+
+				`"order":["a","b","r"],"sections":{`+
+				`"r":{"type":"recently_viewed@1","settings":{"heading":"Seen"}},`+
+				`"b":{"type":"rich_text@1","settings":{"content":`+
+				`"<p>One &amp; two.</p><p>More.</p><ul><li><b>Three</b></li></ul>`+
+				`<table><tr><th>Size</th><td>Price</td></tr></table>",`+
+				`"heading":"Cables <USB-C> and more","alt":"A picture",`+
+				`"answer":"Folded away."}},`+
+				`"a":{"type":"hero_banner@3","settings":{"heading":"Hi",`+
+				`"prompt":{"title":"Ask"},"imageAlt":"A described picture",`+
+				// One paragraph over the text limit below, one at it, and one
+				// within it once its spaces are collapsed.
+				`"content":"<p>`+strings.Repeat("α", 41)+`</p>`+
+				`<p>`+strings.Repeat("β", 40)+`</p>`+
+				`<p>γ`+strings.Repeat(" ", 60)+`δ</p>"},`+
+				`"blockOrder":["c"],"blocks":{`+
+				`"c":{"type":"rich_text@1","settings":{"heading":"Child"}}}}}}}`)
+		}))
+	t.Cleanup(srv.Close)
+	catalogues := catalogueDir(t, "hero_banner", "rich_text",
+		"recently_viewed")
+	out := t.TempDir()
+	// 100 by 500: taller than two tiles of 200 hold, so scaled to 400.
+	capture := func(_ context.Context, _, _, file string) error {
+		f, err := os.Create(file)
+		require.NoError(t, err)
+		defer func() { _ = f.Close() }()
+		return png.Encode(f, image.NewRGBA(image.Rect(0, 0, 100, 500)))
+	}
+
+	err := Fetch(t.Context(), srv.Client(), capture, []Target{{
+		Name: "home", URL: "https://shop.example/", API: srv.URL + "/api/v1",
+		PageKey: "home", Locale: "el", Catalogue: "default"}},
+		catalogues, out, PlanCaps{MaxImages: 2, MaxImageBytes: 1 << 20,
+			MaxEdge: 200, JPEGQuality: 85, MaxTextChars: 40})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/api/v1/builder/published/home?locale=el"}, asked)
+	cases, err := LoadCases(out)
+	require.NoError(t, err)
+	require.Len(t, cases, 2)
+	c := cases[0]
+	assert.Equal(t, "home-desktop", c.Name)
+	assert.Equal(t, "template:home", c.DocumentKey)
+	assert.Equal(t, "shop.example", c.Domain)
+	assert.Equal(t, &Expected{Sections: []ExpectedSection{
+		{Type: "hero_banner", Texts: []string{"Hi",
+			strings.Repeat("β", 40), "γ" + strings.Repeat(" ", 60) + "δ",
+			"Ask", "Child"}},
+		{Type: "rich_text", Texts: []string{"Cables <USB-C> and more",
+			"One & two.", "More.", "Three", "Size", "Price"}},
+	}}, c.Expected)
+	assert.Equal(t, []string{"page-1.jpg", "page-2.jpg"}, c.Images)
+	var heights []int
+	for _, name := range c.Images {
+		f, err := os.Open(filepath.Join(out, c.Name, name))
+		require.NoError(t, err)
+		img, err := jpeg.DecodeConfig(f)
+		require.NoError(t, f.Close())
+		require.NoError(t, err)
+		assert.Equal(t, 80, img.Width)
+		heights = append(heights, img.Height)
+	}
+	assert.Equal(t, []int{200, 200}, heights)
+}
+
+// A page number stands where a setting says {count}.
+func TestACountIsAnyNumber(t *testing.T) {
+	want := Expected{Sections: []ExpectedSection{{Type: "a",
+		Texts: []string{"All {count} posts (new)"}}}}
+	for seen, placed := range map[string]int{
+		"all 287 posts (new)": 1, "All 1,204 posts (new)": 1,
+		"All the posts (new)": 0, "All 1..,,2 posts (new)": 0,
+		"All 12. posts (new)": 0,
+	} {
+		got := score(want, builderassistant.Plan{
+			Sections: []builderassistant.PlanSection{
+				{Type: "a", TextsSeen: []string{seen}}}})
+		assert.Equal(t, placed, got.TextsPlaced, seen)
+	}
+}
+
+// A published page that cannot give a whole answer makes no case.
+func TestAPageThatCannotBeAnsweredIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status  int
+		page    string
+		problem string
+	}{
+		"not published": {status: http.StatusNotFound, problem: "404"},
+		"an order of what it does not hold": {
+			page:    `{"key":"page:x","order":["gone"],"sections":{}}`,
+			problem: `orders "gone"`},
+		"a block the catalogue does not name": {
+			page: `{"key":"page:x","order":["a"],"sections":{"a":{` +
+				`"type":"hero_banner@1","blockOrder":["b"],"blocks":{` +
+				`"b":{"type":"unheard_of@1"}}}}}`,
+			problem: `no block "unheard_of"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					if tc.status != 0 {
+						w.WriteHeader(tc.status)
+						return
+					}
+					_, _ = io.WriteString(w, `{"page":`+tc.page+`}`)
+				}))
+			t.Cleanup(srv.Close)
+
+			err := Fetch(t.Context(), srv.Client(), nil, []Target{{
+				Name: "x", URL: "https://shop.example/", API: srv.URL,
+				PageKey: "x", Locale: "el", Catalogue: "default"}},
+				catalogueDir(t, "hero_banner"), t.TempDir(), PlanCaps{})
+
+			require.ErrorContains(t, err, tc.problem)
+		})
+	}
+}
+
+// A targets file names each page once, completely.
+func TestAMistakenTargetsFileIsRefused(t *testing.T) {
+	const one = `{"name":"x","url":"https://a.example/","api":"https://a.example",` +
+		`"pageKey":"home","locale":"el","catalogue":"default"}`
+	for body, problem := range map[string]string{
+		`[]`:                        "names no target",
+		`[` + one + `,` + one + `]`: `two targets are named "x"`,
+		`[{"name":"x"}]`:            "needs name",
+	} {
+		file := filepath.Join(t.TempDir(), "targets.json")
+		require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+
+		_, err := LoadTargets(file)
+
+		require.ErrorContains(t, err, problem, body)
+	}
+}
+
+// Nothing is written inside a repository, however deep.
+func TestAnOutputInsideARepositoryIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, OutsideRepository(filepath.Join(dir, "out")))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".git"), 0o750))
+
+	err := OutsideRepository(filepath.Join(dir, "deep", "out"))
+
+	require.ErrorContains(t, err, "is inside the repository at "+dir)
+}
+
+// A link is followed to where a write through it would land.
+func TestALinkIntoARepositoryIsRefused(t *testing.T) {
+	repo, outside := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(repo, "data"), 0o750))
+	link := func(name, to string) string {
+		at := filepath.Join(outside, name)
+		require.NoError(t, os.Symlink(to, at))
+		return at
+	}
+	folder := link("folder", filepath.Join(repo, "data"))
+	dangling := link("results.json", filepath.Join(repo, "not-yet.json"))
+
+	for _, path := range []string{folder, filepath.Join(folder, "new")} {
+		require.ErrorContains(t, OutsideRepository(path),
+			"is inside the repository at "+repo, path)
+	}
+	require.ErrorContains(t, OutsideRepository(dangling),
+		"is a symbolic link to nothing")
+}
+
+// A case's folder or file that leads into a repository is refused before
+// anything is fetched or written.
+func TestFetchWritesNothingThroughALinkIntoARepository(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o750))
+	for _, name := range []string{"x-mobile", "x-desktop/page-2.jpg"} {
+		t.Run(name, func(t *testing.T) {
+			out := t.TempDir()
+			at := filepath.Join(out, name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(at), 0o750))
+			require.NoError(t, os.Symlink(repo, at))
+
+			// No client and no capture: neither may be reached.
+			err := Fetch(t.Context(), nil, nil, []Target{{Name: "x"}},
+				"", out, PlanCaps{MaxImages: 2})
+
+			require.ErrorContains(t, err, "is inside the repository at "+repo)
+		})
+	}
+}
+
+// An image over the plan request's byte cap makes no case.
+func TestAnImageOverTheByteCapIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	shot := filepath.Join(dir, shotFile)
+	f, err := os.Create(shot)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, image.NewRGBA(image.Rect(0, 0, 50, 50))))
+	require.NoError(t, f.Close())
+
+	_, err = tile(shot, dir, PlanCaps{MaxImages: 1, MaxImageBytes: 100,
+		MaxEdge: 200, JPEGQuality: 85})
+
+	require.ErrorContains(t, err, "BUILDER_REFERENCE_MAX_IMAGE_BYTES")
+	assert.NoFileExists(t, filepath.Join(dir, "page-1.jpg"))
 }
