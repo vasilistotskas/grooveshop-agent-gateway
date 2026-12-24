@@ -171,7 +171,8 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   declares a list an `array`, not `["null","array"]`, on /mcp, the chat
   and /mcp/admin (`mcptool.OutputSchema`, which `mcptool.Add` gives a
   tool without a schema of its own): the SDK checks each result against
-  it.
+  it. No object in one is closed: a client checks results against the
+  tool list it holds, which may be a release behind the pod that answers.
   `find_pickup_points` reads Django's 400 from BOX NOW's nearest lookup
   as no locker found: Django answers every BOX NOW refusal with it.
   Each point it finds carries its `destinationId`
