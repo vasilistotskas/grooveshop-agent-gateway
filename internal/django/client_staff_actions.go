@@ -20,6 +20,10 @@ const (
 	CodeUnknownAction    = "unknown_action"
 	CodeScopeNotGranted  = "scope_not_granted"
 	CodePermissionDenied = "permission_denied"
+	// CodeTooManyProposals: the AI app already has as many proposals
+	// waiting for its person in this store as it may.
+	CodeTooManyProposals = "too_many_proposals"
+	CodeUnknownProposal  = "unknown_proposal"
 )
 
 // The tiers of an action (AgentActionTierEnum): A changes nothing a
@@ -31,9 +35,15 @@ const (
 	ActionTierC = "c"
 )
 
-// ActionStateApplied is a run that changed the store
-// (AgentChangeStateEnum).
-const ActionStateApplied = "applied"
+// The states of a change (AgentChangeStateEnum). A run of a tier A action
+// is applied at once; a tier B or C one is proposed, and stays so until a
+// person approves (applied) or declines it, or it expires.
+const (
+	ActionStateApplied  = "applied"
+	ActionStateProposed = "proposed"
+	ActionStateDeclined = "declined"
+	ActionStateExpired  = "expired"
+)
 
 // StaffAction is one action the connected AI app may run now: its MCP
 // tool name, title and description in the request's language, tier, the
@@ -98,14 +108,28 @@ type StaffActionCatalogue struct {
 // them.
 type StaffActionArgs map[string]json.RawMessage
 
-// StaffActionResult is a run's answer: the record of the change (Change)
-// and the action's own output (Result).
-type StaffActionResult struct {
-	Action string                     `json:"action"`
-	Tier   string                     `json:"tier"`
-	State  string                     `json:"state"`
-	Change string                     `json:"change"`
-	Result map[string]json.RawMessage `json:"result"`
+// StaffActionRun is a run's answer, one of two by State: applied (200)
+// names the record of the change (Change) and the action's own output
+// (Result); proposed (202) has changed nothing yet, Change is the
+// proposal's id, and a person decides it on AdminURL before ExpiresAt.
+type StaffActionRun struct {
+	Action    string                     `json:"action"`
+	Tier      string                     `json:"tier"`
+	State     string                     `json:"state"`
+	Change    string                     `json:"change"`
+	Result    map[string]json.RawMessage `json:"result"`
+	ExpiresAt string                     `json:"expiresAt"`
+	AdminURL  string                     `json:"adminUrl"`
+}
+
+// StaffProposal is how a proposed change stands. Django answers it only
+// to the person and the AI app that proposed it.
+type StaffProposal struct {
+	Action    string `json:"action"`
+	State     string `json:"state"`
+	Change    string `json:"change"`
+	ExpiresAt string `json:"expiresAt"`
+	AdminURL  string `json:"adminUrl"`
 }
 
 // StaffActionRead is a read action's answer: no change record and no
@@ -138,11 +162,11 @@ func (c *Client) StaffActions(
 func (c *Client) RunStaffAction(
 	ctx context.Context, host, lang, token, name string,
 	args StaffActionArgs,
-) (*StaffActionResult, error) {
+) (*StaffActionRun, error) {
 	if args == nil {
 		args = StaffActionArgs{}
 	}
-	var out StaffActionResult
+	var out StaffActionRun
 	err := c.send(ctx, http.MethodPost, request{
 		path:     "/agent/staff/actions/{name}",
 		rawPath:  "/agent/staff/actions/" + url.PathEscape(name),
@@ -150,6 +174,25 @@ func (c *Client) RunStaffAction(
 		language: lang,
 		headers:  bearerHeaders(token),
 		body:     args,
+		out:      &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// StaffProposal reads how the proposal id, a UUID, stands.
+func (c *Client) StaffProposal(
+	ctx context.Context, host, lang, token, id string,
+) (*StaffProposal, error) {
+	var out StaffProposal
+	err := c.get(ctx, request{
+		path:     "/agent/staff/proposals/{id}",
+		rawPath:  "/agent/staff/proposals/" + url.PathEscape(id),
+		host:     host,
+		language: lang,
+		headers:  bearerHeaders(token),
 		out:      &out,
 	})
 	if err != nil {

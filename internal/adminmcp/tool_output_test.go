@@ -20,6 +20,9 @@ import (
 // bareToken is a staff token whose /agent/staff/me names no scopes.
 const bareToken = "bare-staff-token"
 
+// emptyProposal is the one proposal emptyStoreDjango holds.
+const emptyProposal = "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c13"
+
 // emptyStoreDjango answers /agent/staff/* as a store with nothing to
 // list: goodToken is granted every scope, bareToken's profile carries no
 // scopes at all, and a list inside an object is left out, as a missing
@@ -69,6 +72,9 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 		"/api/v1/builder/brain/reviews":                           `{"count":0,"average":null,"distribution":{},"excerpts":[]}`,
 		"/api/v1/builder/publish/check":                           `{"ok":true,"changed":[],"problems":[]}`,
 		"/api/v1/builder/preview-links":                           `{"id":1,"token":"tok","expiresAt":"2026-11-28T01:00:00Z"}`,
+		"/api/v1/agent/staff/proposals/" + emptyProposal: `{"action":"a",` +
+			`"state":"proposed","change":"` + emptyProposal + `",` +
+			`"expiresAt":"2026-11-28T01:00:00Z","adminUrl":"https://a.test/"}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -173,6 +179,7 @@ func TestToolOutputsListNothingAsEmptyArrays(t *testing.T) {
 		"set_texts":       {"page": "page:about", "revision": 1, "id": "hero_1", "texts": map[string]any{"/heading": map[string]any{"el": "Hi"}}},
 		"set_theme":       {"revision": 1, "radius": "0.5rem"},
 		"restore_version": {"page": "page:about", "revision": 1, "number": 1},
+		"proposal_status": {"change": emptyProposal},
 	}
 	dj := emptyStoreDjango(t)
 	granted := connectAs(t, dj, goodToken)

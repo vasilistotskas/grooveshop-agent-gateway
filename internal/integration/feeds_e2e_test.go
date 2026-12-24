@@ -107,7 +107,8 @@ func TestFeedsEndToEnd(t *testing.T) {
 	log := quietLogger()
 	metrics := obs.NewMetrics()
 	cfg := config.Config{
-		Env: config.EnvTest,
+		Env:           config.EnvTest,
+		SigningKeyKEK: testKEK(t),
 		// Registers httptest webhook endpoints on 127.0.0.1.
 		AllowLocalWebhooks:      true,
 		PaymentHandlerEnv:       config.HandlerEnvSandbox,

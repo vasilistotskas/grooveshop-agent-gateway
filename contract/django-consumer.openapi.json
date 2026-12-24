@@ -3244,6 +3244,37 @@
         ],
         "type": "object"
       },
+      "StaffActionProposal": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "adminUrl": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "adminUrl",
+          "change",
+          "expiresAt",
+          "state",
+          "tier"
+        ],
+        "type": "object"
+      },
       "StaffActionReadResult": {
         "properties": {
           "action": {
@@ -3708,6 +3739,33 @@
           "otherExpenses",
           "paymentFees",
           "revenue"
+        ],
+        "type": "object"
+      },
+      "StaffProposal": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "adminUrl": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "adminUrl",
+          "change",
+          "expiresAt",
+          "state"
         ],
         "type": "object"
       },
@@ -4286,6 +4344,16 @@
               }
             },
             "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionProposal"
+                }
+              }
+            },
+            "description": "Accepted"
           }
         },
         "security": [
@@ -4643,6 +4711,38 @@
           }
         ],
         "summary": "django.Client.StaffProfit"
+      }
+    },
+    "/api/v1/agent/staff/proposals/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffProposal"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "staffAgentAuth": []
+          }
+        ],
+        "summary": "django.Client.StaffProposal"
       }
     },
     "/api/v1/agent/staff/reviews": {

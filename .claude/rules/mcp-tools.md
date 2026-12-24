@@ -90,7 +90,9 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
   (the person needs to know it is their role, `.claude/rules/adminmcp.md`);
   a store action's refusals keep Django's code (`scope_not_granted`,
   `permission_denied`, `unknown_action`, a 400's own with its `fields` as
-  `problems`, a 409's), `adminmcp.actionErr`, and a write run whose
+  `problems`, a 409's), `adminmcp.actionErr`, a proposed change that did
+  not happen is `awaiting_approval`, `proposal_declined` or
+  `proposal_expired` (`.claude/rules/adminmcp.md`), and a write run whose
   answer was lost is `outcome_unknown` (`mcptool.CodeOutcomeUnknown`):
   check the store before calling again, never retry; a read action's lost
   answer is `unavailable` with `retryAfter`.

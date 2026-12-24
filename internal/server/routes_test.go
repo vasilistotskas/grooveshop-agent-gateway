@@ -187,7 +187,8 @@ func limitedGateway(t *testing.T, perMin, burst int) http.Handler {
 	rdb := unreachableRedis()
 	metrics := obs.NewMetrics()
 	return New(Deps{
-		Cfg:     config.Config{RateLimitPerMin: perMin, RateLimitBurst: burst},
+		Cfg: config.Config{RateLimitPerMin: perMin, RateLimitBurst: burst,
+			SigningKeyKEK: []byte("0123456789abcdef0123456789abcdef")},
 		Log:     quietLog(),
 		Metrics: metrics,
 		Redis:   rdb,

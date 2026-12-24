@@ -164,6 +164,7 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	gw := httptest.NewServer(server.New(server.Deps{
 		Cfg: config.Config{
+			SigningKeyKEK:           testKEK(t),
 			TenantCacheTTL:          time.Minute,
 			StorefrontDefaultLocale: "el",
 			StaffConnectHost:        "connect.grooveshop.test",

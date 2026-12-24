@@ -44,7 +44,9 @@ contract files. The code wins over this page.
   /agent/staff/actions/{name}`, `RunStaffAction`) and read (`POST
   /agent/staff/actions/{name}/read`, `ReadStaffAction`) are sent once
   through `c.send` the same way: the transport retries only GETs, and a
-  failed read is reported as `unavailable` so the caller may retry. Whether to send it again is the checkout flow's
+  failed read is reported as `unavailable` so the caller may retry. A run
+  is answered 200 or 202 (`StaffActionRun`); a proposal is read with
+  `GET /agent/staff/proposals/{id}` (`StaffProposal`). Whether to send it again is the checkout flow's
   (`checkout.Flow`, `ORDER_CREATE_ATTEMPTS`), never the transport's. A redirect is never followed: it is `ErrUpstreamDown`, not
   retried, as in `internal/ucp/fetch.go`. Errors unwrap to the
   sentinels of `internal/django/errors.go` (`ErrNotFound`,
@@ -110,7 +112,8 @@ release that drops, loosens or retypes one of those properties.
 
 - **Generated, never edited.** `internal/django/contract_test.go` holds the
   call registry (client method, method, path, success status, credential, query
-  parameters, body/response DTO types, Django component names) and builds
+  parameters, body/response DTO types, Django component names; `responses`
+  for a call answered in two shapes) and builds
   the document by reflecting over the DTOs. After changing a DTO or a call:
   `go test ./internal/django -run TestDjangoConsumerContract -update`, and
   commit the file; without `-update` a stale file fails the test.

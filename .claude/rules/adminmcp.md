@@ -73,9 +73,9 @@ Loads when working on the staff server. It must not import
   omits `DestructiveHint` (`*bool` with `omitempty`; meaningful only when
   `ReadOnlyHint` is false) and keeps Django's `IdempotentHint` (a plain
   `bool` in the SDK without `omitempty`); a write passes Django's
-  destructive and idempotent hints as they are; `openWorldHint` follows
-  the tier, C alone reaching people outside the store
-  (`actionAnnotations`). A call goes through `handlers.call` with the
+  destructive hint as it is and its idempotent hint only in tier A (each
+  call of another tier adds a proposal); `openWorldHint` follows the tier,
+  C alone reaching people outside the store (`actionAnnotations`). A call goes through `handlers.call` with the
   action's scope (refused before Django is asked), then:
   - for a read (`readOnlyHint` true), `POST /agent/staff/actions/<name>/read`
     once with the arguments as given (`django.ReadStaffAction`),
@@ -83,9 +83,9 @@ Loads when working on the staff server. It must not import
     text marked `mcptool.Untrusted`, with no state or change record);
   - for a write (`readOnlyHint` false), `POST /agent/staff/actions/<name>`
     once with the arguments as given (`django.RunStaffAction`), answering
-    `ActionOut` (action, state, the change's record id, and the action's
-    output as JSON text marked `mcptool.Untrusted`: the store's data can
-    hold text anyone wrote).
+    `ActionOut` (action, state, the change's record id, and for an applied
+    change the action's output as JSON text marked `mcptool.Untrusted`:
+    the store's data can hold text anyone wrote).
   Django's refusals, its 4xx answers, keep its code and detail
   (`actionErr`) on both routes: `scope_not_granted` (connect again),
   `permission_denied` (the role), `unknown_action` (drops the set the
@@ -96,10 +96,11 @@ Loads when working on the staff server. It must not import
   timeout, a dropped connection, a 5xx, a 200 that cannot be read) is
   `outcome_unknown`: Django commits a change before it writes the answer,
   so the hint says to check the store before calling again, never to
-  retry. For a read, nothing changed, so a lost answer falls through to
+  retry; for a listed tier other than A it says the change may be waiting
+  as a proposal, which reading the item does not show, and names the
+  admin's AI Changes list. For a read, nothing changed, so a lost answer falls through to
   `upstreamErr`'s ordinary `unavailable` error with `retryAfter`. A write
-  run Django did not apply (`state` other than `applied`) is never
-  reported as done.
+  run Django neither applied nor proposed is never reported as done.
   - **What is listed**: `withActions` reads the set before the SDK picks
     the request's server, so `serverCache` keys a server on the set too
     (the catalogue's version and the names). The set is cached per store,
@@ -111,17 +112,53 @@ Loads when working on the staff server. It must not import
     catalogue that cannot be
     read is refused as an unverifiable token is (`refuseActions`: 401
     challenge, 404, 429, else 503).
-  - **Tier A only**: a tier B or C action is a proposal a person confirms
-    (django#987), not built yet, so such an entry is left out and logged,
-    as is one named like one of the server's own tools (`ownToolNames`) or
-    whose schema is not an object or does not resolve.
-  - **Confirmation, when #987 lands**: the server stays stateless and
-    confirms with the multi-round-trip result (`CallToolResult{InputRequests,
-    RequestState}`, SEP-2322), only when the call declares `elicitation`
-    (`req.ClientCapabilities()`); any other client gets the proposal and the
-    admin link. `ServerSession.Elicit` is refused on 2026-07-28 and cannot
-    reach a 2025-11-25 client from a stateless server (decision and
-    sources: gateway#275).
+  - **A tier B or C action waits for a person** (gateway#285, django#987,
+    `proposals.go`): Django runs nothing and answers 202 with a proposal,
+    its expiry and `adminUrl`, where someone on the store's team who holds
+    the action's permission approves or declines it in their own signed-in
+    admin. This server has no route to
+    decide it. Django's answer, not the listed tier, picks the flow. An
+    entry of a tier this server does not know is left out and logged, as is
+    one named like one of the server's own tools (`ownToolNames`) or whose
+    schema is not an object or does not resolve.
+    - **A client that opens links** (`elicitation.url` in the call's
+      `req.ClientCapabilities()`, so protocol 2026-07-28; forms only is not
+      enough) is answered `CallToolResult{InputRequests, RequestState}`
+      (SEP-2322): one URL-mode request to the plain admin page, never signed
+      in for anyone, with a message in the store's language.
+    - **The request state** is the proposal's id, its expiry and an HMAC
+      over them and the store, the person, the action and a digest of the
+      arguments (`stateSigner`), as MCP 2026-07-28 (basic/patterns/mrtr,
+      server requirements) asks of a state that decides what is answered.
+      The key is derived from `SIGNING_KEY_ENCRYPTION_KEY`
+      (`Deps.StateSecret`), which every pod shares. A state replayed or
+      mixed up with another call's reads and runs nothing. It outlives its
+      proposal by a day (`stateOutlivesProposal`), so a change approved in
+      time, or one that lapsed, is answered by Django when the call comes
+      back late; past that it reads and runs nothing.
+    - **The call that comes back** carries a state or input responses (this
+      server never asks for input without a state) and never runs the
+      action again, whatever its tier is by then: it reads
+      `GET /agent/staff/proposals/<id>`. Only `applied` is reported as
+      done. Still waiting after `accept` (which only says the link was
+      opened) is `awaiting_approval`; the request is not sent again, Claude
+      would show it twice with no explanation. Still waiting after
+      `decline` or `cancel` is the ordinary proposal result with the link:
+      a client also answers so when it cannot show the request (a link with
+      an `xn--` host in Claude's chat, a run with nobody there:
+      claude.com/docs/connectors/building/elicitation). Declined in the admin
+      is `proposal_declined`, undecided in time `proposal_expired`. A
+      proposal that cannot be read is named in the hint, so it is not
+      proposed twice; one the store says is not this connection's sends the
+      person to the admin's list (an app connected again is another app).
+    - **Every other client** gets the proposal and the link as the result,
+      with a `note` that nothing has changed yet.
+      `ServerSession.Elicit` is refused on 2026-07-28 and cannot reach a
+      2025-11-25 client from a stateless server (gateway#275).
+    - `proposal_status` reads a proposal by id, in any client, with no scope
+      of its own.
+    - 409 `too_many_proposals` says to decide the waiting changes first.
+      A lost answer to the run stays `outcome_unknown`.
   - Guards: `TestTheStoresActionsAreListedAsTools`,
     `TestACatalogueEntryThisServerCannotServeIsNotListed`,
     `TestAnActionsHintsAreDjangos`, `TestAnActionWithoutAHintIsNotDecoded`,
@@ -136,7 +173,21 @@ Loads when working on the staff server. It must not import
     `TestActionSetsAreCachedPerStoreVersionRoleAndScopes`,
     `TestTheActionSetKeyCountsOnlyScopesTheRoleOpens`,
     `TestASetDroppedWhileReadIsNotKept`,
-    `TestACatalogueThatCannotBeReadIsRefused`.
+    `TestACatalogueThatCannotBeReadIsRefused`,
+    `TestAnActionThatWaitsForAPersonIsListed`,
+    `TestAProposalIsApprovedOnTheAdminPage`,
+    `TestAWaitingProposalNamesWhereItWaits`,
+    `TestAClientThatCannotOpenLinksGetsTheProposal`,
+    `TestAProposalWithoutAPageIsNotReportedAsDone`,
+    `TestTooManyWaitingProposalsSaysWhatToDo`,
+    `TestAProposalThatCannotBeReadIsNamed`,
+    `TestALostAnswerToAProposalPointsAtTheAdminList`,
+    `TestAProposalOfAnotherConnectionIsNotSentToItsStatus`,
+    `TestAForeignRequestStateRunsNothing`,
+    `TestAnExpiredRequestStateNamesItsProposal`,
+    `TestARequestStateHoldsForItsCallAlone`,
+    `TestInputResponsesWithoutAStateRunNothing`,
+    `TestProposalStatusReadsAProposal`.
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,

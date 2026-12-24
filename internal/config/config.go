@@ -89,7 +89,8 @@ type Config struct {
 	// SigningKeyKEK is the AES-256 key that seals each store's UCP
 	// signing key in Redis (ucp.Keys), so neither Redis nor its files
 	// and their backups hold in clear the key that signs a store's order
-	// webhooks. Never logged.
+	// webhooks. The key that authenticates /mcp/admin's request states is
+	// derived from it (adminmcp.Deps.StateSecret). Never logged.
 	SigningKeyKEK []byte
 
 	RedisURL string

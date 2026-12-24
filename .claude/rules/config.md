@@ -20,7 +20,8 @@ Loads when working on the environment configuration. The code wins over this pag
   trailing blanks) or, in production and staging, shorter than
   `minInternalSecretLen`; a `SIGNING_KEY_ENCRYPTION_KEY` (required in
   every ENV, never logged) that is not standard base64 of exactly 32
-  bytes; or, checked once Redis answers (`ucp.Keys.AwaitKEK`), one
+  bytes (it also keys, derived, `/mcp/admin`'s approval request states,
+  `.claude/rules/adminmcp.md`); or, checked once Redis answers (`ucp.Keys.AwaitKEK`), one
   that opens none of the sealed signing keys Redis holds when it holds
   any, which ends the process; `FEED_STALE_TTL` shorter than
   `FEED_FRESH_TTL`; `ORDER_CREATE_ATTEMPTS` (3) above 5 (Django's
