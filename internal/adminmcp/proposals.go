@@ -129,7 +129,16 @@ func (h *handlers) resumeProposal(
 		return nil, ActionOut{Action: p.Action, State: p.State,
 			Change: p.Change}, nil
 	case django.ActionStateProposed:
-		return nil, ActionOut{}, awaitingApproval(req, p)
+		if !acceptedApproval(req) {
+			// The link was declined, or the request cancelled, which a
+			// client also does when it cannot show it: the person may
+			// never have seen it, so it goes back as to a client that
+			// opens none.
+			return nil, ActionOut{Action: p.Action, State: p.State,
+				Change: p.Change, ExpiresAt: p.ExpiresAt,
+				AdminURL: p.AdminURL}, nil
+		}
+		return nil, ActionOut{}, awaitingApproval(p)
 	case django.ActionStateDeclined:
 		return nil, ActionOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeProposalDeclined,
@@ -147,23 +156,23 @@ func (h *handlers) resumeProposal(
 			"in the store's admin", p.State)}
 }
 
-// awaitingApproval answers a call that comes back while the proposal still
-// waits. Accepting the request only says the person opened the link. The
-// link is not asked for again: a client would show the same request twice
-// with no explanation.
-func awaitingApproval(
-	req *mcp.CallToolRequest, p *django.StaffProposal,
-) error {
-	opened := "they did not open the link"
-	if r, ok := req.Params.InputResponses[approvalRequest].(*mcp.ElicitResult); ok &&
-		r.Action == "accept" {
-		opened = "they opened the link but have not approved it yet"
-	}
+// acceptedApproval reports whether the client says the person opened the
+// link: that is all accepting a URL request says.
+func acceptedApproval(req *mcp.CallToolRequest) bool {
+	r, ok := req.Params.InputResponses[approvalRequest].(*mcp.ElicitResult)
+	return ok && r.Action == "accept"
+}
+
+// awaitingApproval answers a person who opened the link while the proposal
+// still waits. The link is not asked for again: a client would show the
+// same request twice with no explanation.
+func awaitingApproval(p *django.StaffProposal) error {
 	return &mcptool.ToolError{Code: mcptool.CodeAwaitingApproval,
-		Hint: fmt.Sprintf("nothing has changed: %s. The change waits for "+
-			"the person at %s until %s. Do not call this again for it; "+
-			"call %s with change %s to see how it ended", opened, p.AdminURL,
-			p.ExpiresAt, proposalStatusTool, p.Change)}
+		Hint: fmt.Sprintf("nothing has changed: they opened the link but "+
+			"have not approved it yet. The change waits for the person at "+
+			"%s until %s. Do not call this again for it; call %s with "+
+			"change %s to see how it ended", p.AdminURL, p.ExpiresAt,
+			proposalStatusTool, p.Change)}
 }
 
 // unreadProposal answers a proposal that could not be read on the way

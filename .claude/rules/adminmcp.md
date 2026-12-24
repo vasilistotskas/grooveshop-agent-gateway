@@ -126,12 +126,17 @@ Loads when working on the staff server. It must not import
       proposal's id as the state.
     - **The call that comes back** carries the state and never runs the
       action again, whatever its tier is by then: it reads
-      `GET /agent/staff/proposals/<id>`. Applied is the only success.
-      Still waiting is `awaiting_approval` (accepting the request only says
-      the link was opened; the request is not sent again, Claude would show
-      it twice with no explanation), else `proposal_declined` or
-      `proposal_expired`. A proposal that cannot be read is named in the
-      hint, so it is not proposed twice.
+      `GET /agent/staff/proposals/<id>`. Only `applied` is reported as
+      done. Still waiting after `accept` (which only says the link was
+      opened) is `awaiting_approval`; the request is not sent again, Claude
+      would show it twice with no explanation. Still waiting after
+      `decline` or `cancel` is the ordinary proposal result with the link:
+      a client also answers so when it cannot show the request (a link with
+      an `xn--` host in Claude's chat, a run with nobody there:
+      claude.com/docs/connectors/building/elicitation). Declined in the admin
+      is `proposal_declined`, undecided in time `proposal_expired`. A
+      proposal that cannot be read is named in the hint, so it is not
+      proposed twice.
     - **The state is not signed.** Django answers a proposal only to the
       person and the app that made it, and the action it names must be the
       tool's, so a changed state reaches nothing `proposal_status` would not

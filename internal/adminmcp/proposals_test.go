@@ -162,19 +162,29 @@ func TestAnActionThatWaitsForAPersonIsListed(t *testing.T) {
 
 // A client that opens links is asked, once, to open the proposal's admin
 // page; the call that comes back reads the proposal and never runs the
-// action again. Only an applied change is reported as done.
+// action again. Only an applied change is reported as done. A link
+// declined or a request cancelled gives the proposal and the link back, as
+// an ordinary result: the person may never have seen it.
 func TestAProposalIsApprovedOnTheAdminPage(t *testing.T) {
+	waiting := &ActionOut{Action: proposalTool, State: "proposed",
+		Change: proposalID, ExpiresAt: "2026-12-24T11:00:00+02:00",
+		AdminURL: proposalURL}
+	applied := &ActionOut{Action: proposalTool, State: "applied",
+		Change: proposalID}
 	for _, tc := range []struct {
 		name, answer, state, code, hint string
+		out                             *ActionOut
 	}{
-		{name: "approved", answer: "accept", state: "applied"},
+		{name: "approved", answer: "accept", state: "applied", out: applied},
+		{name: "approved without opening the link", answer: "cancel",
+			state: "applied", out: applied},
 		{name: "opened and still waiting", answer: "accept",
 			state: "proposed", code: mcptool.CodeAwaitingApproval,
 			hint: "opened the link but have not approved"},
 		{name: "link declined", answer: "decline", state: "proposed",
-			code: mcptool.CodeAwaitingApproval, hint: "did not open the link"},
-		{name: "link dismissed", answer: "cancel", state: "proposed",
-			code: mcptool.CodeAwaitingApproval, hint: "did not open the link"},
+			out: waiting},
+		{name: "request cancelled", answer: "cancel", state: "proposed",
+			out: waiting},
 		{name: "declined in the admin", answer: "accept", state: "declined",
 			code: mcptool.CodeProposalDeclined, hint: "nothing changed"},
 		{name: "expired", answer: "accept", state: "expired",
@@ -186,10 +196,8 @@ func TestAProposalIsApprovedOnTheAdminPage(t *testing.T) {
 
 			res := callPublish(t, session)
 
-			if tc.code == "" {
-				out := structured[ActionOut](t, res)
-				assert.Equal(t, ActionOut{Action: proposalTool,
-					State: "applied", Change: proposalID}, out)
+			if tc.out != nil {
+				assert.Equal(t, *tc.out, structured[ActionOut](t, res))
 			} else {
 				require.True(t, res.IsError)
 				e := toolError(t, res)
