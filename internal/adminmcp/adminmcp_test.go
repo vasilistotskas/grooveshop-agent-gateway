@@ -316,6 +316,7 @@ func TestEveryToolReadsOrWritesADraft(t *testing.T) {
 		"get_block": true, "find_link_targets": true, "find_media": true,
 		"get_brand_guide": true, "search_store": true,
 		"review_summary": true, "check_page": true, "list_versions": true,
+		"proposal_status": true,
 	}
 	addsTools := map[string]bool{
 		"add_section": true, "preview_link": true, "create_page": true,
@@ -627,7 +628,7 @@ func TestAStoreWithoutCustomerAccountsStillServesItsStaff(t *testing.T) {
 
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 28)
+	assert.Len(t, listed.Tools, 29)
 	for _, tool := range listed.Tools {
 		assert.NotEqual(t, "review_summary", tool.Name)
 	}

@@ -219,7 +219,9 @@ func instructions(reviews bool) string {
 		"To build a new page from a design, call create_page with its " +
 		"key and title, then add_section for each part of the design, " +
 		"then check_page, then preview_link. " +
-		"Nothing here publishes; a person publishes in the editor."
+		"Nothing here publishes a page; a person publishes in the " +
+		"editor. A change to what customers see is only proposed, for a " +
+		"person to approve in the store's admin."
 }
 
 // add registers a tool on srv (mcptool.Add) when keep keeps its name.
@@ -247,6 +249,14 @@ func addTools(
 			"and whether the role allows it. Call it first when a tool is " +
 			"refused.",
 	}, h.whoami)
+	add(srv, rec, keep, &mcp.Tool{
+		Name:        proposalStatusTool,
+		Annotations: mcptool.ReadOnly("Proposed change status"),
+		Description: "How a change an action of this connection proposed " +
+			"stands: proposed (still waiting for the person in the " +
+			"store's admin), applied, declined or expired. Only the person " +
+			"decides it. Use it to answer whether a change went through.",
+	}, h.proposalStatus)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_orders",
 		Annotations: mcptool.ReadOnly("List orders"),

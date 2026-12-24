@@ -114,6 +114,12 @@ const (
 	// CodeNoCart: a cart tool that acts on an existing cart was called
 	// before the shopper had one.
 	CodeNoCart = "no_cart"
+	// The states of a store action's proposal on /mcp/admin that did not
+	// change the store: still waiting for a person, declined by them, or
+	// expired undecided.
+	CodeAwaitingApproval = "awaiting_approval"
+	CodeProposalDeclined = "proposal_declined"
+	CodeProposalExpired  = "proposal_expired"
 )
 
 // UnavailableRetryAfter is the wait, in seconds, an unavailable answer
@@ -154,6 +160,7 @@ var gatewayCodes = []string{
 	CodeOutOfStock, CodeOrderPlaced, CodeOrderOutcomeUnknown,
 	CodeOutcomeUnknown,
 	CodePaymentLinkFailed, CodeOutsideSelection, CodeNoCart,
+	CodeAwaitingApproval, CodeProposalDeclined, CodeProposalExpired,
 }
 
 // KeyServer is the log key naming which surface served a call, with one

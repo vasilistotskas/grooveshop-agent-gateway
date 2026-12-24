@@ -455,11 +455,34 @@ func TestDecodeStaffActions(t *testing.T) {
 }
 
 func TestDecodeStaffActionApplied(t *testing.T) {
-	r := decodeFixture[StaffActionResult](t, "staff_action_applied.json")
+	r := decodeFixture[StaffActionRun](t, "staff_action_applied.json")
 
 	assert.Equal(t, ActionStateApplied, r.State)
 	assert.Equal(t, "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c12", r.Change)
 	assert.JSONEq(t, `2`, string(r.Result["lowStockThreshold"]))
+}
+
+func TestDecodeStaffActionProposed(t *testing.T) {
+	r := decodeFixture[StaffActionRun](t, "staff_action_proposed.json")
+
+	assert.Equal(t, ActionStateProposed, r.State)
+	assert.Equal(t, "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c13", r.Change)
+	assert.Equal(t, "2026-12-24T11:00:00+02:00", r.ExpiresAt)
+	assert.Equal(t, "https://api.acme.test/admin/agent/agentchange/"+
+		"019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c13/change/", r.AdminURL)
+	assert.Nil(t, r.Result)
+}
+
+func TestDecodeStaffProposal(t *testing.T) {
+	p := decodeFixture[StaffProposal](t, "staff_proposal.json")
+
+	assert.Equal(t, StaffProposal{
+		Action: "update_published_post", State: ActionStateApplied,
+		Change:    "019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c13",
+		ExpiresAt: "2026-12-24T11:00:00+02:00",
+		AdminURL: "https://api.acme.test/admin/agent/agentchange/" +
+			"019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c13/change/",
+	}, p)
 }
 
 func TestDecodeStaffActionRead(t *testing.T) {

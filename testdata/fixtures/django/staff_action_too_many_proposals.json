@@ -1,0 +1,4 @@
+{
+  "detail": "Too many changes this AI app asked for are waiting for a decision. Decide them in the store admin, or wait for them to expire, then ask again.",
+  "code": "too_many_proposals"
+}

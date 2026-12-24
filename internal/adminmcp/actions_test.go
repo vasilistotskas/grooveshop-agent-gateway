@@ -50,6 +50,7 @@ const (
 	testConnectHost    = "connect.platform.test"
 	issuerMetadataPath = "/.well-known/oauth-authorization-server"
 	actionsPath        = "/api/v1/agent/staff/actions"
+	proposalsPath      = "/api/v1/agent/staff/proposals/"
 	emptyCatalogue     = `{"version":"v0","actions":[]}`
 )
 
@@ -108,10 +109,23 @@ type actionsDjango struct {
 	// catalogueGate, when set, holds every catalogue read until closed.
 	catalogueGate chan struct{}
 
+	// proposalStatus and proposalBody answer every proposal read; 200
+	// when proposalStatus is zero. proposalReads records the paths.
+	proposalStatus int
+	proposalBody   []byte
+
 	mu             sync.Mutex
 	runs           []string
 	runPaths       []string
+	proposalReads  []string
 	catalogueReads atomic.Int32
+}
+
+// read is a copy of the proposal paths Django was asked for.
+func (f *actionsDjango) read() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.proposalReads)
 }
 
 // sent is a copy of the runs Django received and their paths, read
@@ -170,6 +184,15 @@ func (f *actionsDjango) serve(t *testing.T) *django.Client {
 					return
 				}
 				_, _ = w.Write(f.catalogue)
+			case r.Method == http.MethodGet &&
+				strings.HasPrefix(r.URL.Path, proposalsPath):
+				f.mu.Lock()
+				f.proposalReads = append(f.proposalReads, r.URL.Path)
+				f.mu.Unlock()
+				if f.proposalStatus != 0 {
+					w.WriteHeader(f.proposalStatus)
+				}
+				_, _ = w.Write(f.proposalBody)
 			case r.Method == http.MethodPost &&
 				strings.HasPrefix(r.URL.Path, actionsPath+"/"):
 				var body json.RawMessage
@@ -405,7 +428,7 @@ func TestAnActionsScopeNotGrantedIsRefusedFirst(t *testing.T) {
 }
 
 // An entry this server cannot serve is left out: a tier B or C action
-// needs a person's confirmation (django#987), a name one of the server's
+// is of a tier this server does not know, a name one of the server's
 // own tools has would shadow it, and arguments whose schema is not an
 // object are no tool's.
 func TestACatalogueEntryThisServerCannotServeIsNotListed(t *testing.T) {
@@ -418,8 +441,7 @@ func TestACatalogueEntryThisServerCannotServeIsNotListed(t *testing.T) {
 	}
 	cat, err := json.Marshal(map[string]any{"version": "v2",
 		"actions": []any{
-			entry("publish_post", django.ActionTierB, "object"),
-			entry("email_customers", django.ActionTierC, "object"),
+			entry("publish_post", "d", "object"),
 			entry("whoami", django.ActionTierA, "object"),
 			entry("bad_arguments", django.ActionTierA, "array"),
 			entry("tag_product", django.ActionTierA, "object"),
@@ -437,8 +459,7 @@ func TestACatalogueEntryThisServerCannotServeIsNotListed(t *testing.T) {
 	}
 	assert.Equal(t, 1, names["tag_product"])
 	assert.Equal(t, 1, names["whoami"], "the server's own, once")
-	for _, gone := range []string{"publish_post", "email_customers",
-		"bad_arguments"} {
+	for _, gone := range []string{"publish_post", "bad_arguments"} {
 		assert.Zero(t, names[gone], gone)
 	}
 	whoami := toolNamed(t, session, "whoami")
@@ -819,11 +840,12 @@ func TestTheIssuersScopesAreReadOnceAndNeverMadeUp(t *testing.T) {
 	}
 }
 
-// A run the store did not apply at once is never reported as done.
+// A run answered with a state this server does not handle is never
+// reported as done.
 func TestARunTheStoreDidNotApplyIsNotReportedAsDone(t *testing.T) {
 	f := alertLevelDjango(t)
 	f.runBody = []byte(`{"action":"set_alert_level","tier":"a",` +
-		`"state":"proposed","change":"019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c12",` +
+		`"state":"declined","change":"019b1c2e-7a4f-7c3d-9e21-5b8a0d4f6c12",` +
 		`"result":{}}`)
 	session := adminSession(t, f.serve(t))
 
@@ -834,7 +856,7 @@ func TestARunTheStoreDidNotApplyIsNotReportedAsDone(t *testing.T) {
 	require.True(t, res.IsError)
 	e := toolError(t, res)
 	assert.Equal(t, mcptool.CodeUnavailable, e.Code)
-	assert.Contains(t, e.Hint, `"proposed"`)
+	assert.Contains(t, e.Hint, `"declined"`)
 }
 
 // A scope the person's role no longer opens is refused before the store

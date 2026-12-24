@@ -12,8 +12,9 @@
 // Every call needs one. The gateway verifies it against Django's
 // /agent/staff/me and forwards it to /api/v1/agent/staff/* and
 // /api/v1/builder/*, which check the scope, the person's role in the
-// store and their team membership on every call. Nothing here publishes;
-// a person publishes in the editor.
+// store and their team membership on every call. Nothing here publishes a
+// page, which a person does in the editor, and a change to what customers
+// see is only proposed, for a person to approve in the store's admin.
 package adminmcp
 
 import (

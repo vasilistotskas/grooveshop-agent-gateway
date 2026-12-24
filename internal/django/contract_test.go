@@ -59,6 +59,17 @@ type contractCall struct {
 	// name Django's schema.yml gives that shape, so the contract and
 	// schema.yml read alike. Types not named here are inlined.
 	names map[string]string
+	// responses, for a call Django answers in more than one shape,
+	// declares each in place of status and out: the code decodes into
+	// out, whose properties are those of the shapes together.
+	responses []contractResponse
+}
+
+// contractResponse is one success status and the shape Django answers it
+// with; names holds its component name.
+type contractResponse struct {
+	status int
+	out    reflect.Type
 }
 
 // contractParam is a query or header parameter; required means the call
@@ -76,6 +87,25 @@ const (
 	staffAgentAuth = "staffAgentAuth"
 	staffTokenAuth = "staffTokenAuth"
 )
+
+// The two shapes of a store action's run (StaffActionRun), as Django
+// declares them.
+type staffActionApplied struct {
+	Action string                     `json:"action"`
+	Tier   string                     `json:"tier"`
+	State  string                     `json:"state"`
+	Change string                     `json:"change"`
+	Result map[string]json.RawMessage `json:"result"`
+}
+
+type staffActionProposed struct {
+	Action    string `json:"action"`
+	Tier      string `json:"tier"`
+	State     string `json:"state"`
+	Change    string `json:"change"`
+	ExpiresAt string `json:"expiresAt"`
+	AdminURL  string `json:"adminUrl"`
+}
 
 // anyStaffToken marks the reads both staff surfaces make: /mcp/admin with an
 // AI app's OAuth token, the page editor's assistant with its builder session
@@ -271,12 +301,26 @@ var djangoContract = []contractCall{
 	},
 	{
 		fn: "RunStaffAction", method: http.MethodPost,
-		path: "/agent/staff/actions/{name}", status: http.StatusOK,
+		path: "/agent/staff/actions/{name}",
 		auth: []string{staffAgentAuth},
 		body: reflect.TypeFor[StaffActionArgs](),
-		out:  reflect.TypeFor[StaffActionResult](),
+		out:  reflect.TypeFor[StaffActionRun](),
+		responses: []contractResponse{
+			{http.StatusOK, reflect.TypeFor[staffActionApplied]()},
+			{http.StatusAccepted, reflect.TypeFor[staffActionProposed]()},
+		},
 		names: map[string]string{
-			"StaffActionResult": "StaffActionResult",
+			"staffActionApplied":  "StaffActionResult",
+			"staffActionProposed": "StaffActionProposal",
+		},
+	},
+	{
+		fn: "StaffProposal", method: http.MethodGet,
+		path: "/agent/staff/proposals/{id}", status: http.StatusOK,
+		auth: []string{staffAgentAuth},
+		out:  reflect.TypeFor[StaffProposal](),
+		names: map[string]string{
+			"StaffProposal": "StaffProposal",
 		},
 	},
 	{
@@ -823,19 +867,27 @@ func buildContract(t *testing.T) []byte {
 			}
 		}
 
-		resp := map[string]any{}
-		key := "default"
-		if c.status != 0 {
-			key = strconv.Itoa(c.status)
-			resp["description"] = http.StatusText(c.status)
-		} else {
-			resp["description"] = "Django documents no success response; " +
-				"the gateway discards the body"
+		answers := c.responses
+		if answers == nil {
+			answers = []contractResponse{{c.status, c.out}}
 		}
-		if c.out != nil {
-			resp["content"] = jsonContent(g.topLevel(c.out))
+		responses := map[string]any{}
+		for _, a := range answers {
+			resp := map[string]any{}
+			key := "default"
+			if a.status != 0 {
+				key = strconv.Itoa(a.status)
+				resp["description"] = http.StatusText(a.status)
+			} else {
+				resp["description"] = "Django documents no success " +
+					"response; the gateway discards the body"
+			}
+			if a.out != nil {
+				resp["content"] = jsonContent(g.topLevel(a.out))
+			}
+			responses[key] = resp
 		}
-		op["responses"] = map[string]any{key: resp}
+		op["responses"] = responses
 
 		if len(c.auth) > 0 {
 			var security []any
@@ -1158,6 +1210,17 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 		}
 		assert.Equalf(t, want, obs, "Client.%s: registry entry differs "+
 			"from the call in the code", c.fn)
+		if c.responses != nil {
+			var declared []string
+			for _, a := range c.responses {
+				declared = append(declared, jsonNames(a.out)...)
+			}
+			slices.Sort(declared)
+			decoded := jsonNames(c.out)
+			slices.Sort(decoded)
+			assert.Equalf(t, decoded, slices.Compact(declared), "Client.%s: "+
+				"the declared responses differ from what it decodes", c.fn)
+		}
 	}
 	for fn, reason := range outsideOpenAPI {
 		assert.Containsf(t, observed, fn, "outsideOpenAPI: %s", reason)
@@ -1170,6 +1233,16 @@ func TestDjangoContractCoversEveryCall(t *testing.T) {
 			"%s but is not in djangoContract: register it so the "+
 			"consumer contract covers it", fn, obs.method, obs.path)
 	}
+}
+
+// jsonNames are the JSON property names of the struct t.
+func jsonNames(t reflect.Type) []string {
+	var names []string
+	for f := range t.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		names = append(names, name)
+	}
+	return names
 }
 
 // goTypeString renders t as Go source in this package would spell it.

@@ -31,17 +31,16 @@ import (
 // input itself. /mcp/admin offers each listed action as a tool, so a new
 // action needs no gateway release.
 //
-// Only tier A is offered (a draft: nothing a customer sees changes). A
-// tier B or C action becomes a proposal a person confirms (django#987),
-// which this server does not serve yet: such an entry is left out, never
-// listed as a tool whose answer nothing here would handle.
+// A tier A action applies at once (a draft: nothing a customer sees
+// changes). A tier B or C one is only proposed, for a person to approve
+// (proposals.go).
 
 const (
 	actionSetTTL        = 5 * time.Minute
 	maxCachedActionSets = 512
 )
 
-// actionResultNote is said by every write action tool: its result is the
+// actionResultNote is said by every tier A write tool: its result is the
 // store's record, which can hold text anyone wrote.
 var actionResultNote = mcptool.UntrustedNote("The action's result " +
 	"(what it made or changed, as the store recorded it)")
@@ -162,7 +161,7 @@ func (c *actionCache) drop(key string) {
 }
 
 // parse keeps the entries this server can offer, logging each it leaves
-// out: a tier it cannot confirm, a name one of its own tools has, or
+// out: a tier it does not know, a name one of its own tools has, or
 // arguments whose schema does not resolve.
 func (c *actionCache) parse(
 	ctx context.Context, key string, cat *django.StaffActionCatalogue,
@@ -174,8 +173,9 @@ func (c *actionCache) parse(
 		reason := ""
 		var schema *googlejsonschema.Schema
 		switch {
-		case a.Tier != django.ActionTierA:
-			reason = "its tier needs a person's confirmation (django#987)"
+		case a.Tier != django.ActionTierA && a.Tier != django.ActionTierB &&
+			a.Tier != django.ActionTierC:
+			reason = "a tier this server does not know"
 		case own[a.Name]:
 			reason = "one of this server's own tools has its name"
 		default:
@@ -290,14 +290,18 @@ func refuseActions(
 		"store temporarily unavailable")
 }
 
-// ActionOut is a write run's answer: the record of the change and the
-// action's own output, as JSON text marked untrusted: it is the store's
-// data, which can hold text a customer or anyone else wrote.
+// ActionOut is a write run's answer: the record of the change, and either
+// the action's own output (an applied change), as JSON text marked
+// untrusted because it is the store's data, which can hold text a customer
+// or anyone else wrote, or where and until when the person approves it (a
+// proposed one).
 type ActionOut struct {
-	Action string             `json:"action"`
-	State  string             `json:"state"`
-	Change string             `json:"change" jsonschema:"the store's record of this change"`
-	Result *mcptool.Untrusted `json:"result" jsonschema:"what the action made or changed, as JSON text"`
+	Action    string             `json:"action"`
+	State     string             `json:"state" jsonschema:"applied, or proposed: nothing has changed and a person must approve it"`
+	Change    string             `json:"change" jsonschema:"the store's record of this change, the proposal's id while it is proposed"`
+	Result    *mcptool.Untrusted `json:"result,omitempty" jsonschema:"what the action made or changed, as JSON text"`
+	ExpiresAt string             `json:"expiresAt,omitempty" jsonschema:"after this a proposed change can no longer be approved"`
+	AdminURL  string             `json:"adminUrl,omitempty" jsonschema:"where the person approves or declines a proposed change, after signing in to the store's admin"`
 }
 
 // ActionReadOut is a read action's answer: no change record and no
@@ -325,10 +329,14 @@ func addActionTools(
 			}, h.readAction(cache, a))
 			continue
 		}
+		note := actionResultNote
+		if a.Tier != django.ActionTierA {
+			note = actionProposalNote
+		}
 		mcptool.Add(srv, rec, &mcp.Tool{
 			Name:        a.Name,
 			Annotations: actionAnnotations(a),
-			Description: a.Description + actionResultNote,
+			Description: a.Description + note,
 			InputSchema: tool.schema,
 		}, h.runAction(cache, a))
 	}
@@ -392,23 +400,34 @@ func (h *handlers) readAction(
 }
 
 // runAction runs a through Django with the tool call's arguments as they
-// came: Django validates them, and its refusals are passed on.
+// came: Django validates them, and its refusals are passed on. Django's
+// answer, not the listed tier, says whether the change was applied or
+// only proposed. A call that carries a request state comes back from an
+// approval request and runs nothing (resumeProposal).
 func (h *handlers) runAction(
 	cache *actionCache, a django.StaffAction,
 ) mcp.ToolHandlerFor[django.StaffActionArgs, ActionOut] {
 	return func(
-		ctx context.Context, _ *mcp.CallToolRequest, in django.StaffActionArgs,
+		ctx context.Context, req *mcp.CallToolRequest,
+		in django.StaffActionArgs,
 	) (*mcp.CallToolResult, ActionOut, error) {
 		t, lang, staff, err := h.call(ctx, a.Scope)
 		if err != nil {
 			return nil, ActionOut{}, err
+		}
+		if req.Params.RequestState != "" {
+			return h.resumeProposal(ctx, req, t, lang, staff, a)
 		}
 		res, err := h.deps.Django.RunStaffAction(ctx, t.Domain, lang,
 			staff.Bearer, a.Name, in)
 		if err != nil {
 			return nil, ActionOut{}, h.actionErr(ctx, cache, err, false)
 		}
-		if res.State != django.ActionStateApplied {
+		switch res.State {
+		case django.ActionStateApplied:
+		case django.ActionStateProposed:
+			return proposed(req, lang, a, res)
+		default:
 			return nil, ActionOut{}, &mcptool.ToolError{
 				Code: mcptool.CodeUnavailable,
 				Hint: fmt.Sprintf("the store answered %q, which this "+
@@ -502,6 +521,11 @@ func (h *handlers) actionErr(
 			Detail:   "the store refused some of the arguments",
 			Problems: problems,
 			Hint:     "correct the arguments from the problems and try again"}
+	case apiErr.Code == django.CodeTooManyProposals:
+		return refusal("too many changes this app asked for are waiting; " +
+			"nothing was proposed. Ask the person to approve or decline " +
+			"them in the store admin (Settings, AI Changes), then call " +
+			"this again")
 	case errors.Is(err, django.ErrConflict):
 		return refusal("the store reported a conflict; read the current " +
 			"state, then try again")
