@@ -309,9 +309,12 @@ type BoxNowLocker struct {
 // serializer embeds the full account object (email, phone, address) on an
 // anonymous endpoint, and that data must never transit the gateway.
 type Review struct {
-	ID           int64 `json:"id"`
-	Rate         int   `json:"rate"`
-	Translations map[string]struct {
+	ID   int64 `json:"id"`
+	Rate int   `json:"rate"`
+	// IsVerifiedPurchase: the reviewer completed an order holding the
+	// product (Django's one definition of a verified purchase).
+	IsVerifiedPurchase bool `json:"isVerifiedPurchase"`
+	Translations       map[string]struct {
 		Comment string `json:"comment"`
 	} `json:"translations"`
 	CreatedAt string `json:"createdAt"`

@@ -375,10 +375,11 @@ const reviewCommentMax = 600
 // the comment) marked untrusted: the chat reads it into a model that
 // holds cart tools.
 type ReviewOut struct {
-	Reviewer *mcptool.Untrusted `json:"reviewer,omitempty"`
-	Rating   int                `json:"rating"`
-	Comment  *mcptool.Untrusted `json:"comment,omitempty"`
-	Date     string             `json:"date"`
+	Reviewer         *mcptool.Untrusted `json:"reviewer,omitempty"`
+	Rating           int                `json:"rating"`
+	VerifiedPurchase bool               `json:"verifiedPurchase"`
+	Comment          *mcptool.Untrusted `json:"comment,omitempty"`
+	Date             string             `json:"date"`
 }
 
 // reviewSource is the Untrusted source of what a reviewer typed.
@@ -424,6 +425,8 @@ func (h *handlers) getProductReviews(
 		out.Reviews = append(out.Reviews, ReviewOut{
 			Reviewer: mcptool.MarkUntrusted(reviewSource, r.User.FirstName),
 			Rating:   r.Rate,
+			// Only Django's word makes a review verified.
+			VerifiedPurchase: r.IsVerifiedPurchase,
 			Comment: mcptool.MarkUntrusted(reviewSource, truncate(
 				django.Localized(r.Translations, lang).Comment,
 				reviewCommentMax)),

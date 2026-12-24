@@ -360,9 +360,11 @@ func toolset(h *handlers) []tool {
 		onlyWith(reviewsOn, toolOf(&mcp.Tool{
 			Name:        "get_product_reviews",
 			Annotations: mcptool.ReadOnly("Product reviews"),
-			Description: "Customer reviews for a product: overall rating and " +
-				"each review's rating (both 1–10) and recent " +
-				"verified-purchase comments." + mcptool.UntrustedNote(
+			Description: "The store's approved reviews of a product: overall " +
+				"rating, and recent reviews with their rating (both 1–10), " +
+				"comment and verifiedPurchase. Call a review a verified " +
+				"purchase only when its verifiedPurchase is true; nothing " +
+				"says the others come from buyers." + mcptool.UntrustedNote(
 				"Text a customer typed (the reviewer's name, the comment)"),
 		}, h.getProductReviews)),
 

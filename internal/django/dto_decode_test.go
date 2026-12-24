@@ -54,6 +54,7 @@ func TestDecodeProductReviewsPage(t *testing.T) {
 	require.Len(t, page.Results, 1)
 	r := page.Results[0]
 	assert.Equal(t, 5, r.Rate)
+	assert.True(t, r.IsVerifiedPurchase)
 	assert.Equal(t, "Willie", r.User.FirstName)
 	assert.NotEmpty(t, r.Translations["el"].Comment)
 }

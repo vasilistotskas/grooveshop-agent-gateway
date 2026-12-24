@@ -2804,6 +2804,9 @@
           "id": {
             "type": "integer"
           },
+          "isVerifiedPurchase": {
+            "type": "boolean"
+          },
           "rate": {
             "type": "integer"
           },
@@ -2836,6 +2839,7 @@
         "required": [
           "createdAt",
           "id",
+          "isVerifiedPurchase",
           "rate",
           "translations",
           "user"
