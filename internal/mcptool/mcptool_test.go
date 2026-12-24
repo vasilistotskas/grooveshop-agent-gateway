@@ -255,6 +255,31 @@ func TestOutputSchemaDeclaresNoNullableList(t *testing.T) {
 		"%s", raw)
 }
 
+// A client checks a result against the tool list it holds, which may be a
+// release behind: a member it does not know, at any depth, is not an
+// error. What it does know is still checked.
+func TestOutputSchemaAllowsAMemberItDoesNotKnow(t *testing.T) {
+	type row struct {
+		Name string `json:"name"`
+	}
+	type result struct {
+		Rows   []row          `json:"rows"`
+		Byname map[string]row `json:"byName"`
+	}
+	resolved, err := OutputSchema(reflect.TypeFor[result]()).Resolve(nil)
+	require.NoError(t, err)
+	check := func(doc string) error {
+		var v map[string]any
+		require.NoError(t, json.Unmarshal([]byte(doc), &v))
+		return resolved.Validate(v)
+	}
+
+	assert.NoError(t, check(`{"added":1,"rows":[{"name":"a","added":1}],`+
+		`"byName":{"k":{"name":"b","added":1}}}`))
+	require.Error(t, check(`{"rows":[{"name":7}],"byName":{}}`))
+	assert.Error(t, check(`{"rows":[],"byName":{"k":{"name":7}}}`))
+}
+
 // Every Code constant is counted as itself: a code added to the list
 // above gatewayCodes and not to it would be counted as refused.
 func TestEveryGatewayCodeIsCountedAsItself(t *testing.T) {

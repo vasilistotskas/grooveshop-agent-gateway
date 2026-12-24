@@ -409,37 +409,42 @@ func loggedPath(path string) string {
 }
 
 // OutputSchema is a tool's output schema for t, inferred as the SDK would
-// infer it, except that a list is an array and never null: no tool sends
-// null for one, and the SDK checks every result against its schema, so a
-// tool that did would fail there rather than reach an agent.
+// infer it, with two differences. A list is an array and never null: no
+// tool sends null for one, and the SDK checks every result against its
+// schema, so a tool that did would fail there rather than reach an agent.
+// And an object is open: a client checks a result against the tool list it
+// holds, which may predate the pod that answers, so a member added in a
+// release must not fail the call.
 func OutputSchema(t reflect.Type) *jsonschema.Schema {
 	s, err := jsonschema.ForType(t, &jsonschema.ForOptions{})
 	if err != nil {
 		panic("mcptool: output schema for " + t.String() + ": " +
 			err.Error())
 	}
-	listsNeverNull(s)
+	loosen(s)
 	return s
 }
 
-// listsNeverNull makes every list in an inferred schema an array alone.
-// The inference declares a Go slice ["null", "array"], since a nil slice
-// encodes as null; it builds no other nullable array, and uses only the
-// members walked here (OneOf for the schemas mcpsrv composes of two).
-func listsNeverNull(s *jsonschema.Schema) {
+// loosen applies OutputSchema's differences to an inferred schema. The
+// inference declares a Go slice ["null", "array"], since a nil slice
+// encodes as null, and closes a struct with additionalProperties false,
+// which it writes as `not`; it builds neither form for anything else, and
+// uses only the members walked here.
+func loosen(s *jsonschema.Schema) {
 	if s == nil {
 		return
 	}
 	if slices.Equal(s.Types, []string{"null", "array"}) {
 		s.Types, s.Type = nil, "array"
 	}
-	listsNeverNull(s.Items)
-	listsNeverNull(s.AdditionalProperties)
-	for _, p := range s.Properties {
-		listsNeverNull(p)
+	if s.AdditionalProperties != nil && s.AdditionalProperties.Not != nil {
+		s.AdditionalProperties = nil
 	}
-	for _, o := range s.OneOf {
-		listsNeverNull(o)
+	loosen(s.Items)
+	// A map's values.
+	loosen(s.AdditionalProperties)
+	for _, p := range s.Properties {
+		loosen(p)
 	}
 }
 
