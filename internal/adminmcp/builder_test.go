@@ -64,6 +64,9 @@ type builderFake struct {
 	putStatus          int
 	putRespBody        []byte
 	previewResp        []byte
+	// linkStatus, when set, answers the link search as Django does while
+	// the storefront does not.
+	linkStatus int
 }
 
 func newBuilderFake(t *testing.T) *builderFake {
@@ -214,6 +217,12 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/builder/publish/check":
 			_, _ = w.Write(checkFixture)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/link-search":
+			if f.linkStatus != 0 {
+				w.WriteHeader(f.linkStatus)
+				_, _ = w.Write([]byte(`{"detail":"The storefront did not ` +
+					`answer.","code":"storefront_unavailable"}`))
+				return
+			}
 			_, _ = w.Write(linkFixture)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/media":
 			_, _ = w.Write(mediaFixture)
@@ -372,6 +381,25 @@ func TestEveryWriteSendsTheRevisionItWasGiven(t *testing.T) {
 	}
 	assert.Equal(t, len(writes), ifMatches)
 	assert.True(t, sawPreviewRevs)
+}
+
+// A search Django cannot make while the storefront does not answer is not
+// reported as a change that was not saved.
+func TestASearchWithoutTheStorefrontSaysNothingWasDone(t *testing.T) {
+	f := newBuilderFake(t)
+	f.linkStatus = http.StatusServiceUnavailable
+	session := connect(t, stack(f.serve(t), acme()))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "find_link_targets",
+		Arguments: map[string]any{"query": "mug"}})
+
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeUnavailable, e.Code)
+	assert.Equal(t, mcptool.UnavailableRetryAfter, e.RetryAfter)
+	assert.Equal(t, "the store could not get what it needs from its "+
+		"storefront, so this call did nothing; retry shortly", e.Hint)
 }
 
 func TestARevisionConflictIsReportedAndNotRetried(t *testing.T) {
