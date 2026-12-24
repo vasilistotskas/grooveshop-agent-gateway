@@ -27,11 +27,8 @@ import (
 // homePage is the document every new store is seeded with.
 const homePage = "template:home"
 
-// faqPage is the page the app edits, which a person made and released.
-// Not the seeded home page until django#873 ships: it holds the offers and
-// loyalty blocks, whose features are off here, and Django refuses every
-// app write on a draft that holds any such block (feature_disabled), its
-// removal included, because it checks the draft it replaces too.
+// faqPage is the page the app edits, which a person made and released:
+// a page of its own, so the test reads exactly what it wrote.
 const (
 	faqSlug = "realstack-faq"
 	faqPage = "page:" + faqSlug

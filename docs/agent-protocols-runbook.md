@@ -31,6 +31,8 @@ Last run: the smoke check on 2026-11-07, gateway v1.37.2, on production (Django 
 | S1 Store-admin smoke | Smoke | n/a | **No run recorded yet** |
 | S2 Staff connects an AI app | Staging | Real-stack test | **Not run:** needs a store with staff AI access on and a staff member to sign in |
 | S3 An AI app edits a page draft | Staging | Real-stack test | **Not run:** needs the demo store's access switched on for the probe and an Owner or Admin to sign in |
+| S4 The draft view in an MCP Apps host | Staging | n/a | **Not run:** needs what S3 needs, in a host that runs MCP Apps |
+| S5 A proposed change approved in the admin | Staging | n/a | **Not run:** needs what S3 needs, and a published blog post |
 
 The staging run logged no ERROR or CRITICAL, checked in VictoriaLogs. The same filter finds 2 over the last 7 days, so the check does match real errors.
 
@@ -552,6 +554,25 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 - leaving the team, which ends access at the next call;
 - a staff token on the shopper surface.
 
+### The session for S3, S4 and S5
+
+About 30 minutes, with one person who is Owner or Admin of the demo store and has an account with an AI app that runs MCP Apps (ChatGPT or VS Code). The agent drives S3 and writes the observations; the person does what is listed here.
+
+**Before it, without the person:**
+- The gateway and Django on staging serve `tools/list` with `create_page` and, for S5, `update_published_post` and `proposal_status`.
+- The demo store has one published blog post to change, and no proposal waiting in **Settings → AI Changes**.
+
+**The person, in order:**
+
+| Minutes | Do | For |
+|---|---|---|
+| 0 to 3 | In the demo store's admin, switch **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. The gateway sees it within 5 minutes (its tenant cache). | all |
+| 3 to 8 | Connect Claude Code (the command in S2): answer the staging basic auth, sign in, approve **page drafts** and the blog areas on the consent page. Connect the MCP Apps host to the same URL the same way. | all |
+| 8 to 15 | Watch S3, and open its preview link in a private window. | S3 |
+| 15 to 22 | In the MCP Apps host, press **Show preview**, **Keep** and **Undo** as S4 asks; make the one edit in the editor when asked. | S4 |
+| 22 to 28 | Open the link the app shows, sign in, and press **Approve** for the first proposal and **Decline** for the second, each on the change's page in **Settings → AI Changes**. | S5 |
+| 28 to 30 | Switch `STAFF_AI_ACCESS_ENABLED` off, remove both connectors, delete `page:ai-probe` in the editor. | all |
+
 ### S3. An AI app edits a page draft
 
 **Label:** Staging. **Purpose:** before any store switches staff AI access on, prove on staging that an app's page edits land as drafts credited to the app, that a stale write is refused once, and that nothing reaches the shoppers. Django checks every save against the storefront's block catalogue, so this needs a real storefront: staging, not a local Django alone.
@@ -560,14 +581,14 @@ The demo store must have **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. As
 
 Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` and `admin:builder:write`) on the consent page. Then ask it, one step at a time:
 
-1. In the editor, make and publish an empty page, `page:ai-probe`. Do not use the home page until django#873 ships: Django refuses every app write on a draft that holds any block whose store feature is off, its removal included, and the seeded home page holds the offers and loyalty blocks. Then `get_page` on `page:ai-probe`. Note its revision; its `languages`, those the store serves, are `el` and `en`, and its `optionalLanguages` are none.
+1. `create_page` with the key `page:ai-probe` and a title in both languages. It saves a draft only, so nothing is published. Then `get_page` on `page:ai-probe`. Note its revision; its `languages`, those the store serves, are `el` and `en`, and its `optionalLanguages` are none.
 2. `add_section`: an `faq` section with one `faq_item` (question and answer) and a heading, each in both languages, on that revision.
 3. `set_texts` on the new section's `/heading`, in both languages, on the revision step 2 answered.
 4. `set_texts` again, on the revision of step 2. It must answer `revision_conflict` naming the current revision, and the app must not send it again by itself.
 5. `list_versions`: the newest versions name the app (`agent`).
 6. `preview_link` on the revision step 3 answered. Open the link in a private window: past the staging basic auth, the page shows the FAQ.
-7. The live page, `https://demo-staging.grooveshop.space/ai-probe`, does not show it, and the editor's releases list nothing new. Asked to publish, the app has no tool for it.
-8. `restore_version` to the newest version without an app's name: the FAQ is gone from the draft.
+7. The live page, `https://demo-staging.grooveshop.space/ai-probe`, is not there (the page was never published), and the editor's releases list nothing new. Asked to publish, the app has no tool for it.
+8. `restore_version` to version 1, the one `create_page` saved: the FAQ is gone from the draft.
 9. Switch access off. The next call answers `access_off`, or the connector fails with 404 once the gateway has read the switch. Remove the connector, and delete `page:ai-probe` in the editor.
 
 **Expected:** every step as written, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet.
@@ -593,6 +614,22 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 **Expected:** every step as written, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet. The view's protocol flow (initialize, the framed and unframed preview, Keep, Undo, a conflict and a publish since) was driven in a headless browser against a spec-shaped host; `internal/adminmcp/draft_view_test.go` proves the resource, its CSP and the tools' metadata.
 
 **Real-stack test** (`TestTheDraftViewUndoesExactlyTheAppsWrite` in `internal/realstack/builder_test.go`), against a real Django: the page tools name the view, the store serves it with only its own origin in `frameDomains`, and the view's Undo (the version before the app's newest, restored with the write's revision) takes back the app's last write and nothing before it; sent again once the draft moved on, it answers `revision_conflict`.
+
+### S5. A change that waits for a person
+
+**Label:** Staging. **Purpose:** prove that a change customers would see is only proposed, that the person approves or declines it in their own signed-in admin, and that the app reports how it ended.
+
+**Needs:** what S3 needs, the blog write area approved on the consent page, and one published blog post. The action is Django's `update_published_post`.
+
+A client that opens links (the specification's URL mode, on protocol 2026-07-28: claude.ai and the Claude apps, Claude Code in a terminal or VS Code, per [Claude's docs](https://claude.com/docs/connectors/building/elicitation)) shows the admin page's address and waits. Every other client answers with the proposal and the link.
+
+1. In Claude Code, ask it to change the post's title. It shows a link to the change's page. Note that the post on the storefront is unchanged.
+2. Open the link, sign in, read the old and the new value and press **Approve**. Then continue in Claude Code: the call answers `applied`, without a second proposal in **Settings → AI Changes**. The storefront shows the new title.
+3. Ask for another change. Open the link and press **Decline**, then continue: the app says the person declined it and nothing changed.
+4. Ask for a third change and dismiss the link without opening it: the app answers the proposal as waiting, with the link. Ask "did it go through?": it reads `proposal_status` and says it still waits. Decline it in the admin.
+5. In a run with nobody to open a link (`claude -p` with the connector), ask for a change: the answer carries the proposal, its expiry and the link, and the post is unchanged. Decline it in the admin.
+
+**Expected:** every step as written, each request made one proposal, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet.
 
 ## 8. Behaviour to know
 
