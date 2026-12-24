@@ -1,0 +1,47 @@
+[
+  {
+    "provider": "anthropic",
+    "baseUrl": "https://api.anthropic.com/v1/",
+    "model": "",
+    "reasoningEffort": "",
+    "keyEnv": "PLAN_EVAL_ANTHROPIC_KEY",
+    "inputUsdPerMTok": 0,
+    "outputUsdPerMTok": 0
+  },
+  {
+    "provider": "gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "model": "",
+    "reasoningEffort": "",
+    "keyEnv": "PLAN_EVAL_GEMINI_KEY",
+    "inputUsdPerMTok": 0,
+    "outputUsdPerMTok": 0
+  },
+  {
+    "provider": "openai",
+    "baseUrl": "https://api.openai.com/v1/",
+    "model": "",
+    "reasoningEffort": "",
+    "keyEnv": "PLAN_EVAL_OPENAI_KEY",
+    "inputUsdPerMTok": 0,
+    "outputUsdPerMTok": 0
+  },
+  {
+    "provider": "mistral",
+    "baseUrl": "https://api.mistral.ai/v1/",
+    "model": "",
+    "reasoningEffort": "",
+    "keyEnv": "PLAN_EVAL_MISTRAL_KEY",
+    "inputUsdPerMTok": 0,
+    "outputUsdPerMTok": 0
+  },
+  {
+    "provider": "groq",
+    "baseUrl": "https://api.groq.com/openai/v1/",
+    "model": "",
+    "reasoningEffort": "",
+    "keyEnv": "PLAN_EVAL_GROQ_KEY",
+    "inputUsdPerMTok": 0,
+    "outputUsdPerMTok": 0
+  }
+]

@@ -237,6 +237,56 @@ type Config struct {
 	BuilderReferencePlanMaxFieldChars  int
 }
 
+// LoadPlan reads only what the builder assistant's plan mode is bounded
+// by, for a tool that runs it outside the gateway (cmd/plan-eval): the
+// same variables and defaults as Load.
+func LoadPlan() (Config, error) {
+	var cfg Config
+	if err := cfg.loadPlan(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// loadPlan reads the plan mode's caps and the assistant's turn timeout.
+func (cfg *Config) loadPlan() error {
+	var err error
+	if cfg.BuilderAssistantTurnTimeout, err = positiveOr("BUILDER_ASSISTANT_TURN_TIMEOUT", 2*time.Minute, time.ParseDuration); err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		key string
+		def int
+		to  *int
+	}{
+		{"BUILDER_REFERENCE_MAX_IMAGES", 3, &cfg.BuilderReferenceMaxImages},
+		{"BUILDER_REFERENCE_MAX_IMAGE_BYTES", 3 << 20, &cfg.BuilderReferenceMaxImageBytes},
+		{"BUILDER_REFERENCE_MAX_IMAGE_EDGE", 1540, &cfg.BuilderReferenceMaxImageEdge},
+		{"BUILDER_REFERENCE_JPEG_QUALITY", 85, &cfg.BuilderReferenceJPEGQuality},
+		{"BUILDER_REFERENCE_MAX_HTML_BYTES", 512 << 10, &cfg.BuilderReferenceMaxHTMLBytes},
+		{"BUILDER_REFERENCE_MAX_OUTLINE_CHARS", 12000, &cfg.BuilderReferenceMaxOutlineChars},
+		{"BUILDER_REFERENCE_MAX_BODY_BYTES", 17 << 20, &cfg.BuilderReferenceMaxBodyBytes},
+		{"BUILDER_REFERENCE_MAX_CONCURRENT", 1, &cfg.BuilderReferenceMaxConcurrent},
+		{"BUILDER_REFERENCE_BUILD_MAX_ITERATIONS", 40, &cfg.BuilderReferenceBuildMaxIterations},
+		{"BUILDER_REFERENCE_PLAN_MAX_TOKENS", 8192, &cfg.BuilderReferencePlanMaxTokens},
+		{"BUILDER_REFERENCE_PLAN_MAX_ITEMS", 12, &cfg.BuilderReferencePlanMaxItems},
+		{"BUILDER_REFERENCE_PLAN_MAX_FIELD_CHARS", 500, &cfg.BuilderReferencePlanMaxFieldChars},
+	} {
+		if *c.to, err = positiveOr(c.key, c.def, strconv.Atoi); err != nil {
+			return err
+		}
+	}
+	if cfg.BuilderReferenceBuildTurnTimeout, err = positiveOr("BUILDER_REFERENCE_BUILD_TURN_TIMEOUT", 5*time.Minute, time.ParseDuration); err != nil {
+		return err
+	}
+	if cfg.BuilderReferenceJPEGQuality > 100 {
+		return fmt.Errorf(
+			"config: BUILDER_REFERENCE_JPEG_QUALITY must be at most 100 (got %d)",
+			cfg.BuilderReferenceJPEGQuality)
+	}
+	return nil
+}
+
 // Load reads the environment and fails fast on missing or malformed
 // values so a misconfigured pod crashes at startup instead of serving
 // errors.
@@ -349,9 +399,6 @@ func Load() (Config, error) {
 	if cfg.BuilderAssistantMaxTokens, err = positiveOr("BUILDER_ASSISTANT_MAX_TOKENS", 4096, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	if cfg.BuilderAssistantTurnTimeout, err = positiveOr("BUILDER_ASSISTANT_TURN_TIMEOUT", 2*time.Minute, time.ParseDuration); err != nil {
-		return Config{}, err
-	}
 	if cfg.BuilderAssistantMaxBodyBytes, err = positiveOr("BUILDER_ASSISTANT_MAX_BODY_BYTES", 1<<20, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
@@ -364,35 +411,8 @@ func Load() (Config, error) {
 	if cfg.BuilderAssistantStaffTurnsPerDay, err = positiveOr("BUILDER_ASSISTANT_STAFF_TURNS_PER_DAY", 100, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	for _, c := range []struct {
-		key string
-		def int
-		to  *int
-	}{
-		{"BUILDER_REFERENCE_MAX_IMAGES", 3, &cfg.BuilderReferenceMaxImages},
-		{"BUILDER_REFERENCE_MAX_IMAGE_BYTES", 3 << 20, &cfg.BuilderReferenceMaxImageBytes},
-		{"BUILDER_REFERENCE_MAX_IMAGE_EDGE", 1540, &cfg.BuilderReferenceMaxImageEdge},
-		{"BUILDER_REFERENCE_JPEG_QUALITY", 85, &cfg.BuilderReferenceJPEGQuality},
-		{"BUILDER_REFERENCE_MAX_HTML_BYTES", 512 << 10, &cfg.BuilderReferenceMaxHTMLBytes},
-		{"BUILDER_REFERENCE_MAX_OUTLINE_CHARS", 12000, &cfg.BuilderReferenceMaxOutlineChars},
-		{"BUILDER_REFERENCE_MAX_BODY_BYTES", 17 << 20, &cfg.BuilderReferenceMaxBodyBytes},
-		{"BUILDER_REFERENCE_MAX_CONCURRENT", 1, &cfg.BuilderReferenceMaxConcurrent},
-		{"BUILDER_REFERENCE_BUILD_MAX_ITERATIONS", 40, &cfg.BuilderReferenceBuildMaxIterations},
-		{"BUILDER_REFERENCE_PLAN_MAX_TOKENS", 8192, &cfg.BuilderReferencePlanMaxTokens},
-		{"BUILDER_REFERENCE_PLAN_MAX_ITEMS", 12, &cfg.BuilderReferencePlanMaxItems},
-		{"BUILDER_REFERENCE_PLAN_MAX_FIELD_CHARS", 500, &cfg.BuilderReferencePlanMaxFieldChars},
-	} {
-		if *c.to, err = positiveOr(c.key, c.def, strconv.Atoi); err != nil {
-			return Config{}, err
-		}
-	}
-	if cfg.BuilderReferenceBuildTurnTimeout, err = positiveOr("BUILDER_REFERENCE_BUILD_TURN_TIMEOUT", 5*time.Minute, time.ParseDuration); err != nil {
+	if err = cfg.loadPlan(); err != nil {
 		return Config{}, err
-	}
-	if cfg.BuilderReferenceJPEGQuality > 100 {
-		return Config{}, fmt.Errorf(
-			"config: BUILDER_REFERENCE_JPEG_QUALITY must be at most 100 (got %d)",
-			cfg.BuilderReferenceJPEGQuality)
 	}
 	if cfg.FeedFreshTTL, err = positiveOr("FEED_FRESH_TTL", 6*time.Hour, time.ParseDuration); err != nil {
 		return Config{}, err

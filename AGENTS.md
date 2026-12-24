@@ -103,6 +103,7 @@ detail is in the rule that loads with its files.
 
 ```text
 cmd/gateway    cmd/ucp-sign                  wiring and serve; sign as a platform
+cmd/plan-eval → planeval → builderassistant  the plan mode's quality set
 internal/server                              mux assembly, /internal/* routes
 chat → mcpsrv, modelloop    builderassistant → adminmcp, modelloop    acp    feeds    the surfaces
 ucp    modelloop → ai                        UCP; the AI surfaces' model loop
@@ -124,6 +125,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/modelloop` | The model loop the AI surfaces share: streamed completions through `internal/ai`, the model's tool calls through a surface's in-process MCP server (`Bridge`), one streamed call with no loop (`Once`, the editor's plan mode), a provider failure's reading (`Describe`) and the usage report (`Reporter`) | `chat-sse-contract.md` |
 | `internal/chat` | `/chat`, the storefront's chatbot (SSE) | `chat-sse-contract.md` |
 | `internal/builderassistant` | `/builder/assistant`, the page editor's AI assistant (SSE) | `builder-assistant-sse.md`, `adminmcp.md` |
+| `cmd/plan-eval`, `internal/planeval` | The quality set of the assistant's plan mode, run by hand against real providers | `builder-assistant-sse.md` |
 | `internal/acp` | `/acp/*` | `acp.md`, `checkout.md` |
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
 | `internal/httpsig` | RFC 9421 message signatures with RFC 9530 `Content-Digest` | `ucp.md` |

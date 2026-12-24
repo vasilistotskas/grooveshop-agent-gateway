@@ -304,6 +304,9 @@ type planCall struct {
 	maxTokens   int
 	timeout     time.Duration
 	log         *slog.Logger
+	// repaired: the first answer failed the checks and the repair was
+	// asked.
+	repaired bool
 }
 
 // run answers the checked plan. Its model calls are logged by size only.
@@ -330,6 +333,7 @@ func (c *planCall) run(ctx context.Context) (pagePlan, ai.Usage, error) {
 	}
 	c.log.InfoContext(ctx, "builder assistant plan repaired",
 		slog.Int("problems", len(problems)))
+	c.repaired = true
 
 	// The repair is text only: the images are not sent again, the problems
 	// are about the plan's shape.
@@ -430,6 +434,24 @@ func (s *Service) runPlan(
 	// time twice.
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.BuilderAssistantTurnTimeout)
 	defer cancel()
+	call := s.newPlanCall(t, turn, req, ref, lim)
+	sse.event("tool", toolEvent{Name: proposePlan, Status: toolRunning})
+	plan, usage, err := call.run(ctx)
+	if err != nil {
+		sse.event("tool", toolEvent{Name: proposePlan, Status: toolError})
+		return usage, err
+	}
+	plan.TextsAreMine = req.References.TextsAreMine
+	sse.event("tool", toolEvent{Name: proposePlan, Status: toolDone})
+	sse.event("plan", plan)
+	return usage, nil
+}
+
+// newPlanCall is the model call of a plan of req's prepared reference.
+func (s *Service) newPlanCall(
+	t *tenant.Tenant, turn *adminmcp.EditorTurn, req assistantRequest,
+	ref reference, lim planLimits,
+) *planCall {
 	mine := req.References.TextsAreMine
 	parts := []openai.ChatCompletionContentPartUnionParam{
 		openai.TextContentPart(referenceText(req.Message, ref, mine))}
@@ -443,7 +465,7 @@ func (s *Service) runPlan(
 		textOnly += "\nThe images are not attached again: correct the " +
 			"plan's problems from what you read in them.\n"
 	}
-	call := &planCall{
+	return &planCall{
 		client: s.ai, profile: t.AIProfile,
 		system:    planSystemPrompt(t, turn, req.Locale, lim),
 		first:     openai.UserMessage(parts),
@@ -454,14 +476,4 @@ func (s *Service) runPlan(
 		timeout:   s.cfg.BuilderAssistantTurnTimeout,
 		log:       s.log,
 	}
-	sse.event("tool", toolEvent{Name: proposePlan, Status: toolRunning})
-	plan, usage, err := call.run(ctx)
-	if err != nil {
-		sse.event("tool", toolEvent{Name: proposePlan, Status: toolError})
-		return usage, err
-	}
-	plan.TextsAreMine = mine
-	sse.event("tool", toolEvent{Name: proposePlan, Status: toolDone})
-	sse.event("plan", plan)
-	return usage, nil
 }

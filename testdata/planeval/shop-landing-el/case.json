@@ -1,0 +1,20 @@
+{
+  "description": "A made-up coffee shop landing page with one part no block can show (a calculator).",
+  "store": "Καφεκοπτείο Δοκιμή",
+  "domain": "demo.example",
+  "documentKey": "page:offers",
+  "catalogue": "default",
+  "locale": "el",
+  "message": "Φτιάξε αυτή τη σελίδα.",
+  "images": [],
+  "html": "page.html",
+  "textsAreMine": true,
+  "expected": {
+    "sections": [
+      {"type": "hero_banner", "texts": ["Νέα συλλογή", "Καφές φρεσκοκαβουρδισμένος κάθε εβδομάδα", "Διάλεξε το χαρμάνι σου και τον λαμβάνεις σε δύο ημέρες."]},
+      {"type": "features_grid", "texts": ["Γιατί από εμάς", "Καβούρδισμα της εβδομάδας", "Άλεσμα όπως θέλεις", "Δωρεάν μεταφορικά"]},
+      {"type": "faq", "texts": ["Συχνές ερωτήσεις", "Πότε καβουρδίζετε;", "Μπορώ να αλλάξω το άλεσμα;"]},
+      {"type": "newsletter_signup", "texts": ["Μάθε πρώτος τα νέα χαρμάνια", "Ένα email τον μήνα, χωρίς διαφημίσεις.", "Εγγραφή"]}
+    ]
+  }
+}

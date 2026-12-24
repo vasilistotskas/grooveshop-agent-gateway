@@ -343,6 +343,22 @@ what the page can hold), the ordinary cap for every other.
 - **Budget and quota**: the same checks as any turn, one quota turn, and
   the usage of both calls (the repair too) is reported as feature `builder`.
   Plan mode reads no brand guide: it writes no store text.
+- **The quality set** (`cmd/plan-eval`, `internal/planeval`, gateway#273),
+  run by hand, never in CI: each case goes through `RunPlan`, the same
+  preparation, prompt, checks and repair as a turn, on each provider of the
+  providers file (`cmd/plan-eval/providers.example.json`; a key is read from
+  the variable it names, and a provider without a key or a model is reported
+  as not measured). A case is a folder with `case.json`, the images and HTML
+  it names and, when known, the expected sections and texts; only made-up
+  ones are committed (`testdata/planeval`), and the results' plans, which
+  hold a reference's texts, stay out of the repository. Every case goes to
+  every provider with a key, and a run that could make more than
+  `-max-calls` model calls is refused before the first. A failed call keeps
+  what the provider answered. It reports, per provider, passed
+  first, repaired, refused and errors, the section sequence's match
+  (edit distance), the texts recorded in a section of their type, tokens and
+  cost; unmatched parts are listed for a person to judge. Run it again on
+  every change to the prompt, the plan's schema or a default model.
 - **`plan` event**: `{textsAreMine, sections, unmatched}`, `textsAreMine`
   the request's, set by the gateway. The person edits it in the editor and
   confirms it into a `change` turn's `plan`. A turn that carries the plan

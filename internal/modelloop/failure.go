@@ -32,6 +32,9 @@ type Failure struct {
 	// code when that is a number); 0 when it is not a provider error or
 	// named none.
 	Status int
+	// Answer is what the provider answered with: the response's body, or
+	// the stream's error event; "" when it is not a provider error.
+	Answer string
 	// Attrs are what the turn's error line carries: the error, and what
 	// the provider answered. The request a provider error carries is
 	// there as its method, URL and headers, credentials redacted, and as
@@ -70,6 +73,7 @@ func Describe(err error) Failure {
 	}
 	f.Provider = true
 	f.Status = perr.status
+	f.Answer = perr.answer()
 	f.Attrs = append(f.Attrs, slog.String("upstream_response",
 		text.Ellipsize(perr.body, 2048)))
 	if perr.status != 0 {
@@ -140,6 +144,14 @@ func providerErrorOf(err error) (providerError, bool) {
 			true
 	}
 	return providerError{}, false
+}
+
+// answer is the body without a response dump's status line and headers.
+func (m providerError) answer() string {
+	if _, body, found := strings.Cut(m.body, "\r\n\r\n"); found {
+		return body
+	}
+	return m.body
 }
 
 // retryAfter is how long the model provider asked to wait, in whole
