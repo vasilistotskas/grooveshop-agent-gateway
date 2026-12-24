@@ -53,7 +53,7 @@ func Report(m Measurement) string {
 		if expected > 0 {
 			texts = percent(float64(placed) / float64(expected))
 		}
-		total := "-"
+		total := "unknown"
 		if priced {
 			total = fmt.Sprintf("%.4f", cost)
 		}
@@ -63,12 +63,14 @@ func Report(m Measurement) string {
 			count[StatusRefused], count[StatusError], sectionScore, texts,
 			in, out, total)
 	}
-	for _, p := range slices.Sorted(maps.Keys(m.NotMeasured)) {
-		fmt.Fprintf(&b, "\n%s: not measured (%s).\n", p, m.NotMeasured[p])
+	for _, u := range m.NotMeasured {
+		fmt.Fprintf(&b, "\n%s: not measured (%s).\n",
+			strings.TrimSpace(u.Provider+" "+u.Model), u.Why)
 	}
 
-	b.WriteString("\n## Cases\n\n| Case | Provider | Result | Sections | " +
-		"Texts placed |\n|---|---|---|---|---|\n")
+	b.WriteString("\n## Cases\n\nAn error's reason is in results.json." +
+		"\n\n| Case | Provider | Model | Result | Sections | Texts placed " +
+		"|\n|---|---|---|---|---|---|\n")
 	results := slices.Clone(m.Results)
 	slices.SortStableFunc(results, func(a, c Result) int {
 		return cmp.Compare(a.Case, c.Case)
@@ -80,8 +82,8 @@ func Report(m Measurement) string {
 			texts = fmt.Sprintf("%d of %d", r.Score.TextsPlaced,
 				r.Score.TextsExpected)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.Case, r.Provider,
-			r.Status, sections, texts)
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", r.Case,
+			r.Provider, r.Model, r.Status, sections, texts)
 	}
 
 	b.WriteString("\n## Left unmatched\n\nJudge whether each is honest: " +
@@ -90,7 +92,7 @@ func Report(m Measurement) string {
 		if r.Plan == nil || len(r.Plan.Unmatched) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "\n%s, %s:\n", r.Case, r.Provider)
+		fmt.Fprintf(&b, "\n%s, %s %s:\n", r.Case, r.Provider, r.Model)
 		for _, u := range r.Plan.Unmatched {
 			fmt.Fprintf(&b, "- %s: %s\n", u.What, u.Why)
 		}

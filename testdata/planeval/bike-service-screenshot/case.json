@@ -1,0 +1,19 @@
+{
+  "description": "A screenshot of a made-up bike workshop page, so a run sends an image.",
+  "store": "Test Bike Workshop",
+  "domain": "demo.example",
+  "documentKey": "page:service",
+  "catalogue": "default",
+  "locale": "en",
+  "message": "Build this page.",
+  "images": ["desktop.png"],
+  "html": "",
+  "textsAreMine": true,
+  "expected": {
+    "sections": [
+      {"type": "hero_banner", "texts": ["Spring service", "Your bike, ready in two days", "Book a slot online and drop it off on your way to work."]},
+      {"type": "features_grid", "texts": ["What we check", "Brakes", "Gears", "Wheels"]},
+      {"type": "cta_banner", "texts": ["Not sure what it needs?", "Bring it in and we will look together."]}
+    ]
+  }
+}

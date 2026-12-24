@@ -1,8 +1,12 @@
 package planeval
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/adminmcp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/builderassistant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
@@ -52,7 +57,8 @@ func catalogueDir(t *testing.T, types ...string) string {
 func TestTheCommittedCasesCanBePlanned(t *testing.T) {
 	cases, err := LoadCases(committedCases)
 	require.NoError(t, err)
-	require.Len(t, cases, 2)
+	require.Len(t, cases, 3)
+	screenshots := 0
 	for _, c := range cases {
 		require.NotNil(t, c.Expected, c.Name)
 		var types []string
@@ -62,7 +68,16 @@ func TestTheCommittedCasesCanBePlanned(t *testing.T) {
 		}
 		in, err := c.planCase(catalogueDir(t, types...))
 		require.NoError(t, err)
-		assert.NotEmpty(t, in.HTML, c.Name)
+		if in.HTML == "" {
+			// A screenshot's texts are read by eye; it must fit the caps.
+			screenshots++
+			require.Len(t, in.Images, 1, c.Name)
+			size, err := png.DecodeConfig(bytes.NewReader(in.Images[0].Data))
+			require.NoError(t, err, c.Name)
+			edge := planConfig(t).BuilderReferenceMaxImageEdge
+			assert.LessOrEqual(t, max(size.Width, size.Height), edge, c.Name)
+			continue
+		}
 		page := strings.Join(strings.Fields(in.HTML), " ")
 		for _, s := range c.Expected.Sections {
 			for _, text := range s.Texts {
@@ -70,6 +85,7 @@ func TestTheCommittedCasesCanBePlanned(t *testing.T) {
 			}
 		}
 	}
+	assert.Equal(t, 1, screenshots, "a run must send an image")
 }
 
 // A case whose answer its page cannot hold is refused before any provider
@@ -119,11 +135,20 @@ func TestTextsArePlacedInTheirSectionsType(t *testing.T) {
 }
 
 // model is a provider answering each call with the next of answers, each a
-// plan as propose_page_plan's arguments, and a 500 once they run out.
+// plan as propose_page_plan's arguments. Once they run out it refuses with
+// refusal (a 500 with no body when nil).
 type model struct {
 	mu      sync.Mutex
 	answers []string
 	bodies  []string
+	refusal *refusal
+	// noUsage: the stream ends without the usage chunk.
+	noUsage bool
+}
+
+type refusal struct {
+	status int
+	body   string
 }
 
 func (m *model) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -137,6 +162,12 @@ func (m *model) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp := &http.Response{StatusCode: http.StatusInternalServerError,
 		Request: r, Header: http.Header{}, Body: http.NoBody}
 	if len(m.answers) == 0 {
+		if m.refusal != nil {
+			resp.StatusCode = m.refusal.status
+			resp.Header.Set("Content-Type", "application/json")
+			resp.Header.Set("Openai-Organization", "org-in-a-header")
+			resp.Body = io.NopCloser(strings.NewReader(m.refusal.body))
+		}
 		return resp, nil
 	}
 	args, err := json.Marshal(m.answers[0])
@@ -155,8 +186,10 @@ func (m *model) RoundTrip(r *http.Request) (*http.Response, error) {
 		`"name":"propose_page_plan","arguments":`+string(args)+
 		`}}]},"finish_reason":null}]`, "")
 	chunk(`[{"index":0,"delta":{},"finish_reason":"tool_calls"}]`, "")
-	chunk(`[]`, `,"usage":{"prompt_tokens":1000000,`+
-		`"completion_tokens":100000,"total_tokens":1100000}`)
+	if !m.noUsage {
+		chunk(`[]`, `,"usage":{"prompt_tokens":1000000,`+
+			`"completion_tokens":100000,"total_tokens":1100000}`)
+	}
 	b.WriteString("data: [DONE]\n\n")
 	resp.StatusCode = http.StatusOK
 	resp.Header.Set("Content-Type", "text/event-stream")
@@ -171,10 +204,9 @@ const goodPlan = `{"sections":[{"type":"hero_banner","intent":"Opens the page.",
 const badPlan = `{"sections":[{"type":"video_wall","intent":"x",` +
 	`"textsSeen":[],"layoutNotes":""}],"unmatched":[]}`
 
-// Each case goes through the plan mode: the gateway's checks, its repair,
-// the scores and the cost. A provider without a key or a model is not
-// measured, and a case no plan came of scores nothing.
-func TestARunMeasuresEachProvider(t *testing.T) {
+// oneCase writes and loads a case of an HTML page showing a hero.
+func oneCase(t *testing.T) []Case {
+	t.Helper()
 	dir := t.TempDir()
 	at := filepath.Join(dir, "one")
 	require.NoError(t, os.MkdirAll(at, 0o750))
@@ -186,7 +218,35 @@ func TestARunMeasuresEachProvider(t *testing.T) {
 			`{"type":"hero_banner","texts":["Hello"]}]}}`), 0o600))
 	cases, err := LoadCases(dir)
 	require.NoError(t, err)
+	return cases
+}
 
+const providerBase = "https://api.example.com/v1/"
+
+func keys(name string) string {
+	return map[string]string{"KEY": "sk-test-key"}[name]
+}
+
+// runOn measures cases on providers, each answered by m.
+func runOn(
+	t *testing.T, ctx context.Context, m *model, providers []Provider,
+	cases []Case, maxCalls int,
+) (Measurement, error) {
+	t.Helper()
+	client := ai.New(true, option.WithHTTPClient(&http.Client{Transport: m}))
+	return Run(ctx, planConfig(t), client, providers, cases,
+		catalogueDir(t, "hero_banner"), maxCalls, keys,
+		slog.New(slog.DiscardHandler))
+}
+
+var priced = Provider{Provider: "openai", BaseURL: providerBase, Model: "m",
+	KeyEnv: "KEY", InputUSDPerMTok: 2, OutputUSDPerMTok: 10}
+
+// Each case goes through the plan mode: the gateway's checks, its repair,
+// the scores and the cost. A provider without a key or a model is not
+// measured, and a case no plan came of scores nothing.
+func TestARunMeasuresEachProvider(t *testing.T) {
+	cases := oneCase(t)
 	for _, tc := range []struct {
 		name    string
 		answers []string
@@ -208,27 +268,19 @@ func TestARunMeasuresEachProvider(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &model{answers: tc.answers}
-			const base = "https://api.example.com/v1/"
-			client := ai.New(true,
-				option.WithHTTPClient(&http.Client{Transport: m}))
 			providers := []Provider{
-				{Provider: "openai", BaseURL: base, Model: "m",
-					KeyEnv: "KEY", InputUSDPerMTok: 2, OutputUSDPerMTok: 10},
-				{Provider: "gemini", BaseURL: base, Model: "m",
+				priced,
+				{Provider: "gemini", BaseURL: providerBase, Model: "m",
 					KeyEnv: "NO_KEY"},
-				{Provider: "groq", BaseURL: base, KeyEnv: "KEY"},
-			}
-			getenv := func(name string) string {
-				return map[string]string{"KEY": "sk-test"}[name]
+				{Provider: "groq", BaseURL: providerBase, KeyEnv: "KEY"},
 			}
 
-			got, err := Run(t.Context(), planConfig(t), client,
-				providers, cases, catalogueDir(t, "hero_banner"), getenv,
-				slog.New(slog.DiscardHandler))
+			got, err := runOn(t, t.Context(), m, providers, cases, 2)
 
 			require.NoError(t, err)
-			assert.Equal(t, map[string]string{
-				"gemini": `no key in "NO_KEY"`, "groq": "no model named"},
+			assert.Equal(t, []Unmeasured{
+				{Provider: "gemini", Model: "m", Why: `no key in "NO_KEY"`},
+				{Provider: "groq", Why: "no model named"}},
 				got.NotMeasured)
 			require.Len(t, got.Results, 1)
 			r := got.Results[0]
@@ -236,18 +288,161 @@ func TestARunMeasuresEachProvider(t *testing.T) {
 			assert.Equal(t, &tc.score, r.Score)
 			assert.Len(t, m.bodies, tc.calls)
 			assert.Contains(t, m.bodies[0], "hero_banner: Shows hero_banner.")
+			report := Report(got)
 			if tc.status != StatusError {
 				n := float64(tc.calls)
 				require.NotNil(t, r.CostUSD)
 				assert.InDelta(t, n*3, *r.CostUSD, 1e-9)
 				assert.Equal(t, int64(tc.calls)*1000000, r.InputTokens)
+			} else {
+				assert.Nil(t, r.CostUSD)
+				assert.Contains(t, report, "| unknown |")
 			}
-			report := Report(got)
-			assert.Contains(t, report, "gemini: not measured (no key")
-			assert.NotContains(t, report, "sk-test")
+			assert.Contains(t, report, "gemini m: not measured (no key")
+			assert.NotContains(t, report, "sk-test-key")
 			if r.Plan != nil {
 				assert.Contains(t, report, "- A calculator: No block computes.")
 			}
 		})
 	}
+}
+
+// A call that failed keeps what the provider answered, not the gateway's
+// reading of it (a 400 to a request with images reads as unreadable
+// images), without its headers, and never the key.
+func TestAFailureKeepsTheProvidersOwnReason(t *testing.T) {
+	dir := t.TempDir()
+	at := filepath.Join(dir, "shot")
+	require.NoError(t, os.MkdirAll(at, 0o750))
+	var picture bytes.Buffer
+	require.NoError(t, png.Encode(&picture, image.NewGray(image.Rect(0, 0, 8, 8))))
+	require.NoError(t, os.WriteFile(filepath.Join(at, "s.png"),
+		picture.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(at, caseFile), []byte(
+		`{"documentKey":"page:x","catalogue":"default","locale":"en",`+
+			`"images":["s.png"]}`), 0o600))
+	cases, err := LoadCases(dir)
+	require.NoError(t, err)
+	m := &model{refusal: &refusal{status: http.StatusBadRequest,
+		body: `{"error":{"message":"image_url must be a string, sk-test-key"}}`}}
+
+	got, err := runOn(t, t.Context(), m, []Provider{priced}, cases, 2)
+
+	require.NoError(t, err)
+	require.Len(t, got.Results, 1)
+	r := got.Results[0]
+	assert.Equal(t, StatusError, r.Status)
+	assert.Equal(t, `the provider answered 400: {"error":{"message":`+
+		`"image_url must be a string, [redacted]"}}`, r.Error)
+	assert.Nil(t, r.CostUSD)
+}
+
+// A provider that reports no usage has an unknown cost, never none.
+func TestACallWithoutUsageHasAnUnknownCost(t *testing.T) {
+	m := &model{answers: []string{goodPlan}, noUsage: true}
+
+	got, err := runOn(t, t.Context(), m, []Provider{priced}, oneCase(t), 2)
+
+	require.NoError(t, err)
+	require.Len(t, got.Results, 1)
+	assert.Equal(t, StatusPassed, got.Results[0].Status)
+	assert.Nil(t, got.Results[0].CostUSD)
+}
+
+// A run that could make more calls than allowed is refused before the
+// first: each case can cost a plan and its repair on each model.
+func TestARunPastItsCeilingOfCallsCallsNothing(t *testing.T) {
+	m := &model{answers: []string{goodPlan, goodPlan}}
+	other := priced
+	other.Model = "n"
+
+	_, err := runOn(t, t.Context(), m, []Provider{priced, other},
+		oneCase(t), 3)
+
+	require.ErrorContains(t, err, "can make 4 model calls, more than the 3")
+	assert.Empty(t, m.bodies)
+}
+
+// Two models of one provider are told apart everywhere in the report.
+func TestTheReportTellsTwoModelsApart(t *testing.T) {
+	m := &model{answers: []string{goodPlan, goodPlan}}
+	other := priced
+	other.Model = "n"
+	none, unnamed := priced, priced
+	none.Model, none.KeyEnv = "o", "NO_KEY"
+	unnamed.Model, unnamed.KeyEnv = "p", "NO_KEY"
+
+	got, err := runOn(t, t.Context(), m,
+		[]Provider{priced, other, none, unnamed}, oneCase(t), 4)
+
+	require.NoError(t, err)
+	report := Report(got)
+	for _, line := range []string{
+		"| one | openai | m | passed |", "| one | openai | n | passed |",
+		"one, openai m:", "one, openai n:",
+		"openai o: not measured", "openai p: not measured",
+	} {
+		assert.Contains(t, report, line)
+	}
+}
+
+// interrupted cancels the run while the call is out, as Ctrl-C does.
+type interrupted struct{ cancel context.CancelFunc }
+
+func (i interrupted) RoundTrip(r *http.Request) (*http.Response, error) {
+	i.cancel()
+	return nil, r.Context().Err()
+}
+
+// An interrupted run answers its context's error, and the call cut short is
+// not counted against the provider.
+func TestAnInterruptedRunIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := ai.New(true, option.WithHTTPClient(
+		&http.Client{Transport: interrupted{cancel}}))
+
+	got, err := Run(ctx, planConfig(t), client, []Provider{priced},
+		oneCase(t), catalogueDir(t, "hero_banner"), 2, keys,
+		slog.New(slog.DiscardHandler))
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, got.Results)
+}
+
+// A key pasted where a variable's name belongs is refused without being
+// repeated, and an unknown member of a case is refused.
+func TestAMistakenFileIsRefused(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "providers.json")
+	require.NoError(t, os.WriteFile(file, []byte(
+		`[{"provider":"openai","keyEnv":"sk-pasted-here"}]`), 0o600))
+
+	_, err := LoadProviders(file)
+
+	require.ErrorContains(t, err, "must be the name of an environment variable")
+	assert.NotContains(t, err.Error(), "sk-pasted-here")
+
+	dir := t.TempDir()
+	at := filepath.Join(dir, "typo")
+	require.NoError(t, os.MkdirAll(at, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(at, caseFile), []byte(
+		`{"documentKey":"page:x","catalogue":"default","locale":"en",`+
+			`"html":"p.html","expect":{}}`), 0o600))
+
+	_, err = LoadCases(dir)
+
+	require.ErrorContains(t, err, `unknown field "expect"`)
+}
+
+// A case's page can hold only the sections placed for it: a header's block
+// is none of a page's.
+func TestAPageCanHoldOnlyItsOwnSections(t *testing.T) {
+	catalogue := []byte(`{"blocks":[{"type":"hero_banner","kinds":["section"]},` +
+		`{"type":"header_menu","kinds":["section"],"groups":["header"]}]}`)
+
+	types, err := adminmcp.SectionTypesIn(catalogue, "page:x")
+
+	require.NoError(t, err)
+	require.Len(t, types, 1)
+	assert.Equal(t, "hero_banner", types[0].Type)
 }

@@ -5,6 +5,10 @@
 //
 //	plan-eval run -cases DIR -catalogues DIR -providers providers.json -out DIR
 //
+// Every case under -cases is sent to every provider that has a key, so a
+// real store's page in a case goes to each of them. -max-calls bounds the
+// model calls of a run.
+//
 // -catalogues is a folder of block catalogue files, such as the Django
 // repository's src/builder/catalogues. The plan mode's caps are the
 // gateway's (BUILDER_REFERENCE_*, BUILDER_ASSISTANT_TURN_TIMEOUT).
@@ -47,7 +51,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("plan-eval run", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	casesDirs := flags.String("cases", "",
-		"folders of cases, comma separated")
+		"folders of cases, comma separated; each case goes to every "+
+			"provider that has a key")
+	maxCalls := flags.Int("max-calls", 40,
+		"refuse a run that could make more model calls than this")
 	providersFile := flags.String("providers", "", "providers (JSON)")
 	catalogues := flags.String("catalogues", "", "folder of block catalogues")
 	out := flags.String("out", "", "folder to write to")
@@ -76,7 +83,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	m, runErr := planeval.Run(ctx, cfg, ai.New(false), providers, cases,
-		*catalogues, os.Getenv, log)
+		*catalogues, *maxCalls, os.Getenv, log)
 	// A run cut short still writes what it paid for.
 	return errors.Join(runErr, write(*out, m))
 }
