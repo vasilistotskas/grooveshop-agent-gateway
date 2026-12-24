@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -445,4 +447,62 @@ func TestAPageCanHoldOnlyItsOwnSections(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, types, 1)
 	assert.Equal(t, "hero_banner", types[0].Type)
+}
+
+// A round trip makes a case per screen from a published page: its sections
+// and texts as the answer, its screenshot cut to the plan mode's caps.
+func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.URL.String())
+			_, _ = io.WriteString(w, `{"release":3,"page":{"key":"template:home",`+
+				`"order":["a","b"],"sections":{`+
+				`"b":{"type":"rich_text@1","settings":{"content":`+
+				`"<p>One &amp; two.</p><ul><li><b>Three</b></li></ul>"}},`+
+				`"a":{"type":"hero_banner@3","settings":{"heading":"Hi",`+
+				`"prompt":{"title":"Ask"}},"blockOrder":["c"],"blocks":{`+
+				`"c":{"type":"rich_text@1","settings":{"heading":"Child"}}}}}}}`)
+		}))
+	t.Cleanup(srv.Close)
+	catalogues := catalogueDir(t, "hero_banner", "rich_text")
+	out := t.TempDir()
+	// 100 by 500: taller than two tiles of 200 hold, so scaled to 400.
+	capture := func(_ context.Context, _, _, file string) error {
+		f, err := os.Create(file)
+		require.NoError(t, err)
+		defer func() { _ = f.Close() }()
+		return png.Encode(f, image.NewRGBA(image.Rect(0, 0, 100, 500)))
+	}
+
+	err := Fetch(t.Context(), srv.Client(), capture, []Target{{
+		Name: "home", URL: "https://shop.example/", API: srv.URL + "/api/v1",
+		PageKey: "home", Locale: "el", Catalogue: "default"}},
+		catalogues, out, ImageCaps{MaxImages: 2, MaxEdge: 200, JPEGQuality: 85})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/api/v1/builder/published/home?locale=el"}, asked)
+	cases, err := LoadCases(out)
+	require.NoError(t, err)
+	require.Len(t, cases, 2)
+	c := cases[0]
+	assert.Equal(t, "home-desktop", c.Name)
+	assert.Equal(t, "template:home", c.DocumentKey)
+	assert.Equal(t, "shop.example", c.Domain)
+	assert.Equal(t, &Expected{Sections: []ExpectedSection{
+		{Type: "hero_banner", Texts: []string{"Hi", "Ask", "Child"}},
+		{Type: "rich_text", Texts: []string{"One & two.", "Three"}},
+	}}, c.Expected)
+	assert.Equal(t, []string{"page-1.jpg", "page-2.jpg"}, c.Images)
+	var heights []int
+	for _, name := range c.Images {
+		f, err := os.Open(filepath.Join(out, c.Name, name))
+		require.NoError(t, err)
+		img, err := jpeg.DecodeConfig(f)
+		require.NoError(t, f.Close())
+		require.NoError(t, err)
+		assert.Equal(t, 80, img.Width)
+		heights = append(heights, img.Height)
+	}
+	assert.Equal(t, []int{200, 200}, heights)
 }

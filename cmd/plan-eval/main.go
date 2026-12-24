@@ -3,6 +3,7 @@
 // it calls real providers with real keys, which it reads from the
 // environment variables the providers file names.
 //
+//	plan-eval fetch -targets targets.json -catalogues DIR -out DIR
 //	plan-eval run -cases DIR -catalogues DIR -providers providers.json -out DIR
 //
 // Every case under -cases is sent to every provider that has a key, so a
@@ -22,17 +23,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ai"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/planeval"
 )
 
-const usage = "usage: plan-eval run [flags]; run -h lists them"
+const usage = "usage: plan-eval fetch|run [flags]; -h after either lists them"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -45,9 +48,19 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stderr io.Writer) error {
-	if len(args) == 0 || args[0] != "run" {
+	if len(args) == 0 {
 		return errors.New(usage)
 	}
+	switch args[0] {
+	case "run":
+		return measure(ctx, args[1:], stderr)
+	case "fetch":
+		return fetch(ctx, args[1:], stderr)
+	}
+	return errors.New(usage)
+}
+
+func measure(ctx context.Context, args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("plan-eval run", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	casesDirs := flags.String("cases", "",
@@ -58,7 +71,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	providersFile := flags.String("providers", "", "providers (JSON)")
 	catalogues := flags.String("catalogues", "", "folder of block catalogues")
 	out := flags.String("out", "", "folder to write to")
-	if err := parse(flags, args[1:], "cases", "providers", "catalogues", "out"); err != nil {
+	if err := parse(flags, args, "cases", "providers", "catalogues", "out"); err != nil {
 		return err
 	}
 	cfg, err := config.LoadPlan()
@@ -86,6 +99,38 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		*catalogues, *maxCalls, os.Getenv, log)
 	// A run cut short still writes what it paid for.
 	return errors.Join(runErr, write(*out, m))
+}
+
+func fetch(ctx context.Context, args []string, stderr io.Writer) error {
+	flags := flag.NewFlagSet("plan-eval fetch", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	targets := flags.String("targets", "", "published pages (JSON)")
+	catalogues := flags.String("catalogues", "", "folder of block catalogues")
+	out := flags.String("out", "", "folder to write to")
+	playwright := flags.String("playwright", "playwright",
+		"the Playwright CLI command")
+	storage := flags.String("load-storage", "",
+		"saved browser state for the screenshots")
+	wait := flags.Duration("wait", 3*time.Second,
+		"wait before each screenshot")
+	if err := parse(flags, args, "targets", "catalogues", "out"); err != nil {
+		return err
+	}
+	cfg, err := config.LoadPlan()
+	if err != nil {
+		return err
+	}
+	list, err := planeval.LoadTargets(*targets)
+	if err != nil {
+		return err
+	}
+	return planeval.Fetch(ctx,
+		&http.Client{Timeout: cfg.BuilderAssistantTurnTimeout},
+		planeval.Playwright(*playwright, *storage, *wait), list,
+		*catalogues, *out, planeval.ImageCaps{
+			MaxImages:   cfg.BuilderReferenceMaxImages,
+			MaxEdge:     cfg.BuilderReferenceMaxImageEdge,
+			JPEGQuality: cfg.BuilderReferenceJPEGQuality})
 }
 
 // parse parses args and refuses a missing required flag.
