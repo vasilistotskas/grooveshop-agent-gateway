@@ -75,11 +75,20 @@ with tenant_context(Tenant.objects.get(schema_name="demostore")):
 		}},
 	}))
 	faq := added["node"].(map[string]any)["id"].(string)
+	order := func(page map[string]any) []any {
+		var ids []any
+		for _, section := range page["sections"].([]any) {
+			ids = append(ids, section.(map[string]any)["id"])
+		}
+		return ids
+	}
 	moved := structured(t, call(t, s, "move_section", map[string]any{
 		"page": contactPage, "revision": revisionOf(t, added),
 		"id": id, "to": 1,
 	}))
-	assert.Greater(t, revisionOf(t, moved), start)
+	page = getPage(t, s, contactPage)
+	assert.Greater(t, revisionOf(t, page), revisionOf(t, added))
+	assert.Equal(t, []any{faq, id}, order(page))
 	moved = structured(t, call(t, s, "move_section", map[string]any{
 		"page": contactPage, "revision": revisionOf(t, moved),
 		"id": id, "to": 0,
@@ -87,9 +96,5 @@ with tenant_context(Tenant.objects.get(schema_name="demostore")):
 
 	page = getPage(t, s, contactPage)
 	assert.Equal(t, revisionOf(t, moved), revisionOf(t, page))
-	var order []any
-	for _, section := range page["sections"].([]any) {
-		order = append(order, section.(map[string]any)["id"])
-	}
-	assert.Equal(t, []any{id, faq}, order)
+	assert.Equal(t, []any{id, faq}, order(page))
 }
