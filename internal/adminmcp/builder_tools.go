@@ -380,7 +380,7 @@ type BlockGroup struct {
 
 type ListBlocksIn struct {
 	Page  string `json:"page" jsonschema:"document key: page:<slug>, template:<name>, group:<name> or theme"`
-	Group string `json:"group,omitempty" jsonschema:"the name of one of groups (without the @), to list the blocks it holds instead of the page's sections"`
+	Group string `json:"group,omitempty" jsonschema:"the name of one of groups, with or without its @, to list the blocks it holds instead of the page's sections"`
 }
 
 type ListBlocksOut struct {
@@ -457,7 +457,8 @@ func (h *handlers) listBlocks(
 	// every block that goes inside them.
 	var start []string
 	if in.Group != "" {
-		members, ok := cat.groups[in.Group]
+		// children.allowed shows a group as "@<name>", so either is asked for.
+		members, ok := cat.groups[strings.TrimPrefix(in.Group, groupPrefix)]
 		if !ok {
 			return nil, ListBlocksOut{}, unknownGroupErr(cat, in.Group)
 		}

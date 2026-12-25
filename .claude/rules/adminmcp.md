@@ -307,8 +307,9 @@ Loads when working on the staff server. It must not import
   - **`list_blocks` gives sections first**: the sections the page may
     hold and what goes in them (fixed parts included), a group only by its
     name in `children.allowed` and in `groups` (name, count, purpose), and
-    a group's own blocks when called with `group`. So its answer does not
-    grow with the elements. An unknown group is refused `unknown_group`,
+    a group's own blocks when called with `group` (`element`, or `@element`
+    as `children.allowed` shows it). So its answer does not grow with the
+    elements. An unknown group is refused `unknown_group`,
     naming those there are. Guard:
     `TestListBlocksGivesSectionsFirstAndAGroupWhenAsked`.
   - **Static parts** (gateway#249): a block whose catalogue entry has

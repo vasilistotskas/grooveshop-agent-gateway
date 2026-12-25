@@ -195,6 +195,10 @@ func TestListBlocksGivesSectionsFirstAndAGroupWhenAsked(t *testing.T) {
 	assert.NotContains(t, elements, "free_section")
 	assert.NotContains(t, elements, "hero_banner")
 
+	assert.Equal(t, second, callOK(t, session, "list_blocks",
+		map[string]any{"page": "page:x", "group": "@element"}),
+		"the name as children.allowed shows it")
+
 	size := func(out map[string]any) int {
 		raw, err := json.Marshal(out)
 		require.NoError(t, err)
