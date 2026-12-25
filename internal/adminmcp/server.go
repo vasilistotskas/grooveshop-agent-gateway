@@ -742,7 +742,9 @@ func (h *handlers) upstreamErr(
 
 // invalidDocumentHint is what to do about a document Django refused. A
 // page's anchor is Django's rule alone, so what to do instead is said here,
-// where its refusal arrives, and no tool checks it first.
+// where its refusal arrives, and no tool checks it first. An app cannot put
+// right a draft already stored with it hidden or twice: Django keeps the draft
+// an app is about to replace as a version, and refuses that one first.
 func invalidDocumentHint(problems []django.BuilderProblem) string {
 	hint := "fix the problems from their paths and try again"
 	if slices.ContainsFunc(problems, func(p django.BuilderProblem) bool {
@@ -754,9 +756,11 @@ func invalidDocumentHint(problems []django.BuilderProblem) string {
 			"section its detail names, which the page holds exactly once " +
 			"and shown: do not remove, hide or add it again, move it with " +
 			"move_section or change the sections around it, and tell the " +
-			"person why. Before any other change: when get_page shows " +
-			"none, add it with add_section; when it shows it disabled, " +
-			"show it with update_section"
+			"person why. When get_page shows none, add it with " +
+			"add_section before any other change; when it shows it " +
+			"disabled or twice, every change here is refused until a " +
+			"person shows it or removes the second one in the editor: " +
+			"tell them, and do not try again"
 	}
 	return hint
 }

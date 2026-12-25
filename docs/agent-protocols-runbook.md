@@ -32,7 +32,7 @@ Last run: the smoke check on 2026-11-07, gateway v1.37.2, on production (Django 
 | S2 Staff connects an AI app | Staging | Real-stack test | **Not run:** needs a store with staff AI access on and a staff member to sign in |
 | S3 An AI app edits a page draft | Staging | Real-stack test | **Not run:** needs the demo store's access switched on for the probe and an Owner or Admin to sign in |
 | S4 The draft view in an MCP Apps host | Staging | n/a | **Not run:** needs what S3 needs, in a host that runs MCP Apps |
-| S5 A proposed change approved in the admin | Staging | n/a | **Not run:** needs what S3 needs, a published blog post and django#1039 |
+| S5 A proposed change approved in the admin | Staging | n/a | **Not run:** needs what S3 needs and a published blog post |
 
 The staging run logged no ERROR or CRITICAL, checked in VictoriaLogs. The same filter finds 2 over the last 7 days, so the check does match real errors.
 
@@ -561,7 +561,7 @@ About 35 minutes, with one person who is Owner or Admin of the demo store and ha
 **10 minutes before it, the person:** in the demo store's admin, switch **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on. A gateway pod may hold the store's old settings for up to about two cache periods of 5 minutes (`.claude/rules/mcp-tools.md`), and answers 404 until then.
 
 **Before it, without the person:**
-- The gateway and Django on staging serve `tools/list` with `create_page` and `proposal_status`. S5 also needs `update_published_post`, which Django does not serve yet (django#1039; v3.338.2 does not have it): without it the session runs S3 and S4, and S5 waits.
+- The gateway and Django on staging serve `tools/list` with `create_page`, `proposal_status` and, for S5, `update_published_post`.
 - The demo store has one published blog post to change, and no proposal waiting in **Settings → AI Changes**.
 
 **The person, in order:**
@@ -619,7 +619,7 @@ Connect Claude Code as in S2 and approve **page drafts** (`admin:builder:read` a
 
 **Label:** Staging. **Purpose:** prove that a change customers would see is only proposed, that the person approves or declines it in their own signed-in admin, and that the app reports how it ended.
 
-**Needs:** what S3 needs, the blog's read and write areas approved on the consent page (`list_posts` and `get_post` find the post's id), and one published blog post. The action is Django's `update_published_post`, which waits for django#1039: run S5 on staging before the Django release that holds it reaches production.
+**Needs:** what S3 needs, the blog's read and write areas approved on the consent page (`list_posts` and `get_post` find the post's id), and one published blog post. The action is Django's `update_published_post`.
 
 A client that opens links (the specification's URL mode, on protocol 2026-07-28: claude.ai and the Claude apps, Claude Code in a terminal or VS Code, per [Claude's docs](https://claude.com/docs/connectors/building/elicitation)) shows the admin page's address and waits. Every other client answers with the proposal and the link.
 
