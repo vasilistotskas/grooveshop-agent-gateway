@@ -371,7 +371,10 @@ func addTools(
 			"document, with each one's purpose (what it looks like and " +
 			"when to use it: choose by it), child rules, limits, " +
 			"translatable pointers, reference kinds and preset names. A " +
-			"type with anchorOf is the working part of the pages it names.",
+			"type with anchorOf is the working part of the pages it names. " +
+			"Choose a section first. An entry @name in children.allowed " +
+			"stands for every block of the group of that name (groups): " +
+			"for what no section does, call again with group to list them.",
 	}, h.listBlocks)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_block",

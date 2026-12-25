@@ -60,6 +60,13 @@ func TestSystemPrompt(t *testing.T) {
 		"asked; never hide it, remove it or add another. When a plan names "+
 		"its type, use the one on the page.")
 
+	// A page is made of sections; single blocks are for what none of them
+	// does (storefront#891).
+	assert.Contains(t, p, "- Choose a section that does what the person asks "+
+		"first (list_blocks). Only for what no section does, build it from "+
+		"single blocks: when list_blocks names groups, call it again with "+
+		"group")
+
 	p = promptFor(t, "hero_1", adminmcp.EditorIdeas, "en", nil)
 	assert.Contains(t, p, `selected "hero_1" (a hero_banner block)`)
 	assert.Contains(t, p, "offer_ideas")

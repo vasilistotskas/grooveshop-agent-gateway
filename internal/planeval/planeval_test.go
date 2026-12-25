@@ -452,6 +452,22 @@ func TestAPageCanHoldOnlyItsOwnSections(t *testing.T) {
 	assert.Equal(t, "hero_banner", types[0].Type)
 }
 
+// A rich text whose shape the catalogue names is read as rich text.
+func TestARichTextIsKnownByASharedShape(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "default.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"blocks":[{"type":"rich_text",`+
+		`"translatable":["/content","/heading"],"schema":{"type":"object",`+
+		`"properties":{"content":{"$ref":"#/$defs/s1"},"heading":{"type":"string"}}}}],`+
+		`"$defs":{"s1":{"type":"string","contentMediaType":"text/html"}},`+
+		`"childGroups":{}}`), 0o600))
+
+	blocks, err := catalogueTexts(path)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"/content": true, "/heading": false},
+		blocks["rich_text"].rich)
+}
+
 // A round trip makes a case per screen from a published page: its sections
 // and texts as the answer, its screenshot cut to the plan mode's caps.
 func TestFetchMakesCasesOfAPublishedPage(t *testing.T) {

@@ -263,7 +263,13 @@ Loads when working on the staff server. It must not import
   - **Catalogue and schema check**: block definitions and limits come from
     Django `GET /builder/catalogue` (cached in memory per schema for 5 min,
     dropped on `unknown_block_type` / `unknown_block_version` /
-    `block_version_outdated`). Settings are validated against the block's or
+    `block_version_outdated`). The stores of one design hold one parsed
+    catalogue (`designCatalogue`, gateway#320), found by a digest of the
+    whole content, never by the storefront's `hash`, which is the same for
+    a store Django left blocks out for; limits and languages stay each
+    store's (`parsedCatalogue`). Guards:
+    `TestStoresOfOneDesignShareOneCatalogue`,
+    `TestStoresReadAtOnceShareOneCatalogue`. Settings are validated against the block's or
     theme's JSON Schema before any PUT (`TestSettingsAreCheckedAgainstTheBlockSchemaFirst`),
     every generated child included, and an overlay language's text is checked
     under that language (`/texts/<pointer>/<language>`). `add_section` takes
@@ -272,9 +278,34 @@ Loads when working on the staff server. It must not import
     refuses an entry past its list's limit (`too_many_blocks`), and
     `blocks` longer than it: a block's own `maxBlocks` and the catalogue's
     `maxBlocksPerNode`, whichever is lower, or `maxSectionsPerDocument` at
-    the top (`childLimit`). The
+    the top (`childLimit`); and a block that would nest deeper than the
+    store's `maxDepth`, or than the `maxDepth` of a block it goes in
+    (`levelsBelow`, problem `max_depth_exceeded` at `/parent`). The
     shared catalogue fetch outlives a caller that gives up but ends at the
     shutdown cut (`httpmw.UntilShutdown`).
+  - **The short form** (storefront#891, `builder_short_form.go`): a
+    catalogue may write a shape many settings share once, under `$defs`
+    (`{"$ref": "#/$defs/<name>"}` in a block's schema), and a list of
+    block types once, under `childGroups` (`@<name>` in
+    `children.allowed`). `readBlocks` writes both out, so settings are
+    checked against, and `get_block` shows, the whole schema, and
+    `Children.Allowed` is the whole list. A name that stands for nothing, a
+    `$ref` in any other place and one key without the other break the
+    catalogue, as in Django (`builder/short_form.py`), with one difference:
+    a group's member that is not among the blocks is one Django left out
+    for this store, so it is neither listed nor allowed. A catalogue with
+    neither key is the long form, read until the storefront's release with
+    the short one is live in production and staging. Guards:
+    `TestTheShortFormWrittenOutIsTheLongOne`,
+    `TestANameThatStandsForNothingBreaksTheCatalogue`,
+    `TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced`.
+  - **`list_blocks` gives sections first**: the sections the page may
+    hold and what goes in them (fixed parts included), a group only by its
+    name in `children.allowed` and in `groups` (name, count, purpose), and
+    a group's own blocks when called with `group`. So its answer does not
+    grow with the elements. An unknown group is refused `unknown_group`,
+    naming those there are. Guard:
+    `TestListBlocksGivesSectionsFirstAndAGroupWhenAsked`.
   - **Static parts** (gateway#249): a block whose catalogue entry has
     `static` (`slot: blockType`, `catalogueBlock.Static`) holds one child
     of that type per slot, under a derived id (`staticPartID`:

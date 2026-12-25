@@ -3,6 +3,7 @@ package adminmcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +26,11 @@ const (
 )
 
 type catalogueChildren struct {
+	// Allowed are the block types that may go inside, a group's written
+	// out; Written is the list as the catalogue writes it, a group by its
+	// name ("@element").
 	Allowed  []string `json:"allowed"`
+	Written  []string `json:"-"`
 	MaxDepth *int     `json:"maxDepth,omitempty"`
 }
 
@@ -103,17 +108,30 @@ type catalogueDocumentKind struct {
 	ActionShades *catalogueActionShades `json:"actionShades,omitempty"`
 }
 
-type parsedCatalogue struct {
+// designCatalogue is the storefront's catalogue parsed, less the blocks
+// Django left out for the features a store has off. Stores that are sent the
+// same one share it, with the schemas compiled from it.
+type designCatalogue struct {
+	// digest is of all that was parsed. The storefront's own hash would not
+	// tell two stores apart: it is the same whatever Django left out.
+	digest        [sha256.Size]byte
 	hash          string
 	blocks        []catalogueBlock
 	byType        map[string]*catalogueBlock
+	groups        map[string][]string
 	documentKinds map[string]*catalogueDocumentKind
 	templates     []string
-	limits        django.BuilderCatalogueLimits
-	languages     django.BuilderCatalogueLanguages
 
 	schemaMu sync.Mutex
 	schemas  map[string]*jsonschema.Schema
+}
+
+// parsedCatalogue is one store's catalogue: its design's, and the limits and
+// languages of its own.
+type parsedCatalogue struct {
+	*designCatalogue
+	limits    django.BuilderCatalogueLimits
+	languages django.BuilderCatalogueLanguages
 }
 
 // requiredLanguages are the languages every text is written in: the base,
@@ -141,44 +159,74 @@ func (p *parsedCatalogue) optionalLanguages() []string {
 	return out
 }
 
-func parseCatalogue(raw *django.BuilderCatalogue) (*parsedCatalogue, error) {
+// parseCatalogue is raw parsed. known answers the design's catalogue
+// already parsed from the same content, or nil.
+func parseCatalogue(
+	raw *django.BuilderCatalogue,
+	known func(digest [sha256.Size]byte) *designCatalogue,
+) (*parsedCatalogue, error) {
 	if raw.Languages.Base == "" {
 		return nil, errors.New("adminmcp: catalogue is missing languages.base")
 	}
 	if len(raw.Languages.Served) == 0 {
 		return nil, errors.New("adminmcp: catalogue is missing languages.served")
 	}
-	p := &parsedCatalogue{
-		hash:          raw.Catalogue.Hash,
-		blocks:        make([]catalogueBlock, 0, len(raw.Catalogue.Blocks)),
-		byType:        make(map[string]*catalogueBlock, len(raw.Catalogue.Blocks)),
+	content, err := json.Marshal(raw.Catalogue)
+	if err != nil {
+		return nil, fmt.Errorf("adminmcp: catalogue: %w", err)
+	}
+	digest := sha256.Sum256(content)
+	design := known(digest)
+	if design == nil {
+		if design, err = parseDesign(&raw.Catalogue); err != nil {
+			return nil, fmt.Errorf("adminmcp: %w", err)
+		}
+		design.digest = digest
+	}
+	return &parsedCatalogue{
+		designCatalogue: design,
+		limits:          raw.Limits,
+		languages:       raw.Languages,
+	}, nil
+}
+
+func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
+	blocks, groups, err := readBlocks(c)
+	if err != nil {
+		return nil, err
+	}
+	d := &designCatalogue{
+		hash:          c.Hash,
+		blocks:        blocks,
+		byType:        make(map[string]*catalogueBlock, len(blocks)),
+		groups:        groups,
 		documentKinds: map[string]*catalogueDocumentKind{},
-		templates:     raw.Catalogue.Templates,
-		limits:        raw.Limits,
-		languages:     raw.Languages,
+		templates:     c.Templates,
 		schemas:       map[string]*jsonschema.Schema{},
 	}
-	for _, bRaw := range raw.Catalogue.Blocks {
-		var b catalogueBlock
-		if err := json.Unmarshal(bRaw, &b); err != nil {
-			return nil, fmt.Errorf("adminmcp: decode catalogue block: %w", err)
-		}
-		p.blocks = append(p.blocks, b)
+	for i := range d.blocks {
+		d.byType[d.blocks[i].Type] = &d.blocks[i]
 	}
-	for i := range p.blocks {
-		p.byType[p.blocks[i].Type] = &p.blocks[i]
-	}
-	if len(raw.Catalogue.DocumentKinds) > 0 {
-		if err := json.Unmarshal(raw.Catalogue.DocumentKinds, &p.documentKinds); err != nil {
-			return nil, fmt.Errorf("adminmcp: decode catalogue documentKinds: %w", err)
+	if len(c.DocumentKinds) > 0 {
+		if err := json.Unmarshal(c.DocumentKinds, &d.documentKinds); err != nil {
+			return nil, fmt.Errorf("decode catalogue documentKinds: %w", err)
 		}
 	}
-	return p, nil
+	for name, kind := range d.documentKinds {
+		if kind == nil {
+			continue
+		}
+		// A document's own settings name no shape, in either form.
+		if _, err := (&shortForm{}).fullSchema(kind.Schema); err != nil {
+			return nil, fmt.Errorf("catalogue documentKind %s: %w", name, err)
+		}
+	}
+	return d, nil
 }
 
 // compileSchema lazily compiles a block or document-kind JSON Schema (draft
 // 2020-12) keyed by key (e.g. "block:hero_banner" or "kind:theme").
-func (p *parsedCatalogue) compileSchema(
+func (p *designCatalogue) compileSchema(
 	key string, raw json.RawMessage,
 ) (*jsonschema.Schema, error) {
 	if len(raw) == 0 {
@@ -206,7 +254,7 @@ func (p *parsedCatalogue) compileSchema(
 	return s, nil
 }
 
-func (p *parsedCatalogue) validateSettings(
+func (p *designCatalogue) validateSettings(
 	key string, rawSchema json.RawMessage, settings map[string]any,
 ) ([]mcptool.Problem, error) {
 	trimmed := bytes.TrimSpace(rawSchema)
@@ -266,7 +314,7 @@ func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {
 
 // validateNodeTree validates n and every descendant against its own block
 // schema, prefixing child problem paths with /blocks/<id>.
-func (p *parsedCatalogue) validateNodeTree(
+func (p *designCatalogue) validateNodeTree(
 	n *draftNode, prefix string,
 ) ([]mcptool.Problem, error) {
 	bare := bareBlockType(n.Type)
@@ -312,9 +360,10 @@ type cachedCatalogue struct {
 	refetched bool
 }
 
-// catalogueCache holds one parsed catalogue per store schema for catalogueTTL,
-// bounded at maxCachedCatalogues like serverCache. Concurrent fetches for one
-// store share one request to Django.
+// catalogueCache holds one catalogue per store schema for catalogueTTL,
+// bounded at maxCachedCatalogues like serverCache; the stores of one design
+// hold the same designCatalogue. Concurrent fetches for one store share one
+// request to Django.
 type catalogueCache struct {
 	mu      sync.Mutex
 	entries map[string]cachedCatalogue
@@ -383,12 +432,16 @@ func (c *catalogueCache) fetch(
 		if err != nil {
 			return nil, err
 		}
-		parsed, err := parseCatalogue(raw)
+		parsed, err := parseCatalogue(raw, c.design)
 		if err != nil {
 			return nil, err
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		// Another store of the design may have parsed it meanwhile.
+		if held := c.heldDesign(parsed.digest); held != nil {
+			parsed.designCatalogue = held
+		}
 		if c.gen[schema] == startGen {
 			if len(c.entries) >= maxCachedCatalogues {
 				c.entries = map[string]cachedCatalogue{}
@@ -405,6 +458,24 @@ func (c *catalogueCache) fetch(
 		return nil, err
 	}
 	return v.(*parsedCatalogue), nil
+}
+
+// design is the catalogue of this digest that some store's entry holds, an
+// expired one's too: the same content parses to the same catalogue.
+func (c *catalogueCache) design(digest [sha256.Size]byte) *designCatalogue {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.heldDesign(digest)
+}
+
+// heldDesign is design for a caller that holds c.mu.
+func (c *catalogueCache) heldDesign(digest [sha256.Size]byte) *designCatalogue {
+	for _, e := range c.entries {
+		if e.cat.digest == digest {
+			return e.cat.designCatalogue
+		}
+	}
+	return nil
 }
 
 func (c *catalogueCache) drop(schema string) {

@@ -85,12 +85,17 @@ type BuilderCatalogueLimits struct {
 // BuilderCataloguePayload is the storefront's catalogue payload as Django
 // serves it under GET /builder/catalogue. Only hash and blocks are fixed in
 // Django's OpenAPI schema; documentKinds and templates belong to the
-// storefront and are decoded in adminmcp.
+// storefront and are decoded in adminmcp. Defs and ChildGroups are the short
+// form's names (adminmcp.shortForm), both nil in a catalogue in the long
+// form.
 type BuilderCataloguePayload struct {
 	Hash          string            `json:"hash"`
 	Blocks        []json.RawMessage `json:"blocks"`
 	DocumentKinds json.RawMessage   `json:"documentKinds" contract:"undocumented"`
 	Templates     []string          `json:"templates" contract:"undocumented"`
+
+	Defs        map[string]json.RawMessage `json:"$defs" contract:"undocumented"`
+	ChildGroups map[string][]string        `json:"childGroups" contract:"undocumented"`
 }
 
 // BuilderCatalogueLanguages are the draft text languages from
