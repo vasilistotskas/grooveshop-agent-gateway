@@ -336,6 +336,28 @@ func TestABlockIsNotNestedDeeperThanTheStoreAllows(t *testing.T) {
 	assert.Equal(t, int32(1), f.putCalls.Load(), "nothing else was saved")
 }
 
+// A section is held to it with the blocks it starts with.
+func TestASectionDeeperThanTheStoreAllowsIsRefused(t *testing.T) {
+	f := newBuilderFake(t)
+	f.catBody = []byte(strings.Replace(string(loadFixture(t, shortFixture)),
+		`"maxDepth":8,"maxDocumentBytes"`, `"maxDepth":2,"maxDocumentBytes"`, 1))
+	f.docBody = pageOf(t, 1)
+	session := connect(t, stack(f.serve(t), acme()))
+	section := map[string]any{"page": "page:about", "revision": 7,
+		"type": "free_section", "blocks": []map[string]any{{"type": "separator"}}}
+
+	callOK(t, session, "add_section", section)
+	assert.Equal(t, int32(1), f.putCalls.Load())
+
+	// A card brings its fixed parts, the third level.
+	section["blocks"] = []map[string]any{{"type": "card"}}
+	e := callRefused(t, session, "add_section", section)
+	require.Len(t, e.Problems, 1)
+	assert.Equal(t, "/type", e.Problems[0].Path)
+	assert.Equal(t, "max_depth_exceeded", e.Problems[0].Code)
+	assert.Equal(t, int32(1), f.putCalls.Load())
+}
+
 func TestABlocksOwnDepthTightensTheStores(t *testing.T) {
 	cat, err := parseCatalogue(catalogueFixture(t, shortFixture), noDesign)
 	require.NoError(t, err)

@@ -280,7 +280,8 @@ Loads when working on the staff server. It must not import
     `maxBlocksPerNode`, whichever is lower, or `maxSectionsPerDocument` at
     the top (`childLimit`); and a block that would nest deeper than the
     store's `maxDepth`, or than the `maxDepth` of a block it goes in
-    (`levelsBelow`, problem `max_depth_exceeded` at `/parent`). The
+    (`levelsBelow`, problem `max_depth_exceeded` at `/parent`, or at
+    `/type` for a section). The
     shared catalogue fetch outlives a caller that gives up but ends at the
     shutdown cut (`httpmw.UntilShutdown`).
   - **The short form** (storefront#891, `builder_short_form.go`): a

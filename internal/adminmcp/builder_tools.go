@@ -1457,19 +1457,23 @@ func (h *handlers) addSection(
 		return nil, NodeWriteOut{}, err
 	}
 
-	if in.Parent != "" && cat.limits.MaxDepth > 0 &&
-		levels(node) > levelsBelow(cat, draft, in.Parent) {
+	room, at := cat.limits.MaxDepth, "/type"
+	if in.Parent != "" {
+		room, at = levelsBelow(cat, draft, in.Parent), "/parent"
+	}
+	if cat.limits.MaxDepth > 0 && levels(node) > room {
 		return nil, NodeWriteOut{}, &mcptool.ToolError{
 			Code: mcptool.CodeInvalid,
 			Problems: []mcptool.Problem{{
-				Path: "/parent",
+				Path: at,
 				Code: "max_depth_exceeded",
 				Message: fmt.Sprintf("%s would nest too deep here: a page "+
 					"holds at most %d levels, its sections the first, and "+
 					"a block may set fewer (maxDepth)",
 					in.Type, cat.limits.MaxDepth),
 			}},
-			Hint: "add it to a block nearer the top of the page",
+			Hint: "add it to a block nearer the top of the page, or with " +
+				"fewer blocks in it",
 		}
 	}
 
