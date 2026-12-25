@@ -754,8 +754,9 @@ func invalidDocumentHint(problems []django.BuilderProblem) string {
 			"section its detail names, which the page holds exactly once " +
 			"and shown: do not remove, hide or add it again, move it with " +
 			"move_section or change the sections around it, and tell the " +
-			"person why; only when get_page shows none, add it with " +
-			"add_section before any other change"
+			"person why. Before any other change: when get_page shows " +
+			"none, add it with add_section; when it shows it disabled, " +
+			"show it with update_section"
 	}
 	return hint
 }

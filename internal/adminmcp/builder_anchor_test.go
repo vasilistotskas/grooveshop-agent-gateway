@@ -86,9 +86,9 @@ func TestDjangosRefusalToRemoveTheWorkingPartSaysWhatToDo(t *testing.T) {
 		"anchor_ problem is about the page's working part, the section its "+
 		"detail names, which the page holds exactly once and shown: do not "+
 		"remove, hide or add it again, move it with move_section or change "+
-		"the sections around it, and tell the person why; only when "+
-		"get_page shows none, add it with add_section before any other "+
-		"change", e.Hint)
+		"the sections around it, and tell the person why. Before any "+
+		"other change: when get_page shows none, add it with add_section; "+
+		"when it shows it disabled, show it with update_section", e.Hint)
 }
 
 // The hint speaks of the working part for each of Django's three refusals
