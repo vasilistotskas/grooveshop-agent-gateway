@@ -198,7 +198,9 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   "the second button" is `secondaryButton`) changed and hidden by their
   id, never removed or moved; the page's working part (`anchorOf`) moved
   when asked, never hidden, removed or added again, a plan's section of
-  its type being the one on the page; `get_block` before settings, and what the
+  its type being the one on the page; a section first, and single blocks
+  (`list_blocks` with `group`) only for what no section does; `get_block`
+  before settings, and what the
   block can do instead when it cannot take what was asked; the store's
   own voice kept (no brand name, slogan or wordplay changed unasked, a
   text changed only when clearly wrong) and no check claimed that was not

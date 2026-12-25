@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/adminmcp"
 )
 
 // A round-trip case is a published builder page: its screenshots are the
@@ -272,11 +274,6 @@ func catalogueTexts(path string) (map[string]blockTexts, error) {
 		Blocks []struct {
 			Type         string   `json:"type"`
 			Translatable []string `json:"translatable"`
-			Schema       struct {
-				Properties map[string]struct {
-					ContentMediaType string `json:"contentMediaType"`
-				} `json:"properties"`
-			} `json:"schema"`
 		} `json:"blocks"`
 	}
 	raw, err := os.ReadFile(path)
@@ -286,10 +283,22 @@ func catalogueTexts(path string) (map[string]blockTexts, error) {
 	if err := json.Unmarshal(raw, &catalogue); err != nil {
 		return nil, fmt.Errorf("catalogue %s: %w", path, err)
 	}
+	schemas, err := adminmcp.BlockSchemasIn(raw)
+	if err != nil {
+		return nil, fmt.Errorf("catalogue %s: %w", path, err)
+	}
 	blocks := map[string]blockTexts{}
 	for _, b := range catalogue.Blocks {
+		var schema struct {
+			Properties map[string]struct {
+				ContentMediaType string `json:"contentMediaType"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(schemas[b.Type], &schema); err != nil {
+			return nil, fmt.Errorf("catalogue %s: block %s: %w", path, b.Type, err)
+		}
 		rich := map[string]bool{}
-		for name, property := range b.Schema.Properties {
+		for name, property := range schema.Properties {
 			rich["/"+name] = property.ContentMediaType == "text/html"
 		}
 		blocks[b.Type] = blockTexts{pointers: b.Translatable, rich: rich}

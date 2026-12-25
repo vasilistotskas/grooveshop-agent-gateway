@@ -370,14 +370,79 @@ type DocumentKindSummary struct {
 	Translatable []string `json:"translatable"`
 }
 
+// BlockGroup is a list of blocks that children.allowed names whole, as
+// "@<name>".
+type BlockGroup struct {
+	Name    string `json:"name"`
+	Count   int    `json:"count" jsonschema:"how many block types it holds"`
+	Purpose string `json:"purpose"`
+}
+
+type ListBlocksIn struct {
+	Page  string `json:"page" jsonschema:"document key: page:<slug>, template:<name>, group:<name> or theme"`
+	Group string `json:"group,omitempty" jsonschema:"the name of one of groups, with or without its @, to list the blocks it holds instead of the page's sections"`
+}
+
 type ListBlocksOut struct {
 	Blocks       []BlockSummary                `json:"blocks"`
+	Groups       []BlockGroup                  `json:"groups,omitempty" jsonschema:"the lists of blocks that a children.allowed entry @<name> stands for, each listed by calling again with group"`
 	DocumentKind DocumentKindSummary           `json:"documentKind"`
 	Limits       django.BuilderCatalogueLimits `json:"limits"`
 }
 
+// reach is the block types a person can place starting with those of start:
+// start itself, the types a block's children.allowed names one by one and
+// the types of its fixed parts, at any depth. A group is not walked into:
+// its name is in the second result, and a type reached only through it is
+// not in the first. A deprecated type is in neither.
+func (d *designCatalogue) reach(
+	start []string,
+) (types map[string]bool, groups map[string]bool) {
+	types, groups = map[string]bool{}, map[string]bool{}
+	queue := slices.Clone(start)
+	for len(queue) > 0 {
+		typ := queue[0]
+		queue = queue[1:]
+		b := d.byType[typ]
+		if b == nil || b.Deprecated || types[typ] {
+			continue
+		}
+		types[typ] = true
+		for _, entry := range b.Children.Written {
+			if name, isGroup := strings.CutPrefix(entry, groupPrefix); isGroup {
+				groups[name] = true
+				continue
+			}
+			queue = append(queue, entry)
+		}
+		queue = slices.AppendSeq(queue, maps.Values(b.Static))
+	}
+	return types, groups
+}
+
+// blockGroups are the groups named, in the order of their names.
+func (d *designCatalogue) blockGroups(names map[string]bool) []BlockGroup {
+	out := make([]BlockGroup, 0, len(names))
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		count := 0
+		for _, typ := range d.groups[name] {
+			if !d.byType[typ].Deprecated {
+				count++
+			}
+		}
+		out = append(out, BlockGroup{
+			Name:  name,
+			Count: count,
+			Purpose: fmt.Sprintf("the blocks that go inside any block whose "+
+				"children.allowed has %s%s, for what no section does: "+
+				"list them with group %q", groupPrefix, name, name),
+		})
+	}
+	return out
+}
+
 func (h *handlers) listBlocks(
-	ctx context.Context, _ *mcp.CallToolRequest, in PageIn,
+	ctx context.Context, _ *mcp.CallToolRequest, in ListBlocksIn,
 ) (*mcp.CallToolResult, ListBlocksOut, error) {
 	t, _, p, err := h.pagesCall(ctx, ScopeBuilderRead)
 	if err != nil {
@@ -388,39 +453,25 @@ func (h *handlers) listBlocks(
 		return nil, ListBlocksOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
 
-	// Collect top-level sections allowed in this document, then include every
-	// non-deprecated child block reachable from them.
-	included := map[string]bool{}
-	var queue []string
-	for _, b := range cat.blocks {
-		if b.Deprecated {
-			continue
+	// The sections this document may hold, or the blocks of one group, then
+	// every block that goes inside them.
+	var start []string
+	if in.Group != "" {
+		// children.allowed shows a group as "@<name>", so either is asked for.
+		members, ok := cat.groups[strings.TrimPrefix(in.Group, groupPrefix)]
+		if !ok {
+			return nil, ListBlocksOut{}, unknownGroupErr(cat, in.Group)
 		}
-		if slices.Contains(b.Kinds, "section") &&
-			placementAllowed(&b, in.Page) {
-			included[b.Type] = true
-			queue = append(queue, b.Type)
+		start = members
+	} else {
+		for _, b := range cat.blocks {
+			if slices.Contains(b.Kinds, "section") &&
+				placementAllowed(&b, in.Page) {
+				start = append(start, b.Type)
+			}
 		}
 	}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		b := cat.byType[cur]
-		if b == nil {
-			continue
-		}
-		for _, childType := range b.Children.Allowed {
-			if included[childType] {
-				continue
-			}
-			cb := cat.byType[childType]
-			if cb == nil || cb.Deprecated {
-				continue
-			}
-			included[childType] = true
-			queue = append(queue, childType)
-		}
-	}
+	included, groups := cat.reach(start)
 
 	blocks := make([]BlockSummary, 0, len(included))
 	for _, b := range cat.blocks {
@@ -431,7 +482,7 @@ func (h *handlers) listBlocks(
 		if kinds == nil {
 			kinds = []string{}
 		}
-		allowed := b.Children.Allowed
+		allowed := b.Children.Written
 		if allowed == nil {
 			allowed = []string{}
 		}
@@ -471,9 +522,29 @@ func (h *handlers) listBlocks(
 	}
 	return nil, ListBlocksOut{
 		Blocks:       blocks,
+		Groups:       cat.blockGroups(groups),
 		DocumentKind: DocumentKindSummary{Translatable: docTranslatable},
 		Limits:       cat.limits,
 	}, nil
+}
+
+// unknownGroupErr refuses a group the catalogue does not have, naming
+// those it has.
+func unknownGroupErr(cat *parsedCatalogue, name string) *mcptool.ToolError {
+	hint := "this store's blocks have no groups; leave group out"
+	if len(cat.groups) > 0 {
+		hint = "the groups are: " +
+			strings.Join(slices.Sorted(maps.Keys(cat.groups)), ", ")
+	}
+	return &mcptool.ToolError{
+		Code: mcptool.CodeInvalid,
+		Problems: []mcptool.Problem{{
+			Path:    "/group",
+			Code:    "unknown_group",
+			Message: fmt.Sprintf("no group is called %q", name),
+		}},
+		Hint: hint,
+	}
 }
 
 type GetBlockIn struct {
@@ -1089,6 +1160,45 @@ func childLimit(cat *parsedCatalogue, parent *catalogueBlock) int {
 	return limit
 }
 
+// levelsBelow is how many levels of blocks the node id may hold: what the
+// store's maxDepth leaves under it, tightened by the maxDepth of the node and
+// of each block it is in, as Django counts them (builder/validation.py).
+func levelsBelow(cat *parsedCatalogue, draft *draftDoc, id string) int {
+	var find func(nodes map[string]*draftNode, room int) (int, bool)
+	find = func(nodes map[string]*draftNode, room int) (int, bool) {
+		for nodeID, n := range nodes {
+			if n == nil {
+				continue
+			}
+			own := room
+			if b := cat.byType[bareBlockType(n.Type)]; b != nil &&
+				b.Children.MaxDepth != nil && *b.Children.MaxDepth > 0 {
+				own = min(own, *b.Children.MaxDepth)
+			}
+			if nodeID == id {
+				return own, true
+			}
+			if below, ok := find(n.Blocks, own-1); ok {
+				return below, true
+			}
+		}
+		return 0, false
+	}
+	below, _ := find(draft.Sections, cat.limits.MaxDepth-1)
+	return below
+}
+
+// levels is how many levels n takes: its own and those of its blocks.
+func levels(n *draftNode) int {
+	below := 0
+	for _, child := range n.Blocks {
+		if child != nil {
+			below = max(below, levels(child))
+		}
+	}
+	return 1 + below
+}
+
 // sectionBlock is the catalogue entry of the block type typ for a section
 // the caller asked for at path, read again once when seen lacks it (a
 // storefront deploy or a feature just switched on added it); a type the
@@ -1346,6 +1456,26 @@ func (h *handlers) addSection(
 		collectNodeIDs(draft), i18n)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
+	}
+
+	room, at := cat.limits.MaxDepth, "/type"
+	if in.Parent != "" {
+		room, at = levelsBelow(cat, draft, in.Parent), "/parent"
+	}
+	if cat.limits.MaxDepth > 0 && levels(node) > room {
+		return nil, NodeWriteOut{}, &mcptool.ToolError{
+			Code: mcptool.CodeInvalid,
+			Problems: []mcptool.Problem{{
+				Path: at,
+				Code: "max_depth_exceeded",
+				Message: fmt.Sprintf("%s would nest too deep here: a page "+
+					"holds at most %d levels, its sections the first, and "+
+					"a block may set fewer (maxDepth)",
+					in.Type, cat.limits.MaxDepth),
+			}},
+			Hint: "add it to a block nearer the top of the page, or with " +
+				"fewer blocks in it",
+		}
 	}
 
 	targetMap[newID] = node

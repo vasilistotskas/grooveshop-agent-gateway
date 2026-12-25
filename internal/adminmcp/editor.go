@@ -128,13 +128,11 @@ func (e *Editor) SectionTypes(
 // of Django's builder/catalogue, or a catalogue file Django pins), for a
 // tool that plans outside a store (cmd/plan-eval).
 func SectionTypesIn(catalogue []byte, key string) ([]SectionType, error) {
-	var file struct {
-		Blocks []catalogueBlock `json:"blocks"`
+	blocks, err := blocksIn(catalogue)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(catalogue, &file); err != nil {
-		return nil, fmt.Errorf("adminmcp: catalogue: %w", err)
-	}
-	types := sectionTypes(file.Blocks, key)
+	types := sectionTypes(blocks, key)
 	if len(types) == 0 {
 		return nil, fmt.Errorf("adminmcp: the catalogue has no section "+
 			"type %q can hold", key)

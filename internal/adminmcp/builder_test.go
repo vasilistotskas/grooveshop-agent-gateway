@@ -1142,7 +1142,7 @@ func TestACatalogueWithoutServedLanguagesIsRefused(t *testing.T) {
 	_, err := parseCatalogue(&django.BuilderCatalogue{
 		Languages: django.BuilderCatalogueLanguages{
 			Base: "el", Overlays: []string{"en"}},
-	})
+	}, nil)
 	assert.ErrorContains(t, err, "languages.served")
 }
 
@@ -2050,7 +2050,7 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 }
 
 func TestSchemaProblemsEscapeJSONPointerTokens(t *testing.T) {
-	cat := &parsedCatalogue{
+	cat := &designCatalogue{
 		hash:    "test",
 		schemas: map[string]*jsonschema.Schema{},
 	}
