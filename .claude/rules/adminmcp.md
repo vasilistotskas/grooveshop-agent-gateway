@@ -296,7 +296,11 @@ Loads when working on the staff server. It must not import
     a group's member that is not among the blocks is one Django left out
     for this store, so it is neither listed nor allowed. A catalogue with
     neither key is the long form, read until the storefront's release with
-    the short one is live in production and staging. Guards:
+    the short one is live in production and staging. The deploy gate
+    (grooveshop-infrastructure, `scripts/check-api-contract.py`) lets a
+    storefront with the short form out only beside a gateway release that
+    carries `testdata/fixtures/django/builder_catalogue_short.json`: keep
+    that file where it is, with the test that reads it. Guards:
     `TestTheShortFormWrittenOutIsTheLongOne`,
     `TestANameThatStandsForNothingBreaksTheCatalogue`,
     `TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced`.

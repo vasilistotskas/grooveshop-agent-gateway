@@ -19,7 +19,10 @@ import (
 
 // builder_catalogue_short.json and builder_catalogue_long.json are what
 // Django's GET /builder/catalogue answers for one catalogue in the
-// storefront's two forms: a store's 182 blocks with every element.
+// storefront's two forms: a store's 182 blocks with every element. The
+// infrastructure's deploy gate takes the short one in a release as the proof
+// that the release reads that form (scripts/check-api-contract.py,
+// GATEWAY_READS_SHORT): moving it changes the gate first.
 const (
 	shortFixture = "builder_catalogue_short.json"
 	longFixture  = "builder_catalogue_long.json"
