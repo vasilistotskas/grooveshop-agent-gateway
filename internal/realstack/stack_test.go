@@ -50,11 +50,11 @@ const (
 )
 
 const (
-	postgresImage = "postgres:18.6-alpine3.23"
+	postgresImage = "postgres:18.7-alpine3.25"
 	redisImage    = "redis:8-alpine"
-	rabbitImage   = "rabbitmq:4.3.7-alpine"
-	meiliImage    = "getmeili/meilisearch:v1.56.0"
-	profileImage  = "busybox:1.37"
+	rabbitImage   = "rabbitmq:4.4.2-alpine"
+	meiliImage    = "getmeili/meilisearch:v1.60.2"
+	profileImage  = "busybox:1.38"
 )
 
 // startupDeadline bounds a service coming up; a management command gets longer.
