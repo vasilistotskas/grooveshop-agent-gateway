@@ -141,7 +141,7 @@ func (h *handlers) createPage(
 			return nil, CreatePageOut{}, within(at, err)
 		}
 		if !slices.Contains(b.Kinds, "section") ||
-			!placementAllowed(b.Groups, b.Templates, in.Key) {
+			!placementAllowed(b, in.Key) {
 			return nil, CreatePageOut{}, &mcptool.ToolError{
 				Code: mcptool.CodeInvalid,
 				Problems: []mcptool.Problem{{

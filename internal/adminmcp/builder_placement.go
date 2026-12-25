@@ -17,25 +17,29 @@ func parseDocumentKey(key string) (kind, name string) {
 	return k, n
 }
 
-// placementAllowed reports whether a top-level section with the block's
-// groups and templates lists may sit in documentKey, mirroring the
-// storefront's builderPlacementAllowed and Django's _placement_allowed.
-// A nil slice means the key was absent/null in the catalogue; a non-nil
-// empty slice means it was explicitly [].
-func placementAllowed(groups, templates []string, documentKey string) bool {
+// placementAllowed reports whether block b may sit in documentKey as a
+// top-level section, mirroring the storefront's builderPlacementAllowed and
+// Django's _placement_allowed. A nil Groups or Templates means the key was
+// absent/null in the catalogue; a non-nil empty one means it was explicitly
+// []. A page's anchor goes on that page under either of its keys,
+// template:contact and page:contact.
+func placementAllowed(b *catalogueBlock, documentKey string) bool {
 	kind, name := parseDocumentKey(documentKey)
 	if kind == "theme" {
-		return slices.Contains(groups, builderThemeGroup)
+		return slices.Contains(b.Groups, builderThemeGroup)
 	}
 	if kind == "group" {
-		return name != "" && slices.Contains(groups, name)
+		return name != "" && slices.Contains(b.Groups, name)
+	}
+	if slices.Contains(b.AnchorOf, name) {
+		return true
 	}
 	tmpl := name
 	if kind == "page" {
 		tmpl = "page"
 	}
-	if templates != nil {
-		return tmpl != "" && slices.Contains(templates, tmpl)
+	if b.Templates != nil {
+		return tmpl != "" && slices.Contains(b.Templates, tmpl)
 	}
-	return groups == nil
+	return b.Groups == nil
 }

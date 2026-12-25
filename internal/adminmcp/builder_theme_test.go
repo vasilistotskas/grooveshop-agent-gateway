@@ -31,17 +31,17 @@ func TestListBlocksFollowsPlacement(t *testing.T) {
 		"..", "..", "testdata", "fixtures", "storefront", "placement-cases.json"))
 	require.NoError(t, err)
 	var cases []struct {
-		Groups    []string `json:"groups"`
-		Templates []string `json:"templates"`
-		Document  string   `json:"document"`
-		Allowed   bool     `json:"allowed"`
+		catalogueBlock
+		Document string `json:"document"`
+		Allowed  bool   `json:"allowed"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &cases))
 	require.NotEmpty(t, cases)
 
 	for _, tc := range cases {
-		got := placementAllowed(tc.Groups, tc.Templates, tc.Document)
+		got := placementAllowed(&tc.catalogueBlock, tc.Document)
 		assert.Equal(t, tc.Allowed, got,
-			"groups=%#v templates=%#v doc=%s", tc.Groups, tc.Templates, tc.Document)
+			"groups=%#v templates=%#v anchorOf=%#v doc=%s",
+			tc.Groups, tc.Templates, tc.AnchorOf, tc.Document)
 	}
 }

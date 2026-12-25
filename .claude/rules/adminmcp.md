@@ -296,6 +296,28 @@ Loads when working on the staff server. It must not import
     longer names, so moving or removing it alone is refused too, problem
     `parent_not_offered`, naming the parent, which can be removed as a
     whole.
+  - **A page's working part** (its anchor, gateway#313): a section whose
+    catalogue entry has `anchorOf` (`catalogueBlock.AnchorOf`), the pages
+    it is the working part of (`contact_form` on `contact`). Such a page
+    holds it exactly once, at the top level and shown; it may be moved.
+    `get_page`, `list_blocks` and `get_block` show `anchorOf`, and the
+    tools' descriptions and the editor's prompt say what it means. The rule
+    is Django's alone (`builder/anchors.py`): no tool refuses first, so
+    there is no second copy to drift. Django's `anchor_missing`,
+    `anchor_hidden` and `anchor_repeated` come back with its reason and
+    what to do instead (`invalidDocumentHint`). The editor's copy never
+    reaches Django: there the prompt states the rule, and the storefront's
+    editor offers no change that breaks it (storefront#835). The anchor
+    goes on its page under either key, `template:contact` and
+    `page:contact` (`placementAllowed`, held to the storefront's
+    `placement-cases.json`). No tool starts a template's first draft
+    (`create_page` takes only `page:` keys); one that ever does starts from
+    the catalogue's `templateDefaults`, which holds the anchor. Guards:
+    `TestAPagesWorkingPartIsNamed`,
+    `TestDjangosRefusalToRemoveTheWorkingPartSaysWhatToDo`,
+    `TestTheWorkingPartsHintFollowsDjangosCodes`,
+    `TestListBlocksFollowsPlacement`,
+    `TestAnAppKeepsThePagesWorkingPart` (real stack).
   - **A block the store does not offer** (its feature off, so Django's
     catalogue leaves it out): after one refetch, `get_page` shows it opaque
     (`unavailable`, none of its copy) and every write on it is refused

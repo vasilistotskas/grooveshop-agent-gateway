@@ -291,6 +291,43 @@
         ]
       },
       {
+        "type": "contact_form",
+        "version": 1,
+        "purpose": "The working part of the contact page: the page heading, the contact form and, beside it, the phone, email, addresses and opening hours of the store. The page always draws it once; other sections go above or below it.",
+        "accepts": [
+          1
+        ],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "translatable": [],
+        "refs": {},
+        "linkRefs": [],
+        "limits": {
+          "maxPerTemplate": 1
+        },
+        "children": {
+          "allowed": []
+        },
+        "kinds": [
+          "section"
+        ],
+        "templates": [
+          "contact"
+        ],
+        "anchorOf": [
+          "contact"
+        ],
+        "presets": [
+          {
+            "id": "default"
+          }
+        ]
+      },
+      {
         "type": "element_group",
         "version": 1,
         "purpose": "A row of small elements a section holds in a slot of its own, such as extra buttons, a badge or a notice next to its main content, in the order the merchant gave them, up to six. It is part of a section that offers the slot, never added on its own.",
@@ -1968,6 +2005,19 @@
       "blog-post",
       "blog-post-middle"
     ],
+    "templateDefaults": {
+      "contact": {
+        "sections": {
+          "contact_form": {
+            "type": "contact_form@1",
+            "settings": {}
+          }
+        },
+        "order": [
+          "contact_form"
+        ]
+      }
+    },
     "reservedSegments": [
       "about",
       "account",

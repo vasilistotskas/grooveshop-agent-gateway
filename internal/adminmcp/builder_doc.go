@@ -435,6 +435,7 @@ func buildOutlineNode(
 	return OutlineNode{
 		ID:       id,
 		Type:     bare,
+		AnchorOf: b.AnchorOf,
 		Disabled: n.Disabled,
 		Settings: settings,
 		Texts:    texts,
