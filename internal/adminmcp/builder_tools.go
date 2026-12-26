@@ -295,7 +295,7 @@ func (h *handlers) getPage(
 	if err != nil {
 		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "catalogue not found")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, PageOutlineOut{}, h.upstreamErr(ctx, err, "could not read draft")
 	}
@@ -1375,7 +1375,7 @@ func (h *handlers) addSection(
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err,
 			"no page with that key; call list_pages")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read draft")
 	}
@@ -1524,7 +1524,7 @@ func (h *handlers) updateSection(
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read draft")
 	}
@@ -1619,7 +1619,7 @@ func (h *handlers) moveSection(
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, NodeWriteOut{}, h.upstreamErr(ctx, err, "could not read draft")
 	}
@@ -1695,7 +1695,7 @@ func (h *handlers) removeSection(
 	if err != nil {
 		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, RemoveSectionOut{}, h.upstreamErr(ctx, err, "could not read draft")
 	}
@@ -1942,7 +1942,7 @@ func (h *handlers) setTexts(
 	if err != nil {
 		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "page not found; call list_pages")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, SetTextsOut{}, h.upstreamErr(ctx, err, "could not read draft")
 	}
@@ -2216,7 +2216,7 @@ func (h *handlers) setTheme(
 	if err != nil {
 		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "theme document not found")
 	}
-	draft, err := decodeDraft(doc.Draft)
+	draft, err := p.readDraft(doc.Draft)
 	if err != nil {
 		return nil, SetThemeOut{}, h.upstreamErr(ctx, err, "could not read theme draft")
 	}

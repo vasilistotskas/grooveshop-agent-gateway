@@ -2,6 +2,7 @@ package adminmcp
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -22,6 +23,10 @@ type pages interface {
 		ctx context.Context, key string, revision int64,
 		body django.BuilderDraftWrite,
 	) (*django.BuilderDocumentDetail, error)
+	// readDraft decodes a document's draft as BuilderDocument gave it, with
+	// the icon names a write may keep whatever the catalogue lists: those
+	// of the draft Django compares a save with.
+	readDraft(raw json.RawMessage) (*draftDoc, error)
 	BuilderCatalogue(ctx context.Context) (*django.BuilderCatalogue, error)
 	BuilderLinkSearch(
 		ctx context.Context, query, kinds, locale string,
@@ -123,6 +128,11 @@ func (s storePages) BuilderDocument(
 	ctx context.Context, key string,
 ) (*django.BuilderDocumentDetail, error) {
 	return s.dj.BuilderDocument(ctx, s.host, s.lang, s.auth, key)
+}
+
+// readDraft: what was read is what Django holds.
+func (storePages) readDraft(raw json.RawMessage) (*draftDoc, error) {
+	return decodeDraft(raw)
 }
 
 func (s storePages) SaveBuilderDraft(

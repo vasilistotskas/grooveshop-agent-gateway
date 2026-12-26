@@ -1,6 +1,8 @@
 {
   "catalogue": {
     "hash": "530b4185585415b1",
+    "$defs": {},
+    "childGroups": {},
     "blocks": [
       {
         "type": "button",

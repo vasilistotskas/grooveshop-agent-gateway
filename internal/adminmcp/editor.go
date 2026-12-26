@@ -184,6 +184,10 @@ type EditorTurn struct {
 	nodeType string
 	auth     django.Auth
 	staff    *Staff
+	// held are the icon names of the copy as the turn started. The editor
+	// saves what the turn proposes onto the stored draft, so a name the
+	// turn replaced may come back in it.
+	held heldIcons
 
 	mu       sync.Mutex
 	revision int64
@@ -235,6 +239,7 @@ func NewEditorTurn(
 	}
 	return &EditorTurn{
 		key: key, kind: kind, node: node, nodeType: nodeType, auth: auth,
+		held:  doc.held,
 		staff: &Staff{Profile: editorProfile(role)},
 		// The editor sends no revision: the copy's own starts at 1 and
 		// moves with each save, so the tools' revision checks hold.
@@ -356,6 +361,17 @@ func (p editorPages) BuilderDocument(
 	p.turn.mu.Lock()
 	defer p.turn.mu.Unlock()
 	return p.turn.detailLocked(), nil
+}
+
+// readDraft keeps the names of the turn's start, not of the copy as the
+// turn has changed it since.
+func (p editorPages) readDraft(raw json.RawMessage) (*draftDoc, error) {
+	doc, err := decodeDraft(raw)
+	if err != nil {
+		return nil, err
+	}
+	doc.held = p.turn.held
+	return doc, nil
 }
 
 // SaveBuilderDraft replaces the copy with body when revision is the
@@ -538,7 +554,7 @@ func (h *handlers) offerIdeas(
 	var probs []mcptool.Problem
 	for i, idea := range in.Ideas {
 		built, ideaProbs, err := applyIdea(cat, b, turn.node, idea,
-			baseDraft, baseI18n)
+			baseDraft, baseI18n, turn.held)
 		if err != nil {
 			return nil, OfferIdeasOut{}, catalogueBrokenErr(
 				"the store's block catalogue has an invalid schema; " +
@@ -566,11 +582,12 @@ func (h *handlers) offerIdeas(
 }
 
 // applyIdea is the document with idea applied to node, block b, or what
-// is wrong with it, each problem's path under the idea. An error is a
-// catalogue whose schema does not compile.
+// is wrong with it, each problem's path under the idea; held are the icon
+// names it may use whatever the catalogue lists. An error is a catalogue
+// whose schema does not compile.
 func applyIdea(
 	cat *parsedCatalogue, b *catalogueBlock, node string, idea IdeaIn,
-	baseDraft, baseI18n json.RawMessage,
+	baseDraft, baseI18n json.RawMessage, held heldIcons,
 ) (Idea, []mcptool.Problem, error) {
 	var probs []mcptool.Problem
 	if idea.Title == "" {
@@ -632,7 +649,7 @@ func applyIdea(
 		return Idea{}, probs, nil
 	}
 	sprobs, err := cat.validateSettings("block:"+b.Type, b.Schema,
-		loc.node.Settings, draft.held)
+		loc.node.Settings, held)
 	if err != nil {
 		return Idea{}, nil, err
 	}
@@ -642,7 +659,7 @@ func applyIdea(
 	}
 	oprobs, err := validateOverlayTexts(cat, "block:"+b.Type, b.Schema,
 		loc.node.Settings, node, i18n, idea.Texts, cat.languages.Base,
-		draft.held)
+		held)
 	if err != nil {
 		return Idea{}, nil, err
 	}

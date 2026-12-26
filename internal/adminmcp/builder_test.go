@@ -2215,10 +2215,10 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 		if n == 1 {
 			close(inFlight)
 			<-release
-			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
+			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[],"$defs":{},"childGroups":{}},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
+		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[],"$defs":{},"childGroups":{}},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
 	}))
 	t.Cleanup(srv.Close)
 

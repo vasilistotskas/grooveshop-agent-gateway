@@ -58,6 +58,9 @@ type iconIndex struct {
 	// offered are the names in the order a search breaks its ties in: the
 	// usual ones as the catalogue lists them, then the rest.
 	offered []icon
+	// nameStart is what a whole name begins with, as a setting writes it
+	// ("i-<set>-") or as Iconify does ("<set>:"): no word of the icon.
+	nameStart *regexp.Regexp
 }
 
 func newIconIndex(
@@ -66,7 +69,10 @@ func newIconIndex(
 	if sets == nil {
 		return nil, nil
 	}
-	ix := &iconIndex{names: map[string]bool{}, byWord: map[string][]string{}}
+	ix := &iconIndex{names: map[string]bool{}, byWord: map[string][]string{},
+		nameStart: nameStart(slices.Collect(maps.Keys(sets)))}
+	// members are the names without "i-<set>-".
+	members := map[string]string{}
 	for _, set := range slices.Sorted(maps.Keys(sets)) {
 		for _, member := range sets[set] {
 			if member == "" {
@@ -74,6 +80,7 @@ func newIconIndex(
 			}
 			name := iconPrefix + set + "-" + member
 			ix.names[name] = true
+			members[name] = member
 			for _, word := range iconWords(name) {
 				ix.byWord[word] = append(ix.byWord[word], name)
 			}
@@ -85,8 +92,8 @@ func newIconIndex(
 			return
 		}
 		taken[name] = true
-		// The words of the name after "i-<set>", then what it is called.
-		terms := iconTerms(strings.Join(iconNameParts(name), " "))
+		// The words of the name after "i-<set>-", then what it is called.
+		terms := iconTerms(members[name])
 		for _, lang := range slices.Sorted(maps.Keys(labels)) {
 			terms = append(terms, iconTerms(labels[lang])...)
 		}
@@ -102,16 +109,28 @@ func newIconIndex(
 	return ix, nil
 }
 
-// iconNameParts are the parts of an icon name after "i-<set>".
-func iconNameParts(name string) []string {
-	parts := strings.Split(name, "-")
-	return parts[min(2, len(parts)):]
+// nameStart matches the start of a whole name of one of sets, and of any
+// one-word set written "i-<set>-", so that a made-up name still finds the
+// icon its words name.
+func nameStart(sets []string) *regexp.Regexp {
+	for i, set := range sets {
+		sets[i] = regexp.QuoteMeta(set)
+	}
+	// The longest first, so that "fa6-solid-" is not read as "fa6-".
+	slices.SortFunc(sets, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b))
+	})
+	known := strings.Join(sets, "|")
+	return regexp.MustCompile(
+		`(?i)\b(?:i-(?:` + known + `|[a-z0-9]+)-|(?:` + known + `):)`)
 }
 
-// iconWords are the distinct words a name is near another by: its parts less
-// the numbers, as names that end in -2 have nothing else in common.
+// iconWords are the distinct words a name is near another by: its parts after
+// "i-<set>", as Django splits them (builder/icons.py), less the numbers, as
+// names that end in -2 have nothing else in common.
 func iconWords(name string) []string {
-	words := slices.DeleteFunc(iconNameParts(name), func(word string) bool {
+	parts := strings.Split(name, "-")
+	words := slices.DeleteFunc(parts[min(2, len(parts)):], func(word string) bool {
 		_, err := strconv.Atoi(word)
 		return err == nil
 	})
@@ -142,9 +161,10 @@ func (ix *iconIndex) near(name string) []string {
 // find are the names every word of query finds, at the start of one of their
 // terms: a whole term before a part, then the usual ones, then the plainest
 // name. An empty query finds the usual ones first. The search rule of the
-// editor's icon picker (the storefront's app/utils/builderIcons.ts).
+// editor's icon picker (the storefront's app/utils/builderIcons.ts), but a
+// query may also be a whole name, and any punctuation parts its words.
 func (ix *iconIndex) find(query string) []string {
-	wanted := iconTerms(query)
+	wanted := iconTerms(ix.nameStart.ReplaceAllString(query, " "))
 	type hit struct {
 		name                   string
 		partly, unusual, parts int
@@ -227,9 +247,11 @@ func iconTerm(word string) string {
 	return englishYEnding.ReplaceAllString(term, "${1}i")
 }
 
+// iconTerms are the words of text, each as the search compares it.
 func iconTerms(text string) []string {
 	words := strings.FieldsFunc(text, func(r rune) bool {
-		return r == '-' || unicode.IsSpace(r)
+		// A mark is part of its letter in a decomposed text.
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
 	})
 	for i, word := range words {
 		words[i] = iconTerm(word)
@@ -283,7 +305,7 @@ func (ix *iconIndex) problem(path string, e *unknownIcon) mcptool.Problem {
 	}
 }
 
-// heldIcons are the icon names a draft held as it was read, in any setting:
+// heldIcons are the icon names a draft held before a write, in any setting:
 // each may stay, move or be used again on that document, whether the catalogue
 // lists it or not, as Django keeps it (builder/stored.py). A new document
 // holds none.
@@ -347,7 +369,7 @@ func noteIcons(schema any) {
 }
 
 type FindIconsIn struct {
-	Query string `json:"query" jsonschema:"English words for what the icon shows, for example shopping cart; empty for the usual ones"`
+	Query string `json:"query" jsonschema:"the object the icon draws, in English, for example truck; empty for the usual ones"`
 }
 
 type FindIconsOut struct {

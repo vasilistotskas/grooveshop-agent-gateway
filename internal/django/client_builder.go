@@ -85,9 +85,8 @@ type BuilderCatalogueLimits struct {
 // BuilderCataloguePayload is the storefront's catalogue payload as Django
 // serves it under GET /builder/catalogue. Only hash and blocks are fixed in
 // Django's OpenAPI schema; documentKinds and templates belong to the
-// storefront and are decoded in adminmcp. Defs and ChildGroups are the short
-// form's names (adminmcp.shortForm), both nil in a catalogue in the long
-// form. IconSets are the names an icon setting may hold, by set ("lucide":
+// storefront and are decoded in adminmcp. Defs and ChildGroups are the shapes
+// and the lists of block types the blocks name (adminmcp.shortForm). IconSets are the names an icon setting may hold, by set ("lucide":
 // ["zap", …] is i-lucide-zap), nil in a catalogue that lists none, and Icons
 // the ones a shop usually takes.
 type BuilderCataloguePayload struct {

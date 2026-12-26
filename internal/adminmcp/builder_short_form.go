@@ -33,14 +33,12 @@ type shortForm struct {
 }
 
 // newShortForm reads the two keys of c, whose blocks are of the types
-// offered. A catalogue with neither is in the long form, which the
-// storefront serves until its release with the short one; once that is
-// live, both keys are required and a catalogue without them is refused.
+// offered. A catalogue without them is refused.
 func newShortForm(
 	c *django.BuilderCataloguePayload, offered map[string]bool,
 ) (*shortForm, error) {
-	if (c.Defs == nil) != (c.ChildGroups == nil) {
-		return nil, errors.New("$defs and childGroups go together")
+	if c.Defs == nil || c.ChildGroups == nil {
+		return nil, errors.New("$defs and childGroups are required")
 	}
 	s := &shortForm{
 		shapes: make(map[string]any, len(c.Defs)),

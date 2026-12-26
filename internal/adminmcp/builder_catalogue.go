@@ -223,7 +223,7 @@ func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
 		if kind == nil {
 			continue
 		}
-		// A document's own settings name no shape, in either form.
+		// A document's own settings name no shape.
 		if _, err := (&shortForm{}).fullSchema(kind.Schema); err != nil {
 			return nil, fmt.Errorf("catalogue documentKind %s: %w", name, err)
 		}

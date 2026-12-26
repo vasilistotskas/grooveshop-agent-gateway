@@ -11,6 +11,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 )
 
 // fixtureIcons is the icon index of builder_catalogue.json, whose iconSets and
@@ -34,8 +35,12 @@ func TestASearchFindsIconsByWords(t *testing.T) {
 		"i-lucide-carton-off",
 	}
 	shields := []string{
-		"i-lucide-shield", "i-heroicons-shield-check",
-		"i-lucide-shield-check", "i-fa6-solid-shield",
+		"i-lucide-shield", "i-fa6-solid-shield",
+		"i-heroicons-shield-check", "i-lucide-shield-check",
+	}
+	trucks := []string{
+		"i-heroicons-truck", "i-lucide-truck", "i-lucide-hand-truck",
+		"i-lucide-truck-electric",
 	}
 	for query, want := range map[string][]string{
 		// A whole word before the start of another, in any case and number.
@@ -44,10 +49,19 @@ func TestASearchFindsIconsByWords(t *testing.T) {
 		// Every word is asked for.
 		"shopping cart": carts[:3],
 		// The usual icons first among equals, then the plainest name.
-		"truck": {
-			"i-heroicons-truck", "i-lucide-truck", "i-lucide-hand-truck",
-			"i-lucide-truck-electric",
-		},
+		"truck": trucks,
+		// A whole name, as a setting or Iconify writes it, is its words:
+		// of a set the catalogue lists, or one made up.
+		"i-lucide-truck":    trucks,
+		"I-Lucide-Truck":    trucks,
+		"lucide:truck":      trucks,
+		"`i-mdi-truck`":     trucks,
+		"i-fa6-solid-truck": trucks,
+		// Any punctuation parts words.
+		"truck.":        trucks,
+		"shopping_cart": carts[:3],
+		// A decomposed accent is part of its letter.
+		"ασπι\u0301δες": shields,
 		// Greek is what the catalogue carries: the usual icons' names.
 		"ασπίδες": shields,
 		"ΑΣΠΙΔΑ":  shields,
@@ -56,6 +70,9 @@ func TestASearchFindsIconsByWords(t *testing.T) {
 	} {
 		assert.Equal(t, want, ix.find(query), query)
 	}
+
+	// A set's name is no word of its icons, "solid" of fa6-solid neither.
+	assert.Empty(t, ix.find("solid desktop"))
 
 	// A usual icon is before a plainer name that is not one.
 	assert.Equal(t, []string{
@@ -334,4 +351,57 @@ func TestAnIconSettingSaysWhereItsNamesAre(t *testing.T) {
 		"i-lucide-shopping-cart", "i-lucide-shopping-cart-minus",
 		"i-lucide-shopping-cart-plus",
 	}), "%v", got)
+}
+
+// The editor saves what a turn proposes onto the stored draft, so a name
+// the turn replaced may come back in it.
+func TestAnIconTheTurnStartedWithStaysAllowed(t *testing.T) {
+	f := newBuilderFake(t)
+	doc := heldDocument(t)
+	var held struct {
+		Draft json.RawMessage `json:"draft"`
+		I18n  json.RawMessage `json:"i18n"`
+	}
+	require.NoError(t, json.Unmarshal(doc, &held))
+	turn, err := NewEditorTurn("page:about", held.Draft, held.I18n, "",
+		django.StaffBearer(editorSession), "owner")
+	require.NoError(t, err)
+	br, _ := editorBridge(t, f.serve(t), EditorChange, turn)
+	set := func(revision int, id, name string) modelloop.Answer {
+		return callEditor(t, br, "update_section", map[string]any{
+			"page": "page:about", "revision": revision, "id": id,
+			"settings": map[string]any{"icon": name}})
+	}
+
+	res := set(1, "hero_1-primaryButton", "i-lucide-truck")
+	require.False(t, res.Failed, res.Text)
+	res = set(2, "hero_1-secondaryButton", "i-lucide-gone")
+	assert.False(t, res.Failed, res.Text)
+
+	// Still no other unknown name.
+	res = set(3, "hero_1-primaryButton", "i-lucide-also-gone")
+	assert.True(t, res.Failed)
+	assert.Contains(t, res.Text, "unknown_icon")
+}
+
+// Only the icon format is asserted: a schema's other formats describe a
+// setting, as they do for Django and the storefront.
+func TestNoOtherFormatIsAsserted(t *testing.T) {
+	raw := smallCatalogue(`{"type":"string"}`, `{}`, `{"element":[]}`, noKinds)
+	raw.IconSets = map[string][]string{"lucide": {"zap"}}
+	d, err := parseDesign(raw)
+	require.NoError(t, err)
+
+	probs, err := d.validateSettings("block:box", json.RawMessage(
+		`{"type":"object","properties":{
+			"icon":{"type":"string","format":"builder-icon"},
+			"mail":{"type":"string","format":"email"},
+			"url":{"type":"string","format":"uri"},
+			"day":{"type":"string","format":"date"}}}`),
+		map[string]any{"icon": "i-lucide-gone", "mail": "none",
+			"url": "none", "day": "none"}, nil)
+
+	require.NoError(t, err)
+	require.Len(t, probs, 1)
+	assert.Equal(t, "/icon", probs[0].Path)
 }

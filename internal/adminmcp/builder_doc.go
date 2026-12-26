@@ -40,7 +40,7 @@ type draftDoc struct {
 	Settings map[string]any        `json:"settings,omitempty"`
 	Sections map[string]*draftNode `json:"sections"`
 	Order    []string              `json:"order"`
-	// held are the icon names it held as it was read.
+	// held are the icon names a write may keep (pages.readDraft).
 	held heldIcons
 }
 

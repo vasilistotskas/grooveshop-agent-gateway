@@ -402,11 +402,11 @@ func addTools(
 		Name:        findIconsTool,
 		Annotations: mcptool.ReadOnly("Find icons"),
 		Description: "Find the page builder's icons by words, for a setting " +
-			"get_block calls an icon. Search in English for what the icon " +
-			"shows (\"truck\", \"shopping cart\"): only the icons a shop " +
-			"usually takes are also found by their Greek names. Answers at " +
-			"most 20 whole names, the best first; write one into the setting " +
-			"as it is.",
+			"get_block calls an icon. Name the object the icon draws, in " +
+			"English (truck, mail, ruler), and try another word if nothing " +
+			"comes back: only the icons a shop usually takes are also found " +
+			"by their Greek names. Answers at most 20 whole names, the best " +
+			"first; write one into the setting as it is.",
 	}, h.findIcons)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_brand_guide",
