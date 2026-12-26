@@ -1000,6 +1000,208 @@ func TestSetThemeGeneratesScalesAndUpdatesLinkedAction(t *testing.T) {
 	assert.Equal(t, "#1a4485", light2["action"])
 }
 
+func TestSetThemeSetsKeepsAndResetsSectionGrounds(t *testing.T) {
+	f := newBuilderFake(t)
+	session := connect(t, stack(f.serve(t), acme()))
+
+	// Set ground and ink on both schemes (uppercase hex is lowercased).
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 2,
+			"light":    map[string]any{"ground": "#F4F1EA", "ink": "#1C1917"},
+			"dark":     map[string]any{"ground": "#292524", "ink": "#0C0A09"},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out SetThemeOut
+	require.NoError(t, json.Unmarshal(raw, &out))
+	colors := out.Settings["colors"].(map[string]any)
+	light := colors["light"].(map[string]any)
+	dark := colors["dark"].(map[string]any)
+	assert.Equal(t, "#f4f1ea", light["ground"])
+	assert.Equal(t, "#1c1917", light["ink"])
+	assert.Equal(t, "#292524", dark["ground"])
+	assert.Equal(t, "#0c0a09", dark["ink"])
+
+	// Persist the saved draft into the fake so subsequent calls read it back.
+	var themeDoc map[string]any
+	require.NoError(t, json.Unmarshal(f.themeBody, &themeDoc))
+	themeDoc["draft"].(map[string]any)["settings"] = out.Settings
+	f.themeBody, err = json.Marshal(themeDoc)
+	require.NoError(t, err)
+
+	// Changing another colour keeps ground and ink untouched.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 3,
+			"light":    map[string]any{"accent": "#112233"},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var outKeep SetThemeOut
+	require.NoError(t, json.Unmarshal(raw, &outKeep))
+	lightKeep := outKeep.Settings["colors"].(map[string]any)["light"].(map[string]any)
+	assert.Equal(t, "#112233", lightKeep["accent"])
+	assert.Equal(t, "#f4f1ea", lightKeep["ground"])
+	assert.Equal(t, "#1c1917", lightKeep["ink"])
+
+	// Resetting ground on light removes only light.ground; light.ink and dark stay.
+	// Resetting both on dark removes both.
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 4,
+			"light":    map[string]any{"reset": []string{"ground"}},
+			"dark":     map[string]any{"reset": []string{"ground", "ink"}},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var outReset SetThemeOut
+	require.NoError(t, json.Unmarshal(raw, &outReset))
+	colorsReset := outReset.Settings["colors"].(map[string]any)
+	lightReset := colorsReset["light"].(map[string]any)
+	darkReset := colorsReset["dark"].(map[string]any)
+	_, hasLightGround := lightReset["ground"]
+	assert.False(t, hasLightGround, "light.ground must be removed")
+	assert.Equal(t, "#1c1917", lightReset["ink"])
+	_, hasDarkGround := darkReset["ground"]
+	_, hasDarkInk := darkReset["ink"]
+	assert.False(t, hasDarkGround, "dark.ground must be removed")
+	assert.False(t, hasDarkInk, "dark.ink must be removed")
+
+	// Confirm the PUT sent to Django omits the reset keys completely.
+	reqs := f.recorded()
+	var lastPut map[string]any
+	for _, req := range slices.Backward(reqs) {
+		if req.Method == http.MethodPut {
+			require.NoError(t, json.Unmarshal([]byte(req.Body), &lastPut))
+			break
+		}
+	}
+	putColors := lastPut["draft"].(map[string]any)["settings"].(map[string]any)["colors"].(map[string]any)
+	_, putHasLightGround := putColors["light"].(map[string]any)["ground"]
+	assert.False(t, putHasLightGround, "PUT body must omit reset light.ground")
+	assert.Equal(t, "#1c1917", putColors["light"].(map[string]any)["ink"])
+
+	// Persist reset state, then set ground while resetting ink in the same call
+	// (and resetting an already-unset key on dark is a harmless no-op).
+	themeDoc["draft"].(map[string]any)["settings"] = outReset.Settings
+	f.themeBody, err = json.Marshal(themeDoc)
+	require.NoError(t, err)
+
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 5,
+			"light":    map[string]any{"ground": "#ece8df", "reset": []string{"ink"}},
+			"dark":     map[string]any{"reset": []string{"ground"}},
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.Content)
+	raw, _ = json.Marshal(res.StructuredContent)
+	var outSwap SetThemeOut
+	require.NoError(t, json.Unmarshal(raw, &outSwap))
+	lightSwap := outSwap.Settings["colors"].(map[string]any)["light"].(map[string]any)
+	assert.Equal(t, "#ece8df", lightSwap["ground"])
+	_, hasLightInk := lightSwap["ink"]
+	assert.False(t, hasLightInk, "light.ink must be removed")
+}
+
+func TestSetThemeRefusesGroundWhenCatalogueLacksIt(t *testing.T) {
+	f := newBuilderFake(t)
+	var catDoc map[string]any
+	require.NoError(t, json.Unmarshal(f.catBody, &catDoc))
+	lightProps := catDoc["catalogue"].(map[string]any)["documentKinds"].(map[string]any)["theme"].(map[string]any)["schema"].(map[string]any)["properties"].(map[string]any)["colors"].(map[string]any)["properties"].(map[string]any)["light"].(map[string]any)["properties"].(map[string]any)
+	delete(lightProps, "ground")
+	delete(lightProps, "ink")
+	var err error
+	f.catBody, err = json.Marshal(catDoc)
+	require.NoError(t, err)
+
+	session := connect(t, stack(f.serve(t), acme()))
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "set_theme",
+		Arguments: map[string]any{
+			"revision": 2,
+			"light":    map[string]any{"ground": "#f4f1ea"},
+		},
+	})
+	require.NoError(t, err)
+	e := toolError(t, res)
+	assert.Equal(t, mcptool.CodeInvalid, e.Code)
+	assert.Zero(t, f.putCalls.Load(), "must not PUT when catalogue schema rejects ground")
+}
+
+func TestSetThemeRefusesInvalidGroundsAndResets(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     map[string]any
+		wantPath string
+	}{
+		{
+			name: "invalid_ground_hex",
+			args: map[string]any{
+				"revision": 2,
+				"light":    map[string]any{"ground": "beige"},
+			},
+			wantPath: "/colors/light/ground",
+		},
+		{
+			name: "invalid_ink_hex",
+			args: map[string]any{
+				"revision": 2,
+				"dark":     map[string]any{"ink": "#123"},
+			},
+			wantPath: "/colors/dark/ink",
+		},
+		{
+			name: "reset_non_optional_colour",
+			args: map[string]any{
+				"revision": 2,
+				"light":    map[string]any{"reset": []string{"primary"}},
+			},
+			wantPath: "/colors/light/reset/0",
+		},
+		{
+			name: "set_and_reset_same_colour",
+			args: map[string]any{
+				"revision": 2,
+				"light":    map[string]any{"ground": "#f4f1ea", "reset": []string{"ground"}},
+			},
+			wantPath: "/colors/light/ground",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBuilderFake(t)
+			session := connect(t, stack(f.serve(t), acme()))
+
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+				Name:      "set_theme",
+				Arguments: tc.args,
+			})
+			require.NoError(t, err)
+			e := toolError(t, res)
+			assert.Equal(t, mcptool.CodeInvalid, e.Code)
+			require.Len(t, e.Problems, 1)
+			assert.Equal(t, tc.wantPath, e.Problems[0].Path)
+			assert.Equal(t, "invalid_settings", e.Problems[0].Code)
+			assert.Zero(t, f.putCalls.Load(), "must not PUT invalid theme")
+		})
+	}
+}
+
 func TestBuilderUsesCatalogueLanguagesOverStoreDefault(t *testing.T) {
 	f := newBuilderFake(t)
 	// Store's default locale is "en", while the builder catalogue's base is "el"

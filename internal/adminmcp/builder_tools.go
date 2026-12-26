@@ -2042,16 +2042,19 @@ func (h *handlers) setTexts(
 }
 
 type ThemeSchemeIn struct {
-	Primary   string `json:"primary,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade primary scale"`
-	Secondary string `json:"secondary,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade secondary scale"`
-	Neutral   string `json:"neutral,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade neutral scale"`
-	Action    string `json:"action,omitempty" jsonschema:"hex colour #RRGGBB for primary buttons and links"`
-	Accent    string `json:"accent,omitempty" jsonschema:"hex colour #RRGGBB for accents"`
-	Success   string `json:"success,omitempty" jsonschema:"hex colour #RRGGBB"`
-	Warning   string `json:"warning,omitempty" jsonschema:"hex colour #RRGGBB"`
-	Error     string `json:"error,omitempty" jsonschema:"hex colour #RRGGBB"`
-	Info      string `json:"info,omitempty" jsonschema:"hex colour #RRGGBB"`
-	Liked     string `json:"liked,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Primary   string   `json:"primary,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade primary scale"`
+	Secondary string   `json:"secondary,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade secondary scale"`
+	Neutral   string   `json:"neutral,omitempty" jsonschema:"hex colour #RRGGBB; generates the 11-shade neutral scale"`
+	Action    string   `json:"action,omitempty" jsonschema:"hex colour #RRGGBB for primary buttons and links"`
+	Accent    string   `json:"accent,omitempty" jsonschema:"hex colour #RRGGBB for accents"`
+	Success   string   `json:"success,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Warning   string   `json:"warning,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Error     string   `json:"error,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Info      string   `json:"info,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Liked     string   `json:"liked,omitempty" jsonschema:"hex colour #RRGGBB"`
+	Ground    string   `json:"ground,omitempty" jsonschema:"hex colour #RRGGBB for the muted ground of a page's sections; omit to keep, or name \"ground\" in reset to use the design's own"`
+	Ink       string   `json:"ink,omitempty" jsonschema:"hex colour #RRGGBB for the dark ground of a page's sections; omit to keep, or name \"ink\" in reset to use the design's own"`
+	Reset     []string `json:"reset,omitempty" jsonschema:"optional colours to give back to the design (removes the override): \"ground\" and/or \"ink\""`
 }
 
 type ThemeFontsIn struct {
@@ -2109,15 +2112,48 @@ func applyThemeScheme(
 		{"error", in.Error},
 		{"info", in.Info},
 		{"liked", in.Liked},
+		{"ground", in.Ground},
+		{"ink", in.Ink},
 	}
 	for _, f := range plainFields {
 		checkHex(f.field, f.val)
 	}
+	hasResetErr := false
+	seenReset := map[string]bool{}
+	for i, field := range in.Reset {
+		switch field {
+		case "ground", "ink":
+			if seenReset[field] {
+				continue
+			}
+			seenReset[field] = true
+			if (field == "ground" && in.Ground != "") ||
+				(field == "ink" && in.Ink != "") {
+				hasResetErr = true
+				probs = append(probs, mcptool.Problem{
+					Path:    "/colors/" + name + "/" + field,
+					Code:    "invalid_settings",
+					Message: field + " cannot be both set and reset in the same call",
+				})
+			}
+		default:
+			hasResetErr = true
+			probs = append(probs, mcptool.Problem{
+				Path:    "/colors/" + name + "/reset/" + strconv.Itoa(i),
+				Code:    "invalid_settings",
+				Message: fmt.Sprintf("%q cannot be reset; only ground and ink are optional", field),
+			})
+		}
+	}
 	if len(probs) > 0 {
+		hint := "provide colours as 6-digit hex strings (#RRGGBB)"
+		if hasResetErr {
+			hint = `provide colours as 6-digit hex strings (#RRGGBB); reset takes only "ground" and/or "ink" and cannot reset a colour set in the same call`
+		}
 		return &mcptool.ToolError{
 			Code:     mcptool.CodeInvalid,
 			Problems: probs,
-			Hint:     "provide colours as 6-digit hex strings (#RRGGBB)",
+			Hint:     hint,
 		}
 	}
 
@@ -2148,6 +2184,9 @@ func applyThemeScheme(
 		if f.val != "" {
 			scheme[f.field] = strings.ToLower(f.val)
 		}
+	}
+	for field := range seenReset {
+		delete(scheme, field)
 	}
 	return nil
 }
