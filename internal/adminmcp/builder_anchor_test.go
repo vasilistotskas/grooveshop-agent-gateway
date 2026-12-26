@@ -111,3 +111,94 @@ func TestTheWorkingPartsHintFollowsDjangosCodes(t *testing.T) {
 	assert.Equal(t, about, hint("anchor_repeated"))
 	assert.Equal(t, about, hint("invalid_settings", "anchor_hidden"))
 }
+
+func groupDraft(t *testing.T, name string) *builderFake {
+	t.Helper()
+	f := newBuilderFake(t)
+	f.catBody = loadFixture(t, shortFixture)
+	var raw struct {
+		Catalogue struct {
+			Defaults map[string]json.RawMessage `json:"groupDefaults"`
+		} `json:"catalogue"`
+	}
+	require.NoError(t, json.Unmarshal(f.catBody, &raw))
+	draft := raw.Catalogue.Defaults[name]
+	if name == "mobile" {
+		draft = json.RawMessage(`{"sections":{},"order":[]}`)
+	}
+	require.NotNil(t, draft)
+	body, err := json.Marshal(map[string]any{
+		"key": "group:" + name, "kind": "group", "draftRevision": 7,
+		"draft": draft, "i18n": map[string]any{},
+	})
+	require.NoError(t, err)
+	f.docBody = body
+	return f
+}
+
+func TestGroupWorkingPartsAreNamed(t *testing.T) {
+	for name, typ := range map[string]string{"header": "header_menu", "footer": "footer_menu"} {
+		t.Run(name, func(t *testing.T) {
+			f := groupDraft(t, name)
+			session := connect(t, stack(f.serve(t), acme()))
+			key := "group:" + name
+			args := map[string]any{"page": key}
+			blocks := listed(callOK(t, session, "list_blocks", args))
+			assert.Equal(t, []any{key}, blocks[typ]["anchorOf"])
+			assert.Equal(t, []any{key}, callOK(t, session, "get_block",
+				map[string]any{"type": typ})["anchorOf"])
+			sections := callOK(t, session, "get_page", args)["sections"].([]any)
+			require.Len(t, sections, 1)
+			assert.Equal(t, []any{key}, sections[0].(map[string]any)["anchorOf"])
+			assert.Contains(t, blocks, "free_section")
+		})
+	}
+}
+
+func TestFreeSectionAboveTheFooterOnlyWhereAccepted(t *testing.T) {
+	f := groupDraft(t, "mobile")
+	session := connect(t, stack(f.serve(t), acme()))
+	args := map[string]any{"page": "group:mobile", "type": "free_section",
+		"revision": 7, "at": 0, "blocks": []map[string]any{{"type": "separator"}}}
+	e := callRefused(t, session, "add_section", args)
+	require.Len(t, e.Problems, 1)
+	assert.Equal(t, "block_not_allowed_here", e.Problems[0].Code)
+	assert.Zero(t, f.putCalls.Load())
+
+	f = groupDraft(t, "footer")
+	session = connect(t, stack(f.serve(t), acme()))
+	args["page"] = "group:footer"
+	added := callOK(t, session, "add_section", args)["node"].(map[string]any)
+	draft, _ := lastPut(t, f)
+	assert.Equal(t, []string{added["id"].(string), "footer_menu"}, draft.Order)
+}
+
+func TestMissingGroupAnchorBreaksTheCatalogue(t *testing.T) {
+	var raw django.BuilderCatalogue
+	require.NoError(t, json.Unmarshal(without(t, "footer_menu"), &raw))
+	_, err := parseCatalogue(&raw, noDesign)
+	require.EqualError(t, err, "adminmcp: catalogue: group footer names unknown anchor footer_menu")
+}
+
+func TestGroupRulesExtendTheBlocksPageRules(t *testing.T) {
+	raw := []byte(`{"$defs":{},"childGroups":{},
+		"blocks":[
+			{"type":"menu","kinds":["section"],"groups":["top","bottom"],"anchorOf":["links"]},
+			{"type":"banner","kinds":["section"]}
+		],
+		"groupAnchors":{"top":"menu","bottom":"menu"},
+		"groupAccepts":{"top":["banner"]}}`)
+	blocks, err := blocksIn(raw)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"links", "group:bottom", "group:top"}, blocks[0].AnchorOf)
+	for key, want := range map[string][]SectionType{
+		"group:top":    {{Type: "menu"}, {Type: "banner"}},
+		"group:bottom": {{Type: "menu"}},
+		"page:about":   {{Type: "banner"}},
+		"page:links":   {{Type: "menu"}, {Type: "banner"}},
+	} {
+		got, err := SectionTypesIn(raw, key)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, key)
+	}
+}

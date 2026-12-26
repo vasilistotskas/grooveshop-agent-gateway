@@ -362,10 +362,14 @@ Loads when working on the staff server. It must not import
     longer names, so moving or removing it alone is refused too, problem
     `parent_not_offered`, naming the parent, which can be removed as a
     whole.
-  - **A page's working part** (its anchor, gateway#313): a section whose
-    catalogue entry has `anchorOf` (`catalogueBlock.AnchorOf`), the pages
-    it is the working part of (`contact_form` on `contact`). Such a page
-    holds it exactly once, at the top level and shown; it may be moved.
+  - **Working parts of pages and groups** (gateway#313, #331). The
+    catalogue gives page names in each block’s `anchorOf`. `parseDesign`
+    appends the document keys from `groupAnchors` (such as `group:footer`)
+    to `catalogueBlock.AnchorOf` and refuses a missing block. The store’s
+    header and footer appear on every page. Each document keeps its own
+    working part exactly once, at the top level and shown. It may move.
+    `groupAccepts` lets a group take extra sections alongside its own
+    without restricting those sections to groups.
     `get_page`, `list_blocks` and `get_block` show `anchorOf`, and the
     tools' descriptions and the editor's prompt say what it means. The rule
     is Django's alone (`builder/anchors.py`): no tool refuses first, so
@@ -380,6 +384,9 @@ Loads when working on the staff server. It must not import
     (`create_page` takes only `page:` keys); one that ever does starts from
     the catalogue's `templateDefaults`, which holds the anchor. Guards:
     `TestAPagesWorkingPartIsNamed`,
+    `TestGroupWorkingPartsAreNamed`, `TestGroupRulesExtendTheBlocksPageRules`,
+    `TestFreeSectionAboveTheFooterOnlyWhereAccepted`,
+    `TestMissingGroupAnchorBreaksTheCatalogue`,
     `TestDjangosRefusalToRemoveTheWorkingPartSaysWhatToDo`,
     `TestTheWorkingPartsHintFollowsDjangosCodes`,
     `TestListBlocksFollowsPlacement`,

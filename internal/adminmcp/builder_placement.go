@@ -29,7 +29,8 @@ func placementAllowed(b *catalogueBlock, documentKey string) bool {
 		return slices.Contains(b.Groups, builderThemeGroup)
 	}
 	if kind == "group" {
-		return name != "" && slices.Contains(b.Groups, name)
+		return name != "" && (slices.Contains(b.Groups, name) ||
+			slices.Contains(b.acceptedBy, name))
 	}
 	if slices.Contains(b.AnchorOf, name) {
 		return true

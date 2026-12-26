@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -67,10 +68,10 @@ type catalogueBlock struct {
 	Kinds     []string          `json:"kinds"`
 	Groups    []string          `json:"groups"`
 	Templates []string          `json:"templates"`
-	// AnchorOf names the pages whose working part this section is (the
-	// contact page's form): such a page holds it exactly once, shown,
-	// which Django enforces (anchor_missing, anchor_hidden,
-	// anchor_repeated).
+	// Extra groups accept this section without restricting it to groups.
+	acceptedBy []string
+	// AnchorOf holds page names and group document keys. Django keeps
+	// their working part at the top level, once and shown.
 	AnchorOf   []string          `json:"anchorOf,omitempty"`
 	Deprecated bool              `json:"deprecated,omitempty"`
 	Presets    []cataloguePreset `json:"presets"`
@@ -213,6 +214,21 @@ func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
 	}
 	for i := range d.blocks {
 		d.byType[d.blocks[i].Type] = &d.blocks[i]
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.GroupAnchors)) {
+		typ := c.GroupAnchors[name]
+		b := d.byType[typ]
+		if b == nil {
+			return nil, fmt.Errorf("catalogue: group %s names unknown anchor %s", name, typ)
+		}
+		b.AnchorOf = append(b.AnchorOf, "group:"+name)
+	}
+	for name, types := range c.GroupAccepts {
+		for _, typ := range types {
+			if b := d.byType[typ]; b != nil {
+				b.acceptedBy = append(b.acceptedBy, name)
+			}
+		}
 	}
 	if len(c.DocumentKinds) > 0 {
 		if err := json.Unmarshal(c.DocumentKinds, &d.documentKinds); err != nil {

@@ -84,16 +84,19 @@ type BuilderCatalogueLimits struct {
 
 // BuilderCataloguePayload is the storefront's catalogue payload as Django
 // serves it under GET /builder/catalogue. Only hash and blocks are fixed in
-// Django's OpenAPI schema; documentKinds and templates belong to the
-// storefront and are decoded in adminmcp. Defs and ChildGroups are the shapes
+// Django's OpenAPI schema. Document kinds, templates, group anchors and
+// the extra sections groups accept come from the storefront and are
+// decoded in adminmcp. Defs and ChildGroups are the shapes
 // and the lists of block types the blocks name (adminmcp.shortForm). IconSets are the names an icon setting may hold, by set ("lucide":
 // ["zap", …] is i-lucide-zap), nil in a catalogue that lists none, and Icons
 // the ones a shop usually takes.
 type BuilderCataloguePayload struct {
-	Hash          string            `json:"hash"`
-	Blocks        []json.RawMessage `json:"blocks"`
-	DocumentKinds json.RawMessage   `json:"documentKinds" contract:"undocumented"`
-	Templates     []string          `json:"templates" contract:"undocumented"`
+	Hash          string              `json:"hash"`
+	Blocks        []json.RawMessage   `json:"blocks"`
+	DocumentKinds json.RawMessage     `json:"documentKinds" contract:"undocumented"`
+	Templates     []string            `json:"templates" contract:"undocumented"`
+	GroupAnchors  map[string]string   `json:"groupAnchors" contract:"undocumented"`
+	GroupAccepts  map[string][]string `json:"groupAccepts" contract:"undocumented"`
 
 	Defs        map[string]json.RawMessage `json:"$defs" contract:"undocumented"`
 	ChildGroups map[string][]string        `json:"childGroups" contract:"undocumented"`
