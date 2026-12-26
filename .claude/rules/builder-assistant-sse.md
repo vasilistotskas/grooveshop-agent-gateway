@@ -196,7 +196,8 @@ that disconnects cancels the model call and gets no event, as on `/chat`.
   (`optionalLanguages`) left out unless asked for; only what was asked,
   only in the selected node; a section's named parts (get_page's `slot`,
   "the second button" is `secondaryButton`) changed and hidden by their
-  id, never removed or moved; the page's working part (`anchorOf`) moved
+  id, never removed or moved. The working part (`anchorOf`) of a page or of
+  the store's header or footer (both appear on every page) can be moved
   when asked, never hidden, removed or added again, a plan's section of
   its type being the one on the page; a section first, and single blocks
   (`list_blocks` with `group`) only for what no section does; `get_block`

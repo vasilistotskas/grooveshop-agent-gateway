@@ -326,7 +326,10 @@ Loads when working on the staff server. It must not import
     (grooveshop-infrastructure, `scripts/check-api-contract.py`) lets a
     storefront with this form out only beside a gateway release that
     carries `testdata/fixtures/django/builder_catalogue_short.json`: keep
-    that file where it is, with the test that reads it. Guards:
+    that file where it is, with the test that reads it. Refresh the full
+    snapshot and placement cases with `node scripts/sync-builder-catalogue.mjs`
+    from the sibling storefront checkout. The smaller Django sample is a
+    hand-recorded subset for individual tool tests. Guards:
     `TestTheStorefrontsCatalogueIsWrittenOut`,
     `TestANameThatStandsForNothingBreaksTheCatalogue`,
     `TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced`.
@@ -359,10 +362,17 @@ Loads when working on the staff server. It must not import
     longer names, so moving or removing it alone is refused too, problem
     `parent_not_offered`, naming the parent, which can be removed as a
     whole.
-  - **A page's working part** (its anchor, gateway#313): a section whose
-    catalogue entry has `anchorOf` (`catalogueBlock.AnchorOf`), the pages
-    it is the working part of (`contact_form` on `contact`). Such a page
-    holds it exactly once, at the top level and shown; it may be moved.
+  - **Working parts of pages and groups** (gateway#313, #331). The
+    catalogue gives page names in each block's `anchorOf`. `parseDesign`
+    appends the document keys from `groupAnchors` (such as `group:footer`)
+    to `catalogueBlock.AnchorOf` and refuses a missing block. The store's
+    header and footer appear on every page. Each document keeps its own
+    working part exactly once, at the top level and shown. It may move.
+    `groupAccepts` lets a group take extra sections alongside its own
+    without restricting those sections to groups. `templateAccepts` lists
+    all a page type takes beside its anchor (`message`), so every other
+    section is refused there. A name in these lists without a block is one
+    whose feature the store has off.
     `get_page`, `list_blocks` and `get_block` show `anchorOf`, and the
     tools' descriptions and the editor's prompt say what it means. The rule
     is Django's alone (`builder/anchors.py`): no tool refuses first, so
@@ -370,13 +380,19 @@ Loads when working on the staff server. It must not import
     `anchor_hidden` and `anchor_repeated` come back with its reason and
     what to do instead (`invalidDocumentHint`). The editor's copy never
     reaches Django: there the prompt states the rule, and the storefront's
-    editor offers no change that breaks it (storefront#835). The anchor
+    editor offers no change that breaks a page's (storefront#835; the
+    header's and the footer's: storefront#962). The anchor
     goes on its page under either key, `template:contact` and
     `page:contact` (`placementAllowed`, held to the storefront's
     `placement-cases.json`). No tool starts a template's first draft
     (`create_page` takes only `page:` keys); one that ever does starts from
     the catalogue's `templateDefaults`, which holds the anchor. Guards:
     `TestAPagesWorkingPartIsNamed`,
+    `TestGroupWorkingPartsAreNamed`, `TestGroupRulesExtendTheBlocksPageRules`,
+    `TestFreeSectionAboveTheFooterOnlyWhereAccepted`,
+    `TestAPageTypeThatListsItsSectionsTakesNoOther`,
+    `TestAnAcceptedSectionTheStoreLacksIsNoFault`,
+    `TestMissingGroupAnchorBreaksTheCatalogue`,
     `TestDjangosRefusalToRemoveTheWorkingPartSaysWhatToDo`,
     `TestTheWorkingPartsHintFollowsDjangosCodes`,
     `TestListBlocksFollowsPlacement`,

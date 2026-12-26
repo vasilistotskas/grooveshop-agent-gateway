@@ -1,0 +1,11 @@
+kind: improved
+area: content
+audience: admin
+feature: null
+guide: /admin/content/page-builder
+el:
+  title: Αλλαγές στην κεφαλίδα και το υποσέλιδο με AI
+  body: Ο Βοηθός του Page Builder και η εφαρμογή AI σας προσθέτουν ελεύθερη ενότητα πάνω ή κάτω από το μενού της κεφαλίδας ή του υποσέλιδου. Μετά τη δημοσίευση φαίνεται σε κάθε σελίδα. Για την εφαρμογή AI, αποθηκεύστε πρώτα μία φορά την κεφαλίδα ή το υποσέλιδο στο Page Builder.
+en:
+  title: Edit the header and footer with AI
+  body: Ask the page assistant or your connected AI app to add a free section above or below the menu in the header or footer. For the AI app, first save the header or footer once in the Page Builder. Changes appear on every page once published.

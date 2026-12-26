@@ -52,13 +52,18 @@ func TestSystemPrompt(t *testing.T) {
 	// fixed parts, hidden, never removed (gateway#249).
 	assert.Contains(t, p, `"the second button" is its secondaryButton part`)
 	assert.Contains(t, p, "a part can never be removed or moved")
-	// The contact page's form is its working part: Django refuses a page
-	// without it, and the editor's copy never reaches Django (gateway#313).
-	assert.Contains(t, p, "- A section with anchorOf is the page's working "+
-		"part (the contact page's form): the page holds it exactly once and "+
-		"always shown. Move it, or put sections above or below it, when "+
-		"asked; never hide it, remove it or add another. When a plan names "+
-		"its type, use the one on the page.")
+	// The editor works on a copy, so Django cannot enforce this here.
+	assert.Contains(t, strings.Split(p, "\n"), "- A section with anchorOf is "+
+		"the working part of a page or of the store's header or footer. "+
+		"The header and footer appear on every page. Keep the working "+
+		"part visible exactly once in its document. When asked, move it "+
+		"or put sections above or below it. If a plan names its type, "+
+		"reuse it. Never hide, remove or duplicate it. Asked to, do not: "+
+		"say that the page needs it, or, for the header and footer, every "+
+		"page of the store.")
+	assert.NotContains(t, p, "header_menu")
+	assert.NotContains(t, p, "footer_menu")
+	assert.NotContains(t, p, "free_section")
 
 	// A page is made of sections; single blocks are for what none of them
 	// does (storefront#891).

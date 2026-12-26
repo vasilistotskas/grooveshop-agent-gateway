@@ -22,17 +22,22 @@ func parseDocumentKey(key string) (kind, name string) {
 // Django's _placement_allowed. A nil Groups or Templates means the key was
 // absent/null in the catalogue; a non-nil empty one means it was explicitly
 // []. A page's anchor goes on that page under either of its keys,
-// template:contact and page:contact.
+// template:contact and page:contact. A page type in templateAccepts takes
+// only its anchor and the sections listed (Django's accepts_section).
 func placementAllowed(b *catalogueBlock, documentKey string) bool {
 	kind, name := parseDocumentKey(documentKey)
 	if kind == "theme" {
 		return slices.Contains(b.Groups, builderThemeGroup)
 	}
 	if kind == "group" {
-		return name != "" && slices.Contains(b.Groups, name)
+		return name != "" && (slices.Contains(b.Groups, name) ||
+			slices.Contains(b.acceptedBy, name))
 	}
 	if slices.Contains(b.AnchorOf, name) {
 		return true
+	}
+	if slices.Contains(b.refusedBy, name) {
+		return false
 	}
 	tmpl := name
 	if kind == "page" {

@@ -172,7 +172,8 @@ func (f *builderFake) serve(t *testing.T) *django.Client {
 			} else {
 				_, _ = w.Write(docsFixture)
 			}
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/page:about":
+		case r.Method == http.MethodGet && (r.URL.Path == "/api/v1/builder/documents/page:about" ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/builder/documents/group:")):
 			_, _ = w.Write(f.docBody)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/builder/documents/theme":
 			_, _ = w.Write(f.themeBody)

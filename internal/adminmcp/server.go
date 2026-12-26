@@ -176,6 +176,10 @@ const reviewBuyerUnknown = " Nothing here says whether a reviewer bought " +
 var builderUntrustedNote = mcptool.UntrustedNote(
 	"Page copy, labels and media alt text stored in the store")
 
+const anchorNote = " A section with anchorOf is the working part of a page " +
+	"or of the store's header or footer. The header and footer appear " +
+	"on every page. Keep the working part visible exactly once in its document."
+
 var storeContentUntrustedNote = mcptool.UntrustedNote(
 	"Product, blog post and page text stored in the store")
 
@@ -359,10 +363,8 @@ func addTools(
 			"(optionalLanguages), root settings and texts (@document), and " +
 			"its ordered sections and child blocks with settings separated " +
 			"from translatable texts. A block with a slot is its section's " +
-			"fixed part (secondaryButton is the second button). A section " +
-			"with anchorOf is the page's working part (the contact page's " +
-			"form)." +
-			builderUntrustedNote,
+			"fixed part (secondaryButton is the second button)." +
+			anchorNote + builderUntrustedNote,
 	}, h.getPage)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "list_blocks",
@@ -370,9 +372,8 @@ func addTools(
 		Description: "Block and section types allowed in one page-builder " +
 			"document, with each one's purpose (what it looks like and " +
 			"when to use it: choose by it), child rules, limits, " +
-			"translatable pointers, reference kinds and preset names. A " +
-			"type with anchorOf is the working part of the pages it names. " +
-			"Choose a section first. An entry @name in children.allowed " +
+			"translatable pointers, reference kinds and preset names." +
+			anchorNote + " Choose a section first. An entry @name in children.allowed " +
 			"stands for every block of the group of that name (groups): " +
 			"for what no section does, call again with group to list them.",
 	}, h.listBlocks)
@@ -381,7 +382,7 @@ func addTools(
 		Annotations: mcptool.ReadOnly("Get a block schema"),
 		Description: "Purpose, full JSON Schema, version, translatable pointers, " +
 			"references, link references, data props, default preset " +
-			"and fixed parts (parts: slot to block type) for one block type.",
+			"and fixed parts (parts: slot to block type) for one block type." + anchorNote,
 	}, h.getBlock)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:         "find_link_targets",
@@ -494,8 +495,7 @@ func addTools(
 			"parts (get_block's parts) comes with each of them, made from " +
 			"its own block's default preset, under the slot get_page " +
 			"shows: set their texts and settings " +
-			"by their ids. A page holds its working part (a type with " +
-			"anchorOf) exactly once: add it only when get_page shows " +
+			"by their ids." + anchorNote + " Add it only when get_page shows " +
 			"none. Requires the revision from your last read " +
 			"or write; never publishes." + builderUntrustedNote,
 	}, h.addSection)
@@ -505,8 +505,7 @@ func addTools(
 		Annotations: mcptool.Changes("Update a section or block"),
 		Description: "Merge non-text settings or toggle disabled on one " +
 			"section, block or fixed part in a page draft; disabled is " +
-			"how a fixed part is hidden. The page's working part (a " +
-			"section with anchorOf) cannot be hidden. Use set_texts for " +
+			"how a fixed part is hidden." + anchorNote + " Use set_texts for " +
 			"translatable text fields, and " + h.surface.brandGuideCue() +
 			". Never publishes." + builderUntrustedNote,
 	}, h.updateSection)
@@ -517,8 +516,8 @@ func addTools(
 		Description: "Move a section or child block to a new 0-based " +
 			"index within its parent's list in a page draft, with its " +
 			"child blocks and fixed parts. A fixed part (a block with a " +
-			"slot) never moves; the page's working part (a section with " +
-			"anchorOf) may, so other sections go above or below it. " +
+			"slot) never moves." + anchorNote + " You may move it or " +
+			"put other sections above or below it. " +
 			"Never publishes." + builderUntrustedNote,
 	}, h.moveSection)
 	add(srv, rec, keep, &mcp.Tool{
@@ -527,9 +526,8 @@ func addTools(
 		Annotations: mcptool.Changes("Remove a section or block"),
 		Description: "Remove a section or block (and its children and " +
 			"fixed parts) from a page draft. A fixed part (a block with a " +
-			"slot) is never removed: hide it with update_section. The " +
-			"page's working part (a section with anchorOf) can be neither " +
-			"removed nor hidden. A removal can be " +
+			"slot) is never removed: hide it with update_section." +
+			anchorNote + " Never remove or hide it. A removal can be " +
 			"undone via list_versions and restore_version. Never publishes.",
 	}, h.removeSection)
 	add(srv, rec, keep, &mcp.Tool{
@@ -766,9 +764,10 @@ func invalidDocumentHint(problems []django.BuilderProblem) string {
 			p.Code == django.CodeAnchorHidden ||
 			p.Code == django.CodeAnchorRepeated
 	}) {
-		hint += "; an anchor_ problem is about the page's working part, the " +
-			"section its detail names, which the page holds exactly once " +
-			"and shown: do not remove, hide or add it again, move it with " +
+		hint += "; an anchor_ problem is about the page's working part " +
+			"or that of the store's header or footer. The header and footer " +
+			"appear on every page. Keep the section its detail names visible exactly once " +
+			"in its document. Do not remove, hide or add it again. Move it with " +
 			"move_section or change the sections around it, and tell the " +
 			"person why. When get_page shows none, add it with " +
 			"add_section before any other change; when it shows it " +

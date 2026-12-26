@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -67,10 +68,12 @@ type catalogueBlock struct {
 	Kinds     []string          `json:"kinds"`
 	Groups    []string          `json:"groups"`
 	Templates []string          `json:"templates"`
-	// AnchorOf names the pages whose working part this section is (the
-	// contact page's form): such a page holds it exactly once, shown,
-	// which Django enforces (anchor_missing, anchor_hidden,
-	// anchor_repeated).
+	// acceptedBy names the groups that take this section without its being
+	// a group's own; refusedBy the page types that list what they take
+	// (templateAccepts) and leave it out.
+	acceptedBy, refusedBy []string
+	// AnchorOf holds page names and group document keys. Django keeps
+	// their working part at the top level, once and shown.
 	AnchorOf   []string          `json:"anchorOf,omitempty"`
 	Deprecated bool              `json:"deprecated,omitempty"`
 	Presets    []cataloguePreset `json:"presets"`
@@ -213,6 +216,30 @@ func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
 	}
 	for i := range d.blocks {
 		d.byType[d.blocks[i].Type] = &d.blocks[i]
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.GroupAnchors)) {
+		typ := c.GroupAnchors[name]
+		b := d.byType[typ]
+		if b == nil {
+			return nil, fmt.Errorf("catalogue: group %s names unknown anchor %s", name, typ)
+		}
+		b.AnchorOf = append(b.AnchorOf, "group:"+name)
+	}
+	// Django leaves a block whose feature is off out of blocks, not out of
+	// the lists that name it, so a name without a block is no fault here.
+	for name, types := range c.GroupAccepts {
+		for _, typ := range types {
+			if b := d.byType[typ]; b != nil {
+				b.acceptedBy = append(b.acceptedBy, name)
+			}
+		}
+	}
+	for name, types := range c.TemplateAccepts {
+		for i := range d.blocks {
+			if b := &d.blocks[i]; !slices.Contains(types, b.Type) {
+				b.refusedBy = append(b.refusedBy, name)
+			}
+		}
 	}
 	if len(c.DocumentKinds) > 0 {
 		if err := json.Unmarshal(c.DocumentKinds, &d.documentKinds); err != nil {

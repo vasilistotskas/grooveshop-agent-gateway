@@ -19,7 +19,7 @@ import (
 
 // builder_catalogue_short.json is what Django's GET /builder/catalogue
 // answers for a store of the default design: the storefront's own catalogue
-// of v3.427.0 (its test/fixtures/builder/catalogue/default.json) with the
+// (its test/fixtures/builder/catalogue/default.json) with the
 // limits and languages. The infrastructure's deploy gate takes the file in a
 // release as the proof that the release reads the short form
 // (scripts/check-api-contract.py, GATEWAY_READS_SHORT): moving it changes the
@@ -39,13 +39,13 @@ func TestTheStorefrontsCatalogueIsWrittenOut(t *testing.T) {
 	d, err := parseCatalogue(catalogueFixture(t), noDesign)
 	require.NoError(t, err)
 
-	require.Len(t, d.blocks, 107)
+	require.Len(t, d.blocks, 149)
 	for _, b := range d.blocks {
 		assert.NotContains(t, string(b.Schema), "$ref", b.Type)
 		assert.NotContains(t, strings.Join(b.Children.Allowed, " "), "@", b.Type)
 	}
 	assert.Equal(t, []string{"@element"}, d.byType["card"].Children.Written)
-	assert.Len(t, d.byType["card"].Children.Allowed, 29)
+	assert.Len(t, d.byType["card"].Children.Allowed, 51)
 }
 
 // smallCatalogue is a sound catalogue in the short form, less or more what
@@ -170,7 +170,7 @@ func TestListBlocksGivesSectionsFirstAndAGroupWhenAsked(t *testing.T) {
 	require.Len(t, groups, 1)
 	group := groups[0].(map[string]any)
 	assert.Equal(t, "element", group["name"])
-	assert.EqualValues(t, 29, group["count"])
+	assert.EqualValues(t, 51, group["count"])
 	assert.Contains(t, group["purpose"], "@element")
 
 	second := callOK(t, session, "list_blocks",
@@ -303,7 +303,7 @@ func TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced(t *testing.T) {
 		map[string]any{"page": "page:about", "group": "element"})
 	assert.NotContains(t, listed(out), "card")
 	groups := out["groups"].([]any)
-	assert.EqualValues(t, 28, groups[0].(map[string]any)["count"])
+	assert.EqualValues(t, 50, groups[0].(map[string]any)["count"])
 
 	callRefused(t, session, "add_section", addTo("c2", "card"))
 	assert.Zero(t, f.putCalls.Load())

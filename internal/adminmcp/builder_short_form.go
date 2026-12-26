@@ -250,9 +250,9 @@ func blocksIn(catalogue []byte) ([]catalogueBlock, error) {
 	if err := json.Unmarshal(catalogue, &file); err != nil {
 		return nil, fmt.Errorf("adminmcp: catalogue: %w", err)
 	}
-	blocks, _, err := readBlocks(&file)
+	design, err := parseDesign(&file)
 	if err != nil {
 		return nil, fmt.Errorf("adminmcp: %w", err)
 	}
-	return blocks, nil
+	return design.blocks, nil
 }
