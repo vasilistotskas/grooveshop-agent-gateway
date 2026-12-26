@@ -1276,6 +1276,14 @@
                     "liked": {
                       "type": "string",
                       "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "ground": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "ink": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
                     }
                   },
                   "required": [
@@ -1555,6 +1563,14 @@
                       "pattern": "^#[0-9a-fA-F]{6}$"
                     },
                     "liked": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "ground": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "ink": {
                       "type": "string",
                       "pattern": "^#[0-9a-fA-F]{6}$"
                     }

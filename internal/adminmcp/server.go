@@ -536,10 +536,11 @@ func addTools(
 		Meta:        h.surface.draftView(),
 		Annotations: mcptool.Changes("Update theme draft"),
 		Description: "Update the store's theme draft (light/dark brand " +
-			"colours, fonts, radius, container width). Brand colours " +
-			"(primary, secondary, neutral) automatically generate their " +
-			"11-shade OKLCH scales. Call check_page([\"theme\"]) afterward " +
-			"to check colour contrast. Never publishes.",
+			"colours, optional section grounds, fonts, radius, container " +
+			"width). Brand colours (primary, secondary, neutral) " +
+			"automatically generate their 11-shade OKLCH scales. Call " +
+			"check_page([\"theme\"]) afterward to check colour contrast. " +
+			"Never publishes.",
 	}, h.setTheme)
 	add(srv, rec, keep, &mcp.Tool{
 		Name:        "restore_version",
