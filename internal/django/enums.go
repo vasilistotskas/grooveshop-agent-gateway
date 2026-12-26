@@ -23,6 +23,20 @@ const (
 	PaymentStatusCompleted  = "COMPLETED"
 )
 
+// The units of a pack and of a price per unit the feeds convert
+// (Django's product.enum.unit). A wash and a dose have no counterpart in
+// any converted unit, so they are not named here.
+const (
+	UnitGram        = "g"
+	UnitKilogram    = "kg"
+	UnitMillilitre  = "ml"
+	UnitLitre       = "l"
+	UnitMetre       = "m"
+	UnitSquareMetre = "m2"
+	UnitCubicMetre  = "m3"
+	UnitPiece       = "piece"
+)
+
 // ChargedPaymentStatuses are the payment states in which the buyer's
 // money was taken, kept or refunded since (Django's
 // CHARGED_PAYMENT_STATUSES).

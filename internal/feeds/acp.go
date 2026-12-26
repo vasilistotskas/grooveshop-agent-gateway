@@ -17,6 +17,27 @@ type acpPrice struct {
 	Currency string `json:"currency"`
 }
 
+// acpUnitPrice is the price of one Reference of the product, beside what
+// the pack holds (Measure).
+type acpUnitPrice struct {
+	Amount    int64               `json:"amount"`
+	Currency  string              `json:"currency"`
+	Measure   acpMeasure          `json:"measure"`
+	Reference acpReferenceMeasure `json:"reference"`
+}
+
+// The spec's unit labels are free strings, so Django's own units go out,
+// a wash and a dose included.
+type acpMeasure struct {
+	Value json.Number `json:"value"`
+	Unit  string      `json:"unit"`
+}
+
+type acpReferenceMeasure struct {
+	Value int    `json:"value"`
+	Unit  string `json:"unit"`
+}
+
 // acpDescription is the spec's structured description (plain/html/markdown,
 // at least one).
 type acpDescription struct {
@@ -40,6 +61,7 @@ type acpVariant struct {
 	URL          string           `json:"url,omitempty"`
 	Price        *acpPrice        `json:"price,omitempty"`
 	ListPrice    *acpPrice        `json:"list_price,omitempty"`
+	UnitPrice    *acpUnitPrice    `json:"unit_price,omitempty"`
 	Availability *acpAvailability `json:"availability,omitempty"`
 	Condition    []string         `json:"condition,omitempty"`
 	Media        []acpMedia       `json:"media,omitempty"`
@@ -121,11 +143,25 @@ func acpProductOf(it *feedItem) acpProduct {
 				Amount: it.EffectiveMinor, Currency: it.Currency,
 			},
 			ListPrice: listPrice,
+			UnitPrice: acpUnitPriceOf(it),
 			Availability: &acpAvailability{
 				Available: it.InStock, Status: status,
 			},
 			Condition: []string{"new"},
 			Media:     media,
 		}},
+	}
+}
+
+func acpUnitPriceOf(it *feedItem) *acpUnitPrice {
+	u := it.UnitPricing
+	if u == nil {
+		return nil
+	}
+	return &acpUnitPrice{
+		Amount:    u.AmountMinor,
+		Currency:  it.Currency,
+		Measure:   acpMeasure{Value: u.Quantity, Unit: u.Unit},
+		Reference: acpReferenceMeasure{Value: 1, Unit: u.Per},
 	}
 }

@@ -119,7 +119,9 @@ type feedItem struct {
 	Details []variantOption
 	// Highlights are the store's selling points, within Google's bounds.
 	Highlights []string
-	Currency   string
+	// UnitPricing is nil for a product without a net quantity.
+	UnitPricing *unitPricing
+	Currency    string
 	// OverCap reports that images, variant options, details or
 	// highlights past a target's count limit were left out.
 	OverCap bool
@@ -161,6 +163,11 @@ func newFeedItem(p *django.ProductFeed, ctx *feedContext) (*feedItem, error) {
 		if prior, err = money.MinorUnits(p.PriorPrice.String()); err != nil {
 			return nil, err
 		}
+	}
+
+	unit, err := newUnitPricing(p.PricePerUnit)
+	if err != nil {
+		return nil, err
 	}
 
 	// Options and details go out in the store's order up to their caps;
@@ -250,6 +257,7 @@ func newFeedItem(p *django.ProductFeed, ctx *feedContext) (*feedItem, error) {
 		VariantOptions:       options,
 		Details:              details,
 		Highlights:           highlights,
+		UnitPricing:          unit,
 		Currency:             ctx.Currency,
 		OverCap:              overCap,
 	}, nil
@@ -270,13 +278,15 @@ func feedHighlights(highlights []string) []string {
 // rssWriter writes one RSS-dialect document to out, one item at a time,
 // so the document is never held whole: pending holds only the part being
 // written. brandFallback is the g:brand of an item without a brand of its
-// own; empty, such an item has no g:brand. statesNoIdentifiers makes the
-// document say which items their store declares to have no GTIN or MPN.
+// own; empty, such an item has no g:brand. google marks Google's own
+// document, which says which items their store declares to have no GTIN
+// or MPN and states what a pack holds in Google's two unit pricing
+// attributes; the other states Meta's unit_price.
 type rssWriter struct {
-	out                 io.Writer
-	pending             bytes.Buffer
-	brandFallback       string
-	statesNoIdentifiers bool
+	out           io.Writer
+	pending       bytes.Buffer
+	brandFallback string
+	google        bool
 }
 
 // newGoogleWriter writes google.xml. Google asks for the brand of whoever
@@ -289,7 +299,7 @@ type rssWriter struct {
 // or MPN says so, a brand beside it or not
 // (support.google.com/merchants/answer/6324478).
 func newGoogleWriter(ctx *feedContext, out io.Writer) (*rssWriter, error) {
-	return newRSSWriter(ctx, rssWriter{out: out, statesNoIdentifiers: true})
+	return newRSSWriter(ctx, rssWriter{out: out, google: true})
 }
 
 // newMetaTikTokWriter writes the document meta.xml and tiktok.xml share.
@@ -358,6 +368,9 @@ func (w *rssWriter) Item(it *feedItem) error {
 		fields = append(fields, fmt.Sprintf("<g:price>%s</g:price>",
 			formatFeedPrice(it.EffectiveMinor, it.Currency)))
 	}
+	if u := it.UnitPricing; u != nil {
+		fields = w.appendUnitPricing(fields, u, it.Currency)
+	}
 	if brand := cmp.Or(it.Brand, w.brandFallback); brand != "" {
 		fields = append(fields,
 			fmt.Sprintf("<g:brand>%s</g:brand>", escapeXML(brand)))
@@ -372,7 +385,7 @@ func (w *rssWriter) Item(it *feedItem) error {
 	}
 	// Without the element Google takes the product to have identifiers,
 	// so only "no" is ever stated.
-	if w.statesNoIdentifiers && it.NoIdentifiers {
+	if w.google && it.NoIdentifiers {
 		fields = append(fields,
 			"<g:identifier_exists>no</g:identifier_exists>")
 	}

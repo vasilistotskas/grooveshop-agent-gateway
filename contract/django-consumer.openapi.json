@@ -2501,6 +2501,30 @@
           "mpn": {
             "type": "string"
           },
+          "pricePerUnit": {
+            "nullable": true,
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "per": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "per",
+              "quantity",
+              "unit"
+            ],
+            "type": "object"
+          },
           "priorPrice": {
             "nullable": true,
             "type": "number"

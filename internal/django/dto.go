@@ -69,10 +69,24 @@ type Product struct {
 // read. Highlights are its selling points in the request language, in the
 // store's order. HasNoIdentifiers is the store's declaration that the
 // product has no GTIN or MPN; Django never sends it true beside either.
+// PricePerUnit is nil for a product without a net quantity.
 type ProductFeed struct {
 	Product
-	Highlights       []string `json:"highlights"`
-	HasNoIdentifiers bool     `json:"hasNoIdentifiers" contract:"optional"`
+	Highlights       []string      `json:"highlights"`
+	HasNoIdentifiers bool          `json:"hasNoIdentifiers" contract:"optional"`
+	PricePerUnit     *PricePerUnit `json:"pricePerUnit"`
+}
+
+// PricePerUnit is the price of one reference unit of a product, which
+// Django works out from EffectivePrice, and what the pack holds
+// (grooveshop-django-api docs/price-per-unit.md).
+type PricePerUnit struct {
+	// Amount is the price, VAT included, of one Per unit.
+	Amount json.Number `json:"amount"`
+	Per    string      `json:"per"`
+	// Quantity, in Unit, is what the pack holds: up to three decimals.
+	Quantity json.Number `json:"quantity"`
+	Unit     string      `json:"unit"`
 }
 
 // ProductAttribute is one of a product's attribute values, translated.
