@@ -259,7 +259,7 @@ type OutlineNode struct {
 	// its section, it can be hidden, never removed or moved.
 	Slot string `json:"slot,omitempty" jsonschema:"this block is its section's fixed part in this slot (e.g. secondaryButton is the second button): change it with update_section and set_texts by its id, hide it with disabled, never remove or move it"`
 	// AnchorOf is the block's own (catalogueBlock.AnchorOf).
-	AnchorOf []string `json:"anchorOf,omitempty" jsonschema:"set on the page's working part (the contact page's form): the page holds it exactly once, shown; it may be moved, never hidden, removed or added again"`
+	AnchorOf []string `json:"anchorOf,omitempty" jsonschema:"working part of the named page or of the store's header or footer (both appear on every page). Keep it visible exactly once. It may move"`
 	// Unavailable marks a block this store does not offer (its feature is
 	// off, or the storefront no longer defines it), shown without its copy.
 	Unavailable bool `json:"unavailable,omitempty" jsonschema:"this store does not offer the block type (feature off or no longer defined); only remove_section can change it"`
@@ -358,7 +358,7 @@ type BlockSummary struct {
 	Type         string               `json:"type"`
 	Purpose      string               `json:"purpose,omitempty" jsonschema:"what the block looks like and when to use it"`
 	Kinds        []string             `json:"kinds"`
-	AnchorOf     []string             `json:"anchorOf,omitempty" jsonschema:"the pages whose working part this section is: such a page holds it exactly once, shown"`
+	AnchorOf     []string             `json:"anchorOf,omitempty" jsonschema:"pages or groups whose working part this is. The store's header and footer appear on every page. Each document keeps its working part visible exactly once"`
 	Children     BlockChildrenSummary `json:"children"`
 	Limits       map[string]int       `json:"limits"`
 	Translatable []string             `json:"translatable"`
@@ -554,7 +554,7 @@ type GetBlockIn struct {
 type GetBlockOut struct {
 	Type          string            `json:"type"`
 	Purpose       string            `json:"purpose,omitempty" jsonschema:"what the block looks like and when to use it"`
-	AnchorOf      []string          `json:"anchorOf,omitempty" jsonschema:"the pages whose working part this section is: such a page holds it exactly once, shown"`
+	AnchorOf      []string          `json:"anchorOf,omitempty" jsonschema:"pages or groups whose working part this is. The store's header and footer appear on every page. Each document keeps its working part visible exactly once"`
 	Version       int               `json:"version"`
 	Schema        map[string]any    `json:"schema"`
 	Translatable  []string          `json:"translatable"`

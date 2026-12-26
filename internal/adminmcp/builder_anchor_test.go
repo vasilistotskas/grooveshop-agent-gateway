@@ -83,9 +83,10 @@ func TestDjangosRefusalToRemoveTheWorkingPartSaysWhatToDo(t *testing.T) {
 	assert.Equal(t, "The contact_form section is missing: it is what this "+
 		"page is for.", e.Problems[0].Detail.Text)
 	assert.Equal(t, "fix the problems from their paths and try again; an "+
-		"anchor_ problem is about the page's working part, the section its "+
-		"detail names, which the page holds exactly once and shown: do not "+
-		"remove, hide or add it again, move it with move_section or change "+
+		"anchor_ problem is about the page's working part or that of the "+
+		"store's header or footer. Both appear on every page. Keep the "+
+		"section its detail names visible exactly once in its document. Do not "+
+		"remove, hide or add it again. Move it with move_section or change "+
 		"the sections around it, and tell the person why. When get_page "+
 		"shows none, add it with add_section before any other change; when "+
 		"it shows it disabled or twice, every change here is refused until "+
