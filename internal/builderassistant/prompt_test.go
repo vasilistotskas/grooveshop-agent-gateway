@@ -58,7 +58,9 @@ func TestSystemPrompt(t *testing.T) {
 		"The header and footer appear on every page. Keep the working "+
 		"part visible exactly once in its document. When asked, move it "+
 		"or put sections above or below it. If a plan names its type, "+
-		"reuse it. Never hide, remove or duplicate it. Explain why if asked.")
+		"reuse it. Never hide, remove or duplicate it. Asked to, do not: "+
+		"say that the page needs it, or, for the header and footer, every "+
+		"page of the store.")
 	assert.NotContains(t, p, "header_menu")
 	assert.NotContains(t, p, "footer_menu")
 	assert.NotContains(t, p, "free_section")

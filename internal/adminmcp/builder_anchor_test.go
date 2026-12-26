@@ -84,7 +84,8 @@ func TestDjangosRefusalToRemoveTheWorkingPartSaysWhatToDo(t *testing.T) {
 		"page is for.", e.Problems[0].Detail.Text)
 	assert.Equal(t, "fix the problems from their paths and try again; an "+
 		"anchor_ problem is about the page's working part or that of the "+
-		"store's header or footer. Both appear on every page. Keep the "+
+		"store's header or footer. The header and footer appear on every "+
+		"page. Keep the "+
 		"section its detail names visible exactly once in its document. Do not "+
 		"remove, hide or add it again. Move it with move_section or change "+
 		"the sections around it, and tell the person why. When get_page "+
@@ -202,4 +203,36 @@ func TestGroupRulesExtendTheBlocksPageRules(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, got, key)
 	}
+}
+
+func TestAPageTypeThatListsItsSectionsTakesNoOther(t *testing.T) {
+	raw := []byte(`{"$defs":{},"childGroups":{},
+		"blocks":[
+			{"type":"result","kinds":["section"],"templates":["message"],"anchorOf":["message"]},
+			{"type":"faq","kinds":["section"]},
+			{"type":"products","kinds":["section"]}
+		],
+		"templateAccepts":{"message":["faq"]}}`)
+	for key, want := range map[string][]SectionType{
+		"template:message": {{Type: "result"}, {Type: "faq"}},
+		"page:message":     {{Type: "result"}, {Type: "faq"}},
+		"page:about":       {{Type: "faq"}, {Type: "products"}},
+	} {
+		got, err := SectionTypesIn(raw, key)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, key)
+	}
+}
+
+// Django leaves out the block of a feature the store has off and passes the
+// lists that name it on as they are.
+func TestAnAcceptedSectionTheStoreLacksIsNoFault(t *testing.T) {
+	raw := []byte(`{"$defs":{},"childGroups":{},
+		"blocks":[{"type":"menu","kinds":["section"],"groups":["top"]}],
+		"groupAnchors":{"top":"menu"},
+		"groupAccepts":{"top":["banner"]},
+		"templateAccepts":{"message":["banner"]}}`)
+	got, err := SectionTypesIn(raw, "group:top")
+	require.NoError(t, err)
+	assert.Equal(t, []SectionType{{Type: "menu"}}, got)
 }

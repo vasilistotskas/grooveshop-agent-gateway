@@ -177,8 +177,8 @@ var builderUntrustedNote = mcptool.UntrustedNote(
 	"Page copy, labels and media alt text stored in the store")
 
 const anchorNote = " A section with anchorOf is the working part of a page " +
-	"or of the store's header or footer. Both appear on every page. " +
-	"Keep the working part visible exactly once in its document."
+	"or of the store's header or footer. The header and footer appear " +
+	"on every page. Keep the working part visible exactly once in its document."
 
 var storeContentUntrustedNote = mcptool.UntrustedNote(
 	"Product, blog post and page text stored in the store")
@@ -765,8 +765,8 @@ func invalidDocumentHint(problems []django.BuilderProblem) string {
 			p.Code == django.CodeAnchorRepeated
 	}) {
 		hint += "; an anchor_ problem is about the page's working part " +
-			"or that of the store's header or footer. Both appear on every " +
-			"page. Keep the section its detail names visible exactly once " +
+			"or that of the store's header or footer. The header and footer " +
+			"appear on every page. Keep the section its detail names visible exactly once " +
 			"in its document. Do not remove, hide or add it again. Move it with " +
 			"move_section or change the sections around it, and tell the " +
 			"person why. When get_page shows none, add it with " +

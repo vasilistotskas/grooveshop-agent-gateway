@@ -68,8 +68,10 @@ type catalogueBlock struct {
 	Kinds     []string          `json:"kinds"`
 	Groups    []string          `json:"groups"`
 	Templates []string          `json:"templates"`
-	// Extra groups accept this section without restricting it to groups.
-	acceptedBy []string
+	// acceptedBy names the groups that take this section without its being
+	// a group's own; refusedBy the page types that list what they take
+	// (templateAccepts) and leave it out.
+	acceptedBy, refusedBy []string
 	// AnchorOf holds page names and group document keys. Django keeps
 	// their working part at the top level, once and shown.
 	AnchorOf   []string          `json:"anchorOf,omitempty"`
@@ -223,10 +225,19 @@ func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
 		}
 		b.AnchorOf = append(b.AnchorOf, "group:"+name)
 	}
+	// Django leaves a block whose feature is off out of blocks, not out of
+	// the lists that name it, so a name without a block is no fault here.
 	for name, types := range c.GroupAccepts {
 		for _, typ := range types {
 			if b := d.byType[typ]; b != nil {
 				b.acceptedBy = append(b.acceptedBy, name)
+			}
+		}
+	}
+	for name, types := range c.TemplateAccepts {
+		for i := range d.blocks {
+			if b := &d.blocks[i]; !slices.Contains(types, b.Type) {
+				b.refusedBy = append(b.refusedBy, name)
 			}
 		}
 	}
