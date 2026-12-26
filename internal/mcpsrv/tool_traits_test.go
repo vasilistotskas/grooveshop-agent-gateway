@@ -1,7 +1,10 @@
 package mcpsrv
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,4 +138,31 @@ func TestToolHintsMatchWhatTheyDo(t *testing.T) {
 			assert.True(t, a.ReadOnlyHint, name)
 		}
 	}
+}
+
+// Every tool whose answer carries a product's price carries the price per
+// unit beside it, and its description has the app say it.
+func TestToolsWithAPriceTellTheAppToSayThePricePerUnit(t *testing.T) {
+	res := listed(t, NewChatServer(Deps{Version: "test"}))
+	mcpRes := listed(t, NewServer(Deps{Version: "test"},
+		Identity{Name: "test.acme/store", Title: "Acme Store"}, EveryFeature))
+
+	told := map[string]bool{}
+	for _, tool := range append(res.Tools, mcpRes.Tools...) {
+		raw, err := json.Marshal(tool.OutputSchema)
+		require.NoError(t, err)
+		priced := strings.Contains(string(raw), `"effectivePrice"`) ||
+			strings.Contains(string(raw), `"unitPrice"`)
+		assert.Equal(t, priced,
+			strings.Contains(string(raw), `"pricePerUnit"`), tool.Name)
+		assert.Equal(t, priced,
+			strings.HasSuffix(tool.Description, sayPerUnit), tool.Name)
+		if priced {
+			told[tool.Name] = true
+		}
+	}
+	assert.ElementsMatch(t, []string{"search_products", "get_product",
+		"get_cart", "add_to_cart", "update_cart_item", "remove_cart_item",
+		"apply_coupon", "remove_coupon", "my_favourites"},
+		slices.Collect(maps.Keys(told)))
 }

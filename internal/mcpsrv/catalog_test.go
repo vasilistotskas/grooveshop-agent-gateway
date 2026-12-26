@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -120,6 +121,7 @@ func TestPriceOf(t *testing.T) {
 		name                  string
 		in                    django.Pricing
 		effective, prior, pct string
+		perUnit               string
 		note                  string
 	}{
 		{
@@ -136,6 +138,22 @@ func TestPriceOf(t *testing.T) {
 			note:      "27.00 EUR (VAT included)",
 		},
 		{
+			name: "sold by volume, on an announced reduction",
+			in: django.Pricing{
+				EffectivePrice: "6.5", PriorPrice: "7.5",
+				AnnouncedDiscountPercent: "13",
+				PricePerUnit: &django.PricePerUnit{
+					Amount: "8.67", PriorAmount: "10.0",
+					Per: "l", Quantity: "750.0", Unit: "ml",
+				},
+			},
+			effective: "6.5", prior: "7.5", pct: "13",
+			perUnit: "8.67 EUR per litre (at priorPrice: 10.00 EUR per litre)",
+			note: "6.5 EUR (VAT included), 13% off 7.5 EUR, its lowest " +
+				"price in the 30 days before the reduction; 8.67 EUR per " +
+				"litre (at priorPrice: 10.00 EUR per litre)",
+		},
+		{
 			name: "price not recorded yet",
 			in:   django.Pricing{},
 			note: "price being updated, see the product page",
@@ -148,9 +166,49 @@ func TestPriceOf(t *testing.T) {
 			assert.Equal(t, tc.effective, s.EffectivePrice)
 			assert.Equal(t, tc.prior, s.PriorPrice)
 			assert.Equal(t, tc.pct, s.AnnouncedDiscountPercent)
+			assert.Equal(t, tc.perUnit, s.PricePerUnit)
 			assert.Equal(t, tc.note, priceNote(&s))
 		})
 	}
+}
+
+// Every reference unit Django has is said as a word.
+func TestPricePerUnitOf(t *testing.T) {
+	for per, want := range map[string]string{
+		"kg": "kilogram", "l": "litre", "m": "metre",
+		"m2": "square metre", "m3": "cubic metre", "wash": "wash",
+		"dose": "dose", "piece": "piece",
+	} {
+		assert.Equal(t, "0.50 EUR per "+want, pricePerUnitOf(
+			&django.PricePerUnit{Amount: "0.5", Per: per}, "EUR"), per)
+	}
+	assert.Empty(t, pricePerUnitOf(nil, "EUR"), "no net quantity")
+	assert.Empty(t, pricePerUnitOf(&django.PricePerUnit{Per: "l"}, "EUR"),
+		"no amount is never said as 0.00")
+}
+
+// The catalogue tools carry Django's price per unit, of the prior price
+// too.
+func TestCatalogueAnswersCarryThePricePerUnit(t *testing.T) {
+	ctx := tenant.NewContext(t.Context(), cartTenant())
+
+	search, _ := searchHandlers(t)
+	_, found, err := search.searchProducts(
+		ctx, nil, SearchProductsIn{Query: "phone"})
+	require.NoError(t, err)
+	require.Len(t, found.Products, 2)
+	assert.Equal(t, "1246.15 EUR per litre (at priorPrice: 1311.73 EUR "+
+		"per litre)", found.Products[0].PricePerUnit)
+	assert.Empty(t, found.Products[1].PricePerUnit)
+
+	product := fixtureHandlers(t, "product_detail.json",
+		func(*http.Request) {})
+	res, out, err := product.getProduct(ctx, nil, GetProductIn{ProductID: 1})
+	require.NoError(t, err)
+	assert.Equal(t, "929.36 EUR per kilogram", out.PricePerUnit)
+	text, ok := res.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	assert.Contains(t, text.Text, "(VAT included); 929.36 EUR per kilogram, ")
 }
 
 // testSite is a storefront built with el as its default language.

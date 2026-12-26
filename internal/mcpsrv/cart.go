@@ -21,6 +21,8 @@ type CartItemOut struct {
 	Quantity   int    `json:"quantity"`
 	UnitPrice  string `json:"unitPrice" jsonschema:"VAT-inclusive"`
 	TotalPrice string `json:"totalPrice"`
+	// One field as on a product; a cart line has no price before a sale.
+	PricePerUnit string `json:"pricePerUnit,omitempty" jsonschema:"unitPrice per kilogram, litre or other unit; say it whenever you say the price"`
 }
 
 type CartOut struct {
@@ -79,6 +81,8 @@ func (h *handlers) cartOut(
 			Quantity:   it.Quantity,
 			UnitPrice:  num(it.FinalPrice),
 			TotalPrice: num(it.TotalPrice),
+			PricePerUnit: pricePerUnitOf(
+				it.PricePerUnit, t.DefaultCurrency),
 		})
 	}
 	return out

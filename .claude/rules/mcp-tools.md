@@ -74,6 +74,17 @@ Loads when working on a tool of any of the three MCP servers. The code wins over
 
   How a Django failure maps to a code is each server's own `upstreamErr`.
 
+## Prices
+
+A tool answer on /mcp or the chat that carries a product's price carries
+Django's price per unit beside it, in one `pricePerUnit` string
+(`pricePerUnitOf`: "8.67 EUR per litre", the one at `priorPrice` after it):
+Directive 98/6/EC. Its description ends with `sayPerUnit`
+(`TestToolsWithAPriceTellTheAppToSayThePricePerUnit`), and the chat's prompt
+says the same. The gateway works none out. Django sends none on a checkout
+quote's lines (UCP, ACP) or on the staff product reads (/mcp/admin), so
+those answers have none.
+
 ## How a tool fails
 
 - Business failures in MCP tools surface as `CallToolResult{IsError:

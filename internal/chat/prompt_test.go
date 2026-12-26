@@ -186,3 +186,10 @@ func TestSystemPromptPutsTheLineBeforeAToolCallInTheReplysLanguage(
 		"the reply, not a working note, so write it in that language too, "+
 		"or write nothing before your tools.")
 }
+
+// The law has the price per unit stand beside a price, in words too.
+func TestSystemPromptHasThePricePerUnitSaidWithThePrice(t *testing.T) {
+	p := systemPrompt(testTenant(), "el", "", false)
+	assert.Contains(t, p, "pricePerUnit")
+	assert.Contains(t, p, "say it every time you say that price")
+}

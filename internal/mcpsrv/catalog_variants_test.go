@@ -32,7 +32,9 @@ func TestGetProductListsVariantPrices(t *testing.T) {
 		{"id": 2, "translations": {"el": {"name": "Μπλε"}}, "slug": "blue",
 		 "active": true, "stock": 5, "mainImagePath": "",
 		 "effectivePrice": 27.00, "priorPrice": 30.00,
-		 "announcedDiscountPercent": 10}]}`
+		 "announcedDiscountPercent": 10,
+		 "pricePerUnit": {"amount": 54.0, "priorAmount": 60.0, "per": "kg",
+		  "quantity": 500.0, "unit": "g"}}]}`
 
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -57,5 +59,7 @@ func TestGetProductListsVariantPrices(t *testing.T) {
 	assert.Equal(t, Price{
 		EffectivePrice: "27.00", PriorPrice: "30.00",
 		AnnouncedDiscountPercent: "10", Currency: "EUR",
+		PricePerUnit: "54.00 EUR per kilogram (at priorPrice: 60.00 EUR " +
+			"per kilogram)",
 	}, out.Variants[0].Price)
 }

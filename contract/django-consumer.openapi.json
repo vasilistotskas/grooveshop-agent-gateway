@@ -134,6 +134,35 @@
           "name": {
             "type": "string"
           },
+          "pricePerUnit": {
+            "nullable": true,
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "per": {
+                "type": "string"
+              },
+              "priorAmount": {
+                "nullable": true,
+                "type": "number"
+              },
+              "quantity": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "per",
+              "priorAmount",
+              "quantity",
+              "unit"
+            ],
+            "type": "object"
+          },
           "priorPrice": {
             "nullable": true,
             "type": "number"
@@ -593,6 +622,35 @@
                 "id": {
                   "type": "integer"
                 },
+                "pricePerUnit": {
+                  "nullable": true,
+                  "properties": {
+                    "amount": {
+                      "type": "number"
+                    },
+                    "per": {
+                      "type": "string"
+                    },
+                    "priorAmount": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "quantity": {
+                      "type": "number"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "amount",
+                    "per",
+                    "priorAmount",
+                    "quantity",
+                    "unit"
+                  ],
+                  "type": "object"
+                },
                 "product": {
                   "properties": {
                     "active": {
@@ -653,6 +711,35 @@
                     },
                     "mpn": {
                       "type": "string"
+                    },
+                    "pricePerUnit": {
+                      "nullable": true,
+                      "properties": {
+                        "amount": {
+                          "type": "number"
+                        },
+                        "per": {
+                          "type": "string"
+                        },
+                        "priorAmount": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "unit": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "amount",
+                        "per",
+                        "priorAmount",
+                        "quantity",
+                        "unit"
+                      ],
+                      "type": "object"
                     },
                     "priorPrice": {
                       "nullable": true,
@@ -807,6 +894,35 @@
           "id": {
             "type": "integer"
           },
+          "pricePerUnit": {
+            "nullable": true,
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "per": {
+                "type": "string"
+              },
+              "priorAmount": {
+                "nullable": true,
+                "type": "number"
+              },
+              "quantity": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "per",
+              "priorAmount",
+              "quantity",
+              "unit"
+            ],
+            "type": "object"
+          },
           "product": {
             "properties": {
               "active": {
@@ -867,6 +983,35 @@
               },
               "mpn": {
                 "type": "string"
+              },
+              "pricePerUnit": {
+                "nullable": true,
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  },
+                  "per": {
+                    "type": "string"
+                  },
+                  "priorAmount": {
+                    "nullable": true,
+                    "type": "number"
+                  },
+                  "quantity": {
+                    "type": "number"
+                  },
+                  "unit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amount",
+                  "per",
+                  "priorAmount",
+                  "quantity",
+                  "unit"
+                ],
+                "type": "object"
               },
               "priorPrice": {
                 "nullable": true,
@@ -1760,6 +1905,35 @@
                     "mpn": {
                       "type": "string"
                     },
+                    "pricePerUnit": {
+                      "nullable": true,
+                      "properties": {
+                        "amount": {
+                          "type": "number"
+                        },
+                        "per": {
+                          "type": "string"
+                        },
+                        "priorAmount": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "unit": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "amount",
+                        "per",
+                        "priorAmount",
+                        "quantity",
+                        "unit"
+                      ],
+                      "type": "object"
+                    },
                     "priorPrice": {
                       "nullable": true,
                       "type": "number"
@@ -2510,6 +2684,10 @@
               "per": {
                 "type": "string"
               },
+              "priorAmount": {
+                "nullable": true,
+                "type": "number"
+              },
               "quantity": {
                 "type": "number"
               },
@@ -2520,6 +2698,7 @@
             "required": [
               "amount",
               "per",
+              "priorAmount",
               "quantity",
               "unit"
             ],
@@ -2638,6 +2817,35 @@
                 "name": {
                   "type": "string"
                 },
+                "pricePerUnit": {
+                  "nullable": true,
+                  "properties": {
+                    "amount": {
+                      "type": "number"
+                    },
+                    "per": {
+                      "type": "string"
+                    },
+                    "priorAmount": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "quantity": {
+                      "type": "number"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "amount",
+                    "per",
+                    "priorAmount",
+                    "quantity",
+                    "unit"
+                  ],
+                  "type": "object"
+                },
                 "priorPrice": {
                   "nullable": true,
                   "type": "number"
@@ -2749,6 +2957,35 @@
           },
           "priceDropAlertsEnabled": {
             "type": "boolean"
+          },
+          "pricePerUnit": {
+            "nullable": true,
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "per": {
+                "type": "string"
+              },
+              "priorAmount": {
+                "nullable": true,
+                "type": "number"
+              },
+              "quantity": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "per",
+              "priorAmount",
+              "quantity",
+              "unit"
+            ],
+            "type": "object"
           },
           "priorPrice": {
             "nullable": true,
@@ -2888,6 +3125,35 @@
           },
           "mainImagePath": {
             "type": "string"
+          },
+          "pricePerUnit": {
+            "nullable": true,
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "per": {
+                "type": "string"
+              },
+              "priorAmount": {
+                "nullable": true,
+                "type": "number"
+              },
+              "quantity": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "per",
+              "priorAmount",
+              "quantity",
+              "unit"
+            ],
+            "type": "object"
           },
           "priorPrice": {
             "nullable": true,
