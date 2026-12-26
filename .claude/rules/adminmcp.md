@@ -380,7 +380,8 @@ Loads when working on the staff server. It must not import
     `anchor_hidden` and `anchor_repeated` come back with its reason and
     what to do instead (`invalidDocumentHint`). The editor's copy never
     reaches Django: there the prompt states the rule, and the storefront's
-    editor offers no change that breaks it (storefront#835). The anchor
+    editor offers no change that breaks a page's (storefront#835; the
+    header's and the footer's: storefront#962). The anchor
     goes on its page under either key, `template:contact` and
     `page:contact` (`placementAllowed`, held to the storefront's
     `placement-cases.json`). No tool starts a template's first draft
