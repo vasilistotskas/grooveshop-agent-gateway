@@ -158,6 +158,9 @@ func TestGoogleMeasure(t *testing.T) {
 		{"1.625", "m", "162.5cm"},
 		{"1.488", "m2", "1.49sqm"},
 		{"0.004", "m2", ""},
+		{"0.005", "m2", ""},
+		{"0.015", "m2", ""},
+		{"0.505", "m2", "0.51sqm"},
 		{"0.5", "m3", "500l"},
 		{"1.0", "m3", "1cbm"},
 		{"2.5", "m3", "2.5cbm"},
@@ -174,13 +177,23 @@ func TestGoogleMeasure(t *testing.T) {
 	}
 }
 
-// A quantity that is not a number fails the generation, like a bad price.
-func TestUnitPricingRefusesABadQuantity(t *testing.T) {
-	p := fixtureProducts()[0]
-	p.PricePerUnit = &django.PricePerUnit{
-		Amount: "1.0", Per: django.UnitLitre,
-		Quantity: "", Unit: django.UnitLitre,
+// A quantity or an amount that is missing or no number fails the
+// generation, like a bad price.
+func TestUnitPricingRefusesABadNumber(t *testing.T) {
+	for _, tc := range []struct {
+		amount, quantity json.Number
+		want             string
+	}{
+		{"1.0", "", "bad quantity"},
+		{"", "1.0", "without its amount"},
+		{"x", "1.0", "bad amount"},
+	} {
+		p := fixtureProducts()[0]
+		p.PricePerUnit = &django.PricePerUnit{
+			Amount: tc.amount, Per: django.UnitLitre,
+			Quantity: tc.quantity, Unit: django.UnitLitre,
+		}
+		_, err := newFeedItem(&p, testFeedContext())
+		require.ErrorContains(t, err, tc.want)
 	}
-	_, err := newFeedItem(&p, testFeedContext())
-	require.ErrorContains(t, err, "bad quantity")
 }

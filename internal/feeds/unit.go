@@ -2,6 +2,7 @@ package feeds
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -68,6 +69,10 @@ func newUnitPricing(p *django.PricePerUnit) (*unitPricing, error) {
 	if p == nil {
 		return nil, nil
 	}
+	// MinorUnits reads no amount as zero, which would go out as a price.
+	if p.Amount == "" {
+		return nil, errors.New("feeds: a price per unit without its amount")
+	}
 	amount, err := money.MinorUnits(p.Amount.String())
 	if err != nil {
 		return nil, err
@@ -87,7 +92,8 @@ func newUnitPricing(p *django.PricePerUnit) (*unitPricing, error) {
 
 // googleMeasure is what the pack holds as unit_pricing_measure takes it,
 // empty for a unit Google does not know and for a quantity two decimals
-// would leave at zero. Google rounds to two decimals, so a quantity with a
+// would move by more than one percent (0.005 square metres would read 0.01,
+// at half the real price per unit). Google rounds to two decimals, so a quantity with a
 // third one goes out in the smaller unit, where there is one, and so does
 // a volume under a cubic metre: 18 litres, not 0.018 cbm, which would read
 // 0.02.
@@ -104,11 +110,14 @@ func googleMeasure(quantity json.Number, unit string) (string, error) {
 		code, thousandths = smaller.code, thousandths*smaller.count
 	}
 	hundredths := (thousandths + 5) / 10
-	if code == "" || hundredths <= 0 {
+	if code == "" || abs(hundredths*10-thousandths)*100 > thousandths ||
+		hundredths <= 0 {
 		return "", nil
 	}
 	return strconv.FormatFloat(float64(hundredths)/100, 'f', -1, 64) + code, nil
 }
+
+func abs(n int64) int64 { return max(n, -n) }
 
 // appendUnitPricing adds the document's unit pricing elements. Meta asks
 // for a positive amount, and its own elements carry no g: prefix.
