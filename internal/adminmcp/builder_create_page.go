@@ -153,7 +153,7 @@ func (h *handlers) createPage(
 				Hint: "call list_blocks for a page to see allowed sections",
 			}
 		}
-		id, node, err := newSection(cat, b, spec, used, i18n)
+		id, node, err := newSection(cat, b, spec, used, i18n, draft.held)
 		if err != nil {
 			return nil, CreatePageOut{}, within(at, err)
 		}
@@ -226,13 +226,14 @@ func writeTitle(
 		return applied, nil
 	}
 	const schemaKey = "kind:page"
-	found, err := cat.validateSettings(schemaKey, kind.Schema, settings)
+	// A new page holds no icon names yet.
+	found, err := cat.validateSettings(schemaKey, kind.Schema, settings, nil)
 	if err != nil {
 		return nil, catalogueBrokenErr(
 			"the store's page catalogue has an invalid schema; nothing was saved; retry shortly")
 	}
 	overlay, err := validateOverlayTexts(cat, schemaKey, kind.Schema,
-		settings, documentNodeID, i18n, texts, cat.languages.Base)
+		settings, documentNodeID, i18n, texts, cat.languages.Base, nil)
 	if err != nil {
 		return nil, catalogueBrokenErr(
 			"the store's page catalogue has an invalid schema; nothing was saved; retry shortly")

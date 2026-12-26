@@ -62,15 +62,22 @@ func TestDecodeBuilderCatalogue(t *testing.T) {
 	assert.Equal(t, []string{"el", "en"}, cat.Languages.Served)
 }
 
-// The short form's two names come with the blocks; the long form has neither.
+// The short form's two names come with the blocks, and the long form has
+// neither. The icons come with both.
 func TestDecodeBuilderCatalogueShortForm(t *testing.T) {
 	short := decodeFixture[BuilderCatalogue](t, "builder_catalogue_short.json")
-	assert.Len(t, short.Catalogue.Defs, 11)
-	assert.Len(t, short.Catalogue.ChildGroups["element"], 62)
+	assert.Len(t, short.Catalogue.Defs, 8)
+	assert.Len(t, short.Catalogue.ChildGroups["element"], 29)
+	assert.Len(t, short.Catalogue.IconSets["lucide"], 2549)
+	require.Len(t, short.Catalogue.Icons, 39)
+	assert.Equal(t, BuilderCatalogueIcon{Name: "i-fa6-solid-desktop",
+		Labels: map[string]string{"el": "Οθόνη υπολογιστή", "en": "Desktop computer"}},
+		short.Catalogue.Icons[0])
 
 	long := decodeFixture[BuilderCatalogue](t, "builder_catalogue_long.json")
 	assert.Nil(t, long.Catalogue.Defs)
 	assert.Nil(t, long.Catalogue.ChildGroups)
+	assert.Equal(t, short.Catalogue.IconSets, long.Catalogue.IconSets)
 }
 
 func TestDecodeBuilderPublishCheck(t *testing.T) {

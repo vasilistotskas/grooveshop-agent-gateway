@@ -17,12 +17,14 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 )
 
-// builder_catalogue_short.json and builder_catalogue_long.json are what
-// Django's GET /builder/catalogue answers for one catalogue in the
-// storefront's two forms: a store's 182 blocks with every element. The
-// infrastructure's deploy gate takes the short one in a release as the proof
-// that the release reads that form (scripts/check-api-contract.py,
-// GATEWAY_READS_SHORT): moving it changes the gate first.
+// builder_catalogue_short.json is what Django's GET /builder/catalogue
+// answers for a store of the default design: the storefront's own catalogue
+// of v3.427.0 (its test/fixtures/builder/catalogue/default.json) with the
+// limits and languages. builder_catalogue_long.json is the same one with every
+// shape and group written out, the long form. The infrastructure's deploy gate
+// takes the short one in a release as the proof that the release reads that
+// form (scripts/check-api-contract.py, GATEWAY_READS_SHORT): moving it changes
+// the gate first.
 const (
 	shortFixture = "builder_catalogue_short.json"
 	longFixture  = "builder_catalogue_long.json"
@@ -43,8 +45,8 @@ func TestTheShortFormWrittenOutIsTheLongOne(t *testing.T) {
 	long, err := parseCatalogue(catalogueFixture(t, longFixture), noDesign)
 	require.NoError(t, err)
 
-	require.Len(t, short.blocks, 182)
-	require.Len(t, long.blocks, 182)
+	require.Len(t, short.blocks, 107)
+	require.Len(t, long.blocks, 107)
 	for i, b := range short.blocks {
 		want := long.blocks[i]
 		assert.JSONEq(t, string(want.Schema), string(b.Schema), b.Type)
@@ -55,7 +57,7 @@ func TestTheShortFormWrittenOutIsTheLongOne(t *testing.T) {
 		assert.Equal(t, want, b)
 	}
 	assert.Equal(t, []string{"@element"}, short.byType["card"].Children.Written)
-	assert.Len(t, short.byType["card"].Children.Allowed, 62)
+	assert.Len(t, short.byType["card"].Children.Allowed, 29)
 	assert.Empty(t, long.groups)
 }
 
@@ -150,7 +152,7 @@ func TestGetBlockShowsNoShapeByName(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "$ref")
 	icon := block["schema"].(map[string]any)["properties"].(map[string]any)["icon"]
-	assert.Len(t, icon.(map[string]any)["enum"], 39)
+	assert.Equal(t, iconFormat, icon.(map[string]any)["format"])
 }
 
 func listed(out map[string]any) map[string]map[string]any {
@@ -181,7 +183,7 @@ func TestListBlocksGivesSectionsFirstAndAGroupWhenAsked(t *testing.T) {
 	require.Len(t, groups, 1)
 	group := groups[0].(map[string]any)
 	assert.Equal(t, "element", group["name"])
-	assert.EqualValues(t, 62, group["count"])
+	assert.EqualValues(t, 29, group["count"])
 	assert.Contains(t, group["purpose"], "@element")
 
 	second := callOK(t, session, "list_blocks",
@@ -289,7 +291,7 @@ func TestAGroupsBlocksGoWhereItIsNamed(t *testing.T) {
 	callOK(t, session, "add_section", addTo("c2", "card"))
 	assert.Equal(t, int32(1), f.putCalls.Load())
 
-	e := callRefused(t, session, "add_section", addTo("c2", "input"))
+	e := callRefused(t, session, "add_section", addTo("c2", "faq_item"))
 	require.Len(t, e.Problems, 1)
 	assert.Equal(t, "child_not_allowed", e.Problems[0].Code)
 
@@ -297,7 +299,7 @@ func TestAGroupsBlocksGoWhereItIsNamed(t *testing.T) {
 	start := addTo("c2", "container")
 	start["blocks"] = []map[string]any{{"type": "separator"}}
 	callOK(t, session, "add_section", start)
-	start["blocks"] = []map[string]any{{"type": "input"}}
+	start["blocks"] = []map[string]any{{"type": "faq_item"}}
 	e = callRefused(t, session, "add_section", start)
 	require.Len(t, e.Problems, 1)
 	assert.Equal(t, "child_not_allowed", e.Problems[0].Code)
@@ -314,7 +316,7 @@ func TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced(t *testing.T) {
 		map[string]any{"page": "page:about", "group": "element"})
 	assert.NotContains(t, listed(out), "card")
 	groups := out["groups"].([]any)
-	assert.EqualValues(t, 61, groups[0].(map[string]any)["count"])
+	assert.EqualValues(t, 28, groups[0].(map[string]any)["count"])
 
 	callRefused(t, session, "add_section", addTo("c2", "card"))
 	assert.Zero(t, f.putCalls.Load())

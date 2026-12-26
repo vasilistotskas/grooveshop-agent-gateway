@@ -601,6 +601,9 @@ func (h *handlers) getBlock(
 		return nil, GetBlockOut{}, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; retry shortly")
 	}
+	if cat.icons != nil {
+		noteIcons(schema)
+	}
 	translatable := b.Translatable
 	if translatable == nil {
 		translatable = []string{}
@@ -1240,7 +1243,7 @@ type NewSectionIn struct {
 // among its siblings checked. It answers the node's id.
 func newSection(
 	cat *parsedCatalogue, b *catalogueBlock, in NewSectionIn,
-	used map[string]struct{}, i18n draftI18n,
+	used map[string]struct{}, i18n draftI18n, held heldIcons,
 ) (string, *draftNode, error) {
 	if in.Settings != nil {
 		if ptr, hit := patchTouchesTranslatable("", in.Settings, b.Translatable); hit {
@@ -1289,14 +1292,14 @@ func newSection(
 		childIDs = ids
 	}
 
-	probs, err := cat.validateNodeTree(node, "")
+	probs, err := cat.validateNodeTree(node, "", held)
 	if err != nil {
 		return "", nil, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
 	}
 	overlayProbs, err := validateOverlayTexts(
 		cat, "block:"+b.Type, b.Schema, node.Settings,
-		newID, i18n, in.Texts, cat.languages.Base)
+		newID, i18n, in.Texts, cat.languages.Base, held)
 	if err != nil {
 		return "", nil, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
@@ -1306,7 +1309,7 @@ func newSection(
 		cb := cat.byType[in.Blocks[i].Type]
 		cprobs, err := validateOverlayTexts(
 			cat, "block:"+cb.Type, cb.Schema, node.Blocks[cid].Settings,
-			cid, i18n, in.Blocks[i].Texts, cat.languages.Base)
+			cid, i18n, in.Blocks[i].Texts, cat.languages.Base, held)
 		if err != nil {
 			return "", nil, catalogueBrokenErr(
 				"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
@@ -1453,7 +1456,7 @@ func (h *handlers) addSection(
 	}
 
 	newID, node, err := newSection(cat, b, in.NewSectionIn,
-		collectNodeIDs(draft), i18n)
+		collectNodeIDs(draft), i18n, draft.held)
 	if err != nil {
 		return nil, NodeWriteOut{}, err
 	}
@@ -1558,7 +1561,8 @@ func (h *handlers) updateSection(
 			}
 		}
 		merged := mergePatch(loc.node.Settings, in.Settings)
-		probs, err := cat.validateSettings("block:"+b.Type, b.Schema, merged)
+		probs, err := cat.validateSettings("block:"+b.Type, b.Schema, merged,
+			draft.held)
 		if err != nil {
 			return nil, NodeWriteOut{}, catalogueBrokenErr(
 				"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
@@ -1888,7 +1892,7 @@ func startBlocks(
 func validateOverlayTexts(
 	cat *parsedCatalogue, schemaKey string, rawSchema json.RawMessage,
 	baseSettings map[string]any, nodeID string, i18n draftI18n,
-	texts map[string]map[string]string, baseLang string,
+	texts map[string]map[string]string, baseLang string, held heldIcons,
 ) ([]mcptool.Problem, error) {
 	edited := map[string][]string{}
 	for ptr, byLang := range texts {
@@ -1906,7 +1910,7 @@ func validateOverlayTexts(
 		for ptr, val := range i18n[langCode][nodeID] {
 			setAtPointer(tmp, ptr, val)
 		}
-		probs, err := cat.validateSettings(schemaKey, rawSchema, tmp)
+		probs, err := cat.validateSettings(schemaKey, rawSchema, tmp, held)
 		if err != nil {
 			return nil, err
 		}
@@ -2006,14 +2010,15 @@ func (h *handlers) setTexts(
 		}
 	}
 
-	probs, err := cat.validateSettings(schemaKey, rawSchema, targetSettings)
+	probs, err := cat.validateSettings(schemaKey, rawSchema, targetSettings,
+		draft.held)
 	if err != nil {
 		return nil, SetTextsOut{}, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
 	}
 	overlayProbs, err := validateOverlayTexts(
 		cat, schemaKey, rawSchema, targetSettings,
-		in.ID, i18n, in.Texts, cat.languages.Base)
+		in.ID, i18n, in.Texts, cat.languages.Base, draft.held)
 	if err != nil {
 		return nil, SetTextsOut{}, catalogueBrokenErr(
 			"the store's block catalogue has an invalid schema; nothing was saved; retry shortly")
@@ -2278,7 +2283,8 @@ func (h *handlers) setTheme(
 		settings["container"] = in.Container
 	}
 
-	schemaProbs, err := cat.validateSettings("kind:theme", themeRoot.Schema, settings)
+	schemaProbs, err := cat.validateSettings("kind:theme", themeRoot.Schema,
+		settings, draft.held)
 	if err != nil {
 		return nil, SetThemeOut{}, catalogueBrokenErr(
 			"the store's theme catalogue has an invalid schema; nothing was saved; retry shortly")

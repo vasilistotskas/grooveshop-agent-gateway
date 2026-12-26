@@ -40,6 +40,8 @@ type draftDoc struct {
 	Settings map[string]any        `json:"settings,omitempty"`
 	Sections map[string]*draftNode `json:"sections"`
 	Order    []string              `json:"order"`
+	// held are the icon names it held as it was read.
+	held heldIcons
 }
 
 type draftNode struct {
@@ -73,6 +75,7 @@ func decodeDraft(raw json.RawMessage) (*draftDoc, error) {
 	for _, n := range doc.Sections {
 		ensureNodeMaps(n)
 	}
+	doc.held = doc.iconsHeld()
 	return doc, nil
 }
 

@@ -191,7 +191,7 @@ Loads when working on the staff server. It must not import
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,
-  `find_media`, `get_brand_guide`, `search_store`, `review_summary`
+  `find_media`, `find_icons`, `get_brand_guide`, `search_store`, `review_summary`
   (listed, and named in the server's instructions, only while the store has
   product reviews on: the server cache keys on it; Django's 404 to a call
   without a product is read as reviews switched off),
@@ -284,6 +284,24 @@ Loads when working on the staff server. It must not import
     `/type` for a section). The
     shared catalogue fetch outlives a caller that gives up but ends at the
     shutdown cut (`httpmw.UntilShutdown`).
+  - **Icons** (gateway#326, `builder_icons.go`): an icon setting's schema
+    says `format: "builder-icon"`, and the names are the catalogue's
+    `iconSets` (`{set: [names]}`, the name `i-<set>-<name>`), too many for
+    any answer or prompt. `find_icons` searches them by words and answers at
+    most 20, by the search rule of the editor's picker (the storefront's
+    `app/utils/builderIcons.ts`): the catalogue's `icons`, the ones a shop
+    usually takes, first among equals, and found by their `labels` too,
+    which is where Greek comes from. `get_block` says to find the name with
+    it. Every settings check holds an icon setting to the sets, whole name,
+    through a schema vocabulary of its own (no other `format` is asserted):
+    `unknown_icon` at the setting, with the nearest names by Django's rule
+    (`builder/icons.py`). As Django does, a text without the shape of a name
+    is `invalid_settings` alone, a name the draft already held is left alone
+    wherever it is put (`draftDoc.held`), and a catalogue without
+    `iconSets` checks nothing. Guards: `TestAnIconNoSetHasIsRefusedBeforeTheSave`,
+    `TestAnIconThePageHoldsIsLeftAlone`, `TestANewBlocksIconIsChecked`,
+    `TestAnIdeasIconIsChecked`, `TestACatalogueWithoutIconSetsChecksNoName`,
+    `TestASearchFindsIconsByWords`, `TestAnIconSettingSaysWhereItsNamesAre`.
   - **The short form** (storefront#891, `builder_short_form.go`): a
     catalogue may write a shape many settings share once, under `$defs`
     (`{"$ref": "#/$defs/<name>"}` in a block's schema), and a list of
@@ -422,8 +440,8 @@ Loads when working on the staff server. It must not import
   With a node selected, a save that changes anything outside it and its
   children, or moves or removes it, is refused `outside_selection`
   (`changedOnlyWithin`). Offered: `get_page`, `list_blocks`, `get_block`,
-  `find_link_targets`, `find_media`, `search_store`, `review_summary`
-  (offered only while the store has product reviews on), and
+  `find_link_targets`, `find_media`, `find_icons`, `search_store`,
+  `review_summary` (offered only while the store has product reviews on), and
   in `change` mode
   `add_section`, `update_section`, `move_section`, `remove_section`,
   `set_texts` (the editor reads the store's brand guide from its system

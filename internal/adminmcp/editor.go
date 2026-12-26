@@ -42,7 +42,7 @@ const maxIdeas = 3
 var (
 	editorReads = []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media", "search_store", "review_summary",
+		"find_media", findIconsTool, "search_store", "review_summary",
 	}
 	editorWrites = []string{
 		"add_section", "update_section", "move_section", "remove_section",
@@ -632,7 +632,7 @@ func applyIdea(
 		return Idea{}, probs, nil
 	}
 	sprobs, err := cat.validateSettings("block:"+b.Type, b.Schema,
-		loc.node.Settings)
+		loc.node.Settings, draft.held)
 	if err != nil {
 		return Idea{}, nil, err
 	}
@@ -641,7 +641,8 @@ func applyIdea(
 		probs = append(probs, pr)
 	}
 	oprobs, err := validateOverlayTexts(cat, "block:"+b.Type, b.Schema,
-		loc.node.Settings, node, i18n, idea.Texts, cat.languages.Base)
+		loc.node.Settings, node, i18n, idea.Texts, cat.languages.Base,
+		draft.held)
 	if err != nil {
 		return Idea{}, nil, err
 	}

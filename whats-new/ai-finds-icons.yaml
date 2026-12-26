@@ -1,0 +1,11 @@
+kind: improved
+area: content
+audience: admin
+feature: null
+guide: /admin/content/page-builder
+el:
+  title: Ο Βοηθός και οι εφαρμογές AI βρίσκουν το σωστό εικονίδιο
+  body: Ζητήστε με λόγια ένα εικονίδιο, π.χ. ένα φορτηγό δίπλα στην αποστολή. Ο Βοηθός του Page Builder και οι εφαρμογές AI σας το αναζητούν σε όλη τη συλλογή εικονιδίων και δεν βάζουν πια όνομα εικονιδίου που δεν υπάρχει.
+en:
+  title: The page assistant and AI apps find the right icon
+  body: Ask for an icon in words, such as a truck beside your delivery note. The page assistant and your connected AI apps search the whole icon set for it, and no longer put in the name of an icon that does not exist.

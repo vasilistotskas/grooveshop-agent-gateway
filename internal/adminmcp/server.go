@@ -399,6 +399,16 @@ func addTools(
 			builderUntrustedNote,
 	}, h.findMedia)
 	add(srv, rec, keep, &mcp.Tool{
+		Name:        findIconsTool,
+		Annotations: mcptool.ReadOnly("Find icons"),
+		Description: "Find the page builder's icons by words, for a setting " +
+			"get_block calls an icon. Search in English for what the icon " +
+			"shows (\"truck\", \"shopping cart\"): only the icons a shop " +
+			"usually takes are also found by their Greek names. Answers at " +
+			"most 20 whole names, the best first; write one into the setting " +
+			"as it is.",
+	}, h.findIcons)
+	add(srv, rec, keep, &mcp.Tool{
 		Name:        "get_brand_guide",
 		Annotations: mcptool.ReadOnly("Read the store's brand guide"),
 		Description: "Read the store's brand guide (form of address, " +

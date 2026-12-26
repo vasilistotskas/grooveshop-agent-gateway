@@ -87,7 +87,9 @@ type BuilderCatalogueLimits struct {
 // Django's OpenAPI schema; documentKinds and templates belong to the
 // storefront and are decoded in adminmcp. Defs and ChildGroups are the short
 // form's names (adminmcp.shortForm), both nil in a catalogue in the long
-// form.
+// form. IconSets are the names an icon setting may hold, by set ("lucide":
+// ["zap", …] is i-lucide-zap), nil in a catalogue that lists none, and Icons
+// the ones a shop usually takes.
 type BuilderCataloguePayload struct {
 	Hash          string            `json:"hash"`
 	Blocks        []json.RawMessage `json:"blocks"`
@@ -96,6 +98,16 @@ type BuilderCataloguePayload struct {
 
 	Defs        map[string]json.RawMessage `json:"$defs" contract:"undocumented"`
 	ChildGroups map[string][]string        `json:"childGroups" contract:"undocumented"`
+
+	Icons    []BuilderCatalogueIcon `json:"icons" contract:"undocumented"`
+	IconSets map[string][]string    `json:"iconSets" contract:"undocumented"`
+}
+
+// BuilderCatalogueIcon is one usual icon of the catalogue, its whole name and
+// what it is called in each language.
+type BuilderCatalogueIcon struct {
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels"`
 }
 
 // BuilderCatalogueLanguages are the draft text languages from
