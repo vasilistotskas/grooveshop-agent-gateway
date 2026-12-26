@@ -150,6 +150,9 @@ type fakeProduct struct {
 	UUID                     string            `json:"uuid"`
 	Highlights               []string          `json:"highlights"`
 	HasNoIdentifiers         bool              `json:"hasNoIdentifiers"`
+	// null: the synthetic catalogue sells by the piece, with no net
+	// quantity.
+	PricePerUnit map[string]any `json:"pricePerUnit"`
 }
 
 // fakeProductRow is product id of the synthetic catalogue: Greek and

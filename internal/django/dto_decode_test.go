@@ -41,6 +41,17 @@ func TestDecodeProductDetail(t *testing.T) {
 	assert.False(t, p.PriceDropAlertsEnabled)
 }
 
+func TestDecodeProductFeed(t *testing.T) {
+	page := decodeFixture[Page[ProductFeed]](t, "product_feed.json")
+
+	require.Len(t, page.Results, 6)
+	assert.Equal(t, &PricePerUnit{
+		Amount: "8.0", Per: UnitLitre, Quantity: "750.0",
+		Unit: UnitMillilitre,
+	}, page.Results[0].PricePerUnit)
+	assert.Nil(t, page.Results[5].PricePerUnit, "no net quantity")
+}
+
 func TestDecodeProductVariants(t *testing.T) {
 	v := decodeFixture[ProductVariants](t, "product_variants.json")
 	require.Len(t, v.Variants, 1)

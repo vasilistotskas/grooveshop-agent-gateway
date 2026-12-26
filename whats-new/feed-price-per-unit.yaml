@@ -1,0 +1,11 @@
+kind: improved
+area: catalog
+audience: staff
+feature: null
+guide: /admin/catalog/products
+el:
+  title: Τα feeds προϊόντων δίνουν πια την τιμή ανά κιλό ή λίτρο
+  body: Για όσα προϊόντα έχετε γράψει ποσότητα, το Google λαμβάνει την ποσότητα για να υπολογίσει την τιμή ανά μονάδα και το Meta την ίδια την τιμή. Κανένα από τα δύο δεν έχει μονάδα για πλύση ή δόση, οπότε γι' αυτά δεν στέλνεται.
+en:
+  title: Your product feeds now carry the price per kilogram or litre
+  body: For products with a quantity written, Google now gets the quantity, to work out the price per unit, and Meta gets that price itself. Neither has a unit for a wash or a dose, so none is sent for those.

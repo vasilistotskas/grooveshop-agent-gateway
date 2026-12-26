@@ -15,11 +15,18 @@ Loads when working on the feeds or the header parsing they share with the Server
   ACP's JSON (`acp`). The two RSS documents differ in two things.
   `g:brand` for a product without a brand of its own: the store's name
   for Meta and TikTok, which require one, and none for Google, which
-  asks for the manufacturer's (`newGoogleWriter`, `newMetaTikTokWriter`). And
+  asks for the manufacturer's (`newGoogleWriter`, `newMetaTikTokWriter`).
   `g:identifier_exists` `no`, on Google's document only, for a product
   Django declares without identifiers (`hasNoIdentifiers`); otherwise
   the element is left out. Meta counts the brand its document always
   carries as an identifier, and TikTok's and ACP's have no such field.
+  And the unit pricing of a product with a `pricePerUnit` (`unit.go`):
+  Google gets the measures (`g:unit_pricing_measure` with at most two
+  decimals, in a smaller unit where a third would be lost, and
+  `g:unit_pricing_base_measure`), the other RSS document Meta's
+  `unit_price` (TikTok lists no such field) and ACP its `unit_price`.
+  Neither Google nor Meta has a unit for a wash or a dose; ACP's labels
+  are free. The price of one unit is Django's, never computed here.
   Each document is written an item at a time into its gzip stream (`docStream`), which hashes and
   counts it for the ETag and `Meta.Size`: no feed is ever whole and
   uncompressed in memory, so a sweep costs the fetch window plus the

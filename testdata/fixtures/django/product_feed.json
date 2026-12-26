@@ -1,0 +1,246 @@
+{
+  "links": {
+    "next": null,
+    "previous": null
+  },
+  "count": 6,
+  "totalPages": 1,
+  "pageSize": 100,
+  "page": 1,
+  "results": [
+    {
+      "id": 1,
+      "translations": {
+        "el": {
+          "name": "Ελαιόλαδο 750 ml",
+          "description": "",
+          "feedTitle": ""
+        }
+      },
+      "slug": "elaiolado",
+      "category": 262,
+      "variantGroup": null,
+      "variantGroupTitle": null,
+      "brandName": null,
+      "gtin": "",
+      "mpn": "",
+      "stock": 5,
+      "active": true,
+      "vatPercent": 24.0,
+      "effectivePrice": 6.0,
+      "priorPrice": 7.5,
+      "announcedDiscountPercent": 20.0,
+      "mainImagePath": "media/uploads/products/elaiolado.jpg",
+      "imagePaths": [
+        "media/uploads/products/elaiolado.jpg"
+      ],
+      "attributes": [],
+      "reviewAverage": 0.0,
+      "reviewCount": 0,
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "highlights": [],
+      "hasNoIdentifiers": false,
+      "pricePerUnit": {
+        "amount": 8.0,
+        "priorAmount": 10.0,
+        "per": "l",
+        "quantity": 750.0,
+        "unit": "ml"
+      }
+    },
+    {
+      "id": 2,
+      "translations": {
+        "el": {
+          "name": "Ρύζι 1,5 kg",
+          "description": "",
+          "feedTitle": ""
+        }
+      },
+      "slug": "ryzi",
+      "category": 262,
+      "variantGroup": null,
+      "variantGroupTitle": null,
+      "brandName": null,
+      "gtin": "",
+      "mpn": "",
+      "stock": 5,
+      "active": true,
+      "vatPercent": 24.0,
+      "effectivePrice": 6.0,
+      "priorPrice": null,
+      "announcedDiscountPercent": null,
+      "mainImagePath": "media/uploads/products/ryzi.jpg",
+      "imagePaths": [
+        "media/uploads/products/ryzi.jpg"
+      ],
+      "attributes": [],
+      "reviewAverage": 0.0,
+      "reviewCount": 0,
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "highlights": [],
+      "hasNoIdentifiers": false,
+      "pricePerUnit": {
+        "amount": 4.0,
+        "priorAmount": null,
+        "per": "kg",
+        "quantity": 1.5,
+        "unit": "kg"
+      }
+    },
+    {
+      "id": 3,
+      "translations": {
+        "el": {
+          "name": "Κάψουλες καφέ 40 τμχ",
+          "description": "",
+          "feedTitle": ""
+        }
+      },
+      "slug": "kapsoules",
+      "category": 262,
+      "variantGroup": null,
+      "variantGroupTitle": null,
+      "brandName": null,
+      "gtin": "",
+      "mpn": "",
+      "stock": 5,
+      "active": true,
+      "vatPercent": 24.0,
+      "effectivePrice": 10.0,
+      "priorPrice": null,
+      "announcedDiscountPercent": null,
+      "mainImagePath": "media/uploads/products/kapsoules.jpg",
+      "imagePaths": [
+        "media/uploads/products/kapsoules.jpg"
+      ],
+      "attributes": [],
+      "reviewAverage": 0.0,
+      "reviewCount": 0,
+      "uuid": "00000000-0000-4000-8000-000000000003",
+      "highlights": [],
+      "hasNoIdentifiers": false,
+      "pricePerUnit": {
+        "amount": 0.25,
+        "priorAmount": null,
+        "per": "piece",
+        "quantity": 40.0,
+        "unit": "piece"
+      }
+    },
+    {
+      "id": 4,
+      "translations": {
+        "el": {
+          "name": "Φυτόχωμα 0,018 m³",
+          "description": "",
+          "feedTitle": ""
+        }
+      },
+      "slug": "fytochoma",
+      "category": 262,
+      "variantGroup": null,
+      "variantGroupTitle": null,
+      "brandName": null,
+      "gtin": "",
+      "mpn": "",
+      "stock": 5,
+      "active": true,
+      "vatPercent": 24.0,
+      "effectivePrice": 9.0,
+      "priorPrice": null,
+      "announcedDiscountPercent": null,
+      "mainImagePath": "media/uploads/products/fytochoma.jpg",
+      "imagePaths": [
+        "media/uploads/products/fytochoma.jpg"
+      ],
+      "attributes": [],
+      "reviewAverage": 0.0,
+      "reviewCount": 0,
+      "uuid": "00000000-0000-4000-8000-000000000004",
+      "highlights": [],
+      "hasNoIdentifiers": false,
+      "pricePerUnit": {
+        "amount": 500.0,
+        "priorAmount": null,
+        "per": "m3",
+        "quantity": 0.018,
+        "unit": "m3"
+      }
+    },
+    {
+      "id": 5,
+      "translations": {
+        "el": {
+          "name": "Απορρυπαντικό 40 πλύσεων",
+          "description": "",
+          "feedTitle": ""
+        }
+      },
+      "slug": "aporrypantiko",
+      "category": 262,
+      "variantGroup": null,
+      "variantGroupTitle": null,
+      "brandName": null,
+      "gtin": "",
+      "mpn": "",
+      "stock": 5,
+      "active": true,
+      "vatPercent": 24.0,
+      "effectivePrice": 12.0,
+      "priorPrice": null,
+      "announcedDiscountPercent": null,
+      "mainImagePath": "media/uploads/products/aporrypantiko.jpg",
+      "imagePaths": [
+        "media/uploads/products/aporrypantiko.jpg"
+      ],
+      "attributes": [],
+      "reviewAverage": 0.0,
+      "reviewCount": 0,
+      "uuid": "00000000-0000-4000-8000-000000000005",
+      "highlights": [],
+      "hasNoIdentifiers": false,
+      "pricePerUnit": {
+        "amount": 0.3,
+        "priorAmount": null,
+        "per": "wash",
+        "quantity": 40.0,
+        "unit": "wash"
+      }
+    },
+    {
+      "id": 6,
+      "translations": {
+        "el": {
+          "name": "Φορτιστής",
+          "description": "",
+          "feedTitle": ""
+        }
+      },
+      "slug": "fortistis",
+      "category": 262,
+      "variantGroup": null,
+      "variantGroupTitle": null,
+      "brandName": null,
+      "gtin": "",
+      "mpn": "",
+      "stock": 5,
+      "active": true,
+      "vatPercent": 24.0,
+      "effectivePrice": 9.0,
+      "priorPrice": null,
+      "announcedDiscountPercent": null,
+      "mainImagePath": "media/uploads/products/fortistis.jpg",
+      "imagePaths": [
+        "media/uploads/products/fortistis.jpg"
+      ],
+      "attributes": [],
+      "reviewAverage": 0.0,
+      "reviewCount": 0,
+      "uuid": "00000000-0000-4000-8000-000000000006",
+      "highlights": [],
+      "hasNoIdentifiers": false,
+      "pricePerUnit": null
+    }
+  ]
+}
