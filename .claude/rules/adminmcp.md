@@ -327,7 +327,7 @@ Loads when working on the staff server. It must not import
     storefront with this form out only beside a gateway release that
     carries `testdata/fixtures/django/builder_catalogue_short.json`: keep
     that file where it is, with the test that reads it. Refresh the full
-    snapshot and placement cases with `scripts/sync-builder-catalogue.sh`
+    snapshot and placement cases with `node scripts/sync-builder-catalogue.mjs`
     from the sibling storefront checkout. The smaller Django sample is a
     hand-recorded subset for individual tool tests. Guards:
     `TestTheStorefrontsCatalogueIsWrittenOut`,
