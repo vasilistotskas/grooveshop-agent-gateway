@@ -69,12 +69,10 @@ type Product struct {
 // read. Highlights are its selling points in the request language, in the
 // store's order. HasNoIdentifiers is the store's declaration that the
 // product has no GTIN or MPN; Django never sends it true beside either.
-// PricePerUnit is nil for a product without a net quantity.
 type ProductFeed struct {
 	Product
-	Highlights       []string      `json:"highlights"`
-	HasNoIdentifiers bool          `json:"hasNoIdentifiers" contract:"optional"`
-	PricePerUnit     *PricePerUnit `json:"pricePerUnit"`
+	Highlights       []string `json:"highlights"`
+	HasNoIdentifiers bool     `json:"hasNoIdentifiers" contract:"optional"`
 }
 
 // PricePerUnit is the price of one reference unit of a product, which
@@ -83,7 +81,9 @@ type ProductFeed struct {
 type PricePerUnit struct {
 	// Amount is the price, VAT included, of one Per unit.
 	Amount json.Number `json:"amount"`
-	Per    string      `json:"per"`
+	// PriorAmount is the same for the prior price, empty without one.
+	PriorAmount json.Number `json:"priorAmount" contract:"nullable"`
+	Per         string      `json:"per"`
 	// Quantity, in Unit, is what the pack holds: up to three decimals.
 	Quantity json.Number `json:"quantity"`
 	Unit     string      `json:"unit"`
@@ -116,6 +116,8 @@ type Pricing struct {
 	EffectivePrice           json.Number `json:"effectivePrice" contract:"nullable"`
 	PriorPrice               json.Number `json:"priorPrice" contract:"nullable"`
 	AnnouncedDiscountPercent json.Number `json:"announcedDiscountPercent" contract:"nullable"`
+	// PricePerUnit is nil for a product without a net quantity.
+	PricePerUnit *PricePerUnit `json:"pricePerUnit"`
 }
 
 // ProductVariants is the /product/{id}/variants payload.
@@ -347,6 +349,8 @@ type CartItem struct {
 	Quantity   int         `json:"quantity" contract:"optional"`
 	FinalPrice json.Number `json:"finalPrice"`
 	TotalPrice json.Number `json:"totalPrice"`
+	// PricePerUnit is of FinalPrice, one piece of the line.
+	PricePerUnit *PricePerUnit `json:"pricePerUnit"`
 }
 
 // Cart is identified by UUID; the API resolves it from the X-Cart-Id

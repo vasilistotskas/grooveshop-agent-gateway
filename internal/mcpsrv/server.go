@@ -319,6 +319,11 @@ func representativeQueries(store string) []string {
 	}
 }
 
+// sayPerUnit ends the description of every tool that answers with a
+// product's price: the law has the price per unit stand beside it.
+const sayPerUnit = " Where a product has a pricePerUnit (its price per " +
+	"kilogram, litre and so on), say it every time you say its price."
+
 // toolset is every tool the server carries, with its handler on h.
 func toolset(h *handlers) []tool {
 	return []tool{
@@ -329,7 +334,7 @@ func toolset(h *handlers) []tool {
 				"with optional category and price filters. Greek and English " +
 				"queries both work (Greeklish is expanded server-side). " +
 				"Returns product ids usable with get_product; prices are " +
-				"VAT-inclusive.",
+				"VAT-inclusive." + sayPerUnit,
 		}, h.searchProducts)),
 
 		onlyWith(catalogueOn, toolOf(&mcp.Tool{
@@ -338,7 +343,7 @@ func toolset(h *handlers) []tool {
 			Description: "Fetch one product by id: localized name and " +
 				"description, VAT-inclusive price, live stock, rating " +
 				"(1–10, when the store has reviews), page URL, image and " +
-				"purchasable variants.",
+				"purchasable variants." + sayPerUnit,
 		}, h.getProduct)),
 
 		onlyWith(catalogueOn, toolOf(&mcp.Tool{
@@ -428,7 +433,7 @@ func toolset(h *handlers) []tool {
 			Annotations: mcptool.ReadOnly("Get the cart"),
 			Description: "Fetch a cart's current lines and totals by cartId, " +
 				"including any applied coupon, promotion discount and " +
-				"promotional free shipping.",
+				"promotional free shipping." + sayPerUnit,
 		}, h.getCart)),
 
 		changesCart(onlyWith(cartOn, toolOf(&mcp.Tool{
@@ -436,19 +441,19 @@ func toolset(h *handlers) []tool {
 			Annotations: mcptool.Adds("Add to cart"),
 			Description: "Add a product to the cart (increments the line if " +
 				"already present). Omit cartId on the first call to create " +
-				"the cart implicitly; persist the returned cartId.",
+				"the cart implicitly; persist the returned cartId." + sayPerUnit,
 		}, h.addToCart))),
 
 		changesCart(onlyWith(cartOn, cartToolOf(&mcp.Tool{
 			Name:        "update_cart_item",
 			Annotations: mcptool.Changes("Change a quantity"),
-			Description: "Change a cart line's quantity.",
+			Description: "Change a cart line's quantity." + sayPerUnit,
 		}, h.updateCartItem))),
 
 		changesCart(onlyWith(cartOn, cartToolOf(&mcp.Tool{
 			Name:        "remove_cart_item",
 			Annotations: mcptool.Changes("Remove from the cart"),
-			Description: "Remove a line from the cart.",
+			Description: "Remove a line from the cart." + sayPerUnit,
 		}, h.removeCartItem))),
 
 		onlyWith(cartOn, cartToolOf(&mcp.Tool{
@@ -469,14 +474,14 @@ func toolset(h *handlers) []tool {
 			Description: "Apply a coupon code the shopper gave you to their " +
 				"cart (one coupon per cart: a new code replaces the " +
 				"previous one). Returns the cart with its new totals; a " +
-				"code the store refuses comes back with its reason.",
+				"code the store refuses comes back with its reason." + sayPerUnit,
 		}, h.applyCoupon)))),
 
 		changesCart(chatOnly(onlyWith(promotionsOn, toolOf(&mcp.Tool{
 			Name:        "remove_coupon",
 			Annotations: mcptool.Changes("Remove the coupon"),
 			Description: "Remove the coupon applied to the shopper's cart. " +
-				"Returns the cart with its new totals.",
+				"Returns the cart with its new totals." + sayPerUnit,
 		}, h.removeCoupon)))),
 
 		toolOf(&mcp.Tool{
@@ -525,7 +530,7 @@ func toolset(h *handlers) []tool {
 			Annotations: mcptool.ReadOnly("My favourites"),
 			Description: "The linked shopper's favourite products — the " +
 				"basis for personalised recommendations (requires a " +
-				"connected account with the favourites:read scope).",
+				"connected account with the favourites:read scope)." + sayPerUnit,
 		}, h.myFavourites))),
 
 		// UCP checkout capability (dev.ucp.shopping.checkout), MCP transport

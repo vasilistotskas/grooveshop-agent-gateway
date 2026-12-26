@@ -1,6 +1,7 @@
 package mcpsrv
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/money"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
@@ -24,6 +26,7 @@ type Price struct {
 	PriorPrice               string `json:"priorPrice,omitempty" jsonschema:"present only for an announced reduction: the lowest price of the 30 days before it began, the only previous price that may be quoted"`
 	AnnouncedDiscountPercent string `json:"announcedDiscountPercent,omitempty" jsonschema:"percent off priorPrice, present only with it"`
 	Currency                 string `json:"currency"`
+	PricePerUnit             string `json:"pricePerUnit,omitempty" jsonschema:"the VAT-inclusive price of one kilogram, litre or other unit, and the one at priorPrice; say it whenever you say the price"`
 }
 
 // ProductSummary is the compact product shape shared by search results and
@@ -46,10 +49,46 @@ func priceOf(p django.Pricing, currency string) Price {
 	out := Price{
 		EffectivePrice: p.EffectivePrice.String(),
 		Currency:       currency,
+		PricePerUnit:   pricePerUnitOf(p.PricePerUnit, currency),
 	}
 	if p.PriorPrice != "" {
 		out.PriorPrice = p.PriorPrice.String()
 		out.AnnouncedDiscountPercent = p.AnnouncedDiscountPercent.String()
+	}
+	return out
+}
+
+// perUnitWords spells Django's reference units that are abbreviations;
+// wash, dose and piece are words already.
+var perUnitWords = map[string]string{
+	django.UnitKilogram:    "kilogram",
+	django.UnitLitre:       "litre",
+	django.UnitMetre:       "metre",
+	django.UnitSquareMetre: "square metre",
+	django.UnitCubicMetre:  "cubic metre",
+}
+
+// pricePerUnitOf words Django's price per unit, "8.67 EUR per litre",
+// with the one at the prior price where there is one. It is empty for a
+// product without a net quantity.
+func pricePerUnitOf(p *django.PricePerUnit, currency string) string {
+	if p == nil {
+		return ""
+	}
+	per := cmp.Or(perUnitWords[p.Per], p.Per)
+	worded := func(amount json.Number) string {
+		// Two decimals, as a price per unit is written (Django sends
+		// 8.0). One that is absent or does not read is left out, never
+		// said as 0.00: Django sends none under half a cent.
+		minor, err := money.MinorUnits(amount.String())
+		if err != nil || minor <= 0 {
+			return ""
+		}
+		return fmt.Sprintf("%s %s per %s", money.Format(minor), currency, per)
+	}
+	out := worded(p.Amount)
+	if prior := worded(p.PriorAmount); out != "" && prior != "" {
+		out += " (at priorPrice: " + prior + ")"
 	}
 	return out
 }
@@ -260,6 +299,9 @@ func priceNote(s *Price) string {
 		note += fmt.Sprintf(", %s%% off %s %s, its lowest price in the "+
 			"30 days before the reduction", s.AnnouncedDiscountPercent,
 			s.PriorPrice, s.Currency)
+	}
+	if s.PricePerUnit != "" {
+		note += "; " + s.PricePerUnit
 	}
 	return note
 }

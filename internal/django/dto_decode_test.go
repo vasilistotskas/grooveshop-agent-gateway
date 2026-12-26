@@ -46,7 +46,7 @@ func TestDecodeProductFeed(t *testing.T) {
 
 	require.Len(t, page.Results, 6)
 	assert.Equal(t, &PricePerUnit{
-		Amount: "8.0", Per: UnitLitre, Quantity: "750.0",
+		Amount: "8.0", PriorAmount: "10.0", Per: UnitLitre, Quantity: "750.0",
 		Unit: UnitMillilitre,
 	}, page.Results[0].PricePerUnit)
 	assert.Nil(t, page.Results[5].PricePerUnit, "no net quantity")
@@ -82,6 +82,9 @@ func TestDecodeSearchProduct(t *testing.T) {
 	assert.Equal(t, "983.8", hit.PriorPrice.String())
 	assert.Equal(t, "5", hit.AnnouncedDiscountPercent.String())
 	assert.Empty(t, res.Results[1].PriorPrice)
+	require.NotNil(t, hit.PricePerUnit)
+	assert.Equal(t, "1311.73", hit.PricePerUnit.PriorAmount.String())
+	assert.Nil(t, res.Results[1].PricePerUnit)
 	assert.Equal(t, "el", hit.LanguageCode)
 	assert.Equal(t, "product", hit.ContentType)
 	assert.Equal(t, 250, hit.Stock)
@@ -124,6 +127,9 @@ func TestDecodeCartWithItems(t *testing.T) {
 
 	assert.Equal(t, "29eb4495-e018-45e7-b59c-6646302bd4ef", c.UUID)
 	require.Len(t, c.Items, 1)
+	require.NotNil(t, c.Items[0].PricePerUnit)
+	assert.Equal(t, "929.36", c.Items[0].PricePerUnit.Amount.String())
+	assert.Empty(t, c.Items[0].PricePerUnit.PriorAmount, "a line has none")
 	assert.Equal(t, "929.36", c.TotalPrice.String())
 	assert.Equal(t, "0.0", c.PromotionDiscount.String())
 	assert.Equal(t, "929.36", c.FreeThresholdValue.String())

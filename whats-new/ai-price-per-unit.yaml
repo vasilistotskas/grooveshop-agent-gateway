@@ -1,0 +1,11 @@
+kind: improved
+area: catalog
+audience: staff
+feature: null
+guide: /admin/catalog/products
+el:
+  title: Ο Βοηθός και οι εφαρμογές AI λένε την τιμή ανά κιλό ή λίτρο
+  body: Για όσα προϊόντα έχετε γράψει ποσότητα, ο Βοηθός του καταστήματος και οι εφαρμογές AI των πελατών σας παίρνουν πια την τιμή ανά μονάδα μαζί με την τιμή, ώστε να τη λένε μαζί της.
+en:
+  title: The assistant and AI apps say the price per kilogram or litre
+  body: For products with a quantity written, your store's chat assistant and your shoppers' AI apps now get the price per unit along with the price, so they can say both.

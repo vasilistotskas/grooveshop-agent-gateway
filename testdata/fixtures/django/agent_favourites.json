@@ -1,5 +1,6 @@
 [
   {
+    "pricePerUnit": {"amount": 214.36, "priorAmount": 238.18, "per": "l", "quantity": 2.0, "unit": "l"},
     "effectivePrice": 428.72,
     "priorPrice": 476.35,
     "announcedDiscountPercent": 10,
@@ -11,6 +12,7 @@
     "addedAt": "2026-08-10T09:00:00+03:00"
   },
   {
+    "pricePerUnit": null,
     "effectivePrice": 17.91,
     "priorPrice": null,
     "announcedDiscountPercent": null,
@@ -22,6 +24,7 @@
     "addedAt": "2026-07-01T12:30:00+03:00"
   },
   {
+    "pricePerUnit": null,
     "effectivePrice": null,
     "priorPrice": null,
     "announcedDiscountPercent": null,

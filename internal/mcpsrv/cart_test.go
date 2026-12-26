@@ -95,6 +95,27 @@ func TestCartOutDiscountFields(t *testing.T) {
 	})
 }
 
+// A cart line's price per unit is of its unit price, as Django worked it
+// out.
+func TestCartLineCarriesThePricePerUnit(t *testing.T) {
+	h := &handlers{}
+	tn := cartTenant()
+
+	out := h.cartOut(tn, tn.DefaultLocale, &django.Cart{
+		UUID: "c-1",
+		Items: []django.CartItem{
+			{ID: 1, FinalPrice: "6.5", PricePerUnit: &django.PricePerUnit{
+				Amount: "8.67", Per: "l",
+			}},
+			{ID: 2, FinalPrice: "4.0"},
+		},
+	})
+
+	require.Len(t, out.Items, 2)
+	assert.Equal(t, "8.67 EUR per litre", out.Items[0].PricePerUnit)
+	assert.Empty(t, out.Items[1].PricePerUnit)
+}
+
 func TestPosNum(t *testing.T) {
 	cases := []struct {
 		in   json.Number

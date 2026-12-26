@@ -77,6 +77,8 @@ func TestMyFavouritesPricing(t *testing.T) {
 	assert.Equal(t, "476.35", announced.PriorPrice)
 	assert.Equal(t, "10", announced.AnnouncedDiscountPercent)
 	assert.Equal(t, "EUR", announced.Currency)
+	assert.Equal(t, "214.36 EUR per litre (at priorPrice: 238.18 EUR per "+
+		"litre)", announced.PricePerUnit)
 
 	plain := out.Favourites[1]
 	assert.Equal(t, "17.91", plain.EffectivePrice)
@@ -88,7 +90,8 @@ func TestMyFavouritesPricing(t *testing.T) {
 	text := res.Content[0].(*mcp.TextContent).Text
 	assert.Contains(t, text, "- Pressure Cooker Final (product 6125): "+
 		"428.72 EUR (VAT included), 10% off 476.35 EUR, its lowest "+
-		"price in the 30 days before the reduction, in stock")
+		"price in the 30 days before the reduction; 214.36 EUR per litre "+
+		"(at priorPrice: 238.18 EUR per litre), in stock")
 	assert.Contains(t, text, "- Multivitamin Supplements (product 2): "+
 		"17.91 EUR (VAT included), OUT OF STOCK")
 	assert.Contains(t, text, "- Ceramic Teapot (product 37): "+
