@@ -66,7 +66,7 @@ func TestDecodeBuilderCatalogue(t *testing.T) {
 func TestDecodeBuilderCatalogueShortForm(t *testing.T) {
 	short := decodeFixture[BuilderCatalogue](t, "builder_catalogue_short.json")
 	assert.Len(t, short.Catalogue.Defs, 8)
-	assert.Len(t, short.Catalogue.ChildGroups["element"], 29)
+	assert.Len(t, short.Catalogue.ChildGroups["element"], 51)
 	assert.Len(t, short.Catalogue.IconSets["lucide"], 2549)
 	require.Len(t, short.Catalogue.Icons, 39)
 	assert.Equal(t, BuilderCatalogueIcon{Name: "i-fa6-solid-desktop",
