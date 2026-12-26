@@ -441,7 +441,8 @@ func toolset(h *handlers) []tool {
 			Annotations: mcptool.Adds("Add to cart"),
 			Description: "Add a product to the cart (increments the line if " +
 				"already present). Omit cartId on the first call to create " +
-				"the cart implicitly; persist the returned cartId." + sayPerUnit,
+				"the cart implicitly; persist the returned cartId." +
+				sayPerUnit,
 		}, h.addToCart))),
 
 		changesCart(onlyWith(cartOn, cartToolOf(&mcp.Tool{
