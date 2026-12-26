@@ -69,7 +69,7 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	_, change := editorBridge(t, dj, EditorChange, editorTurnOn(t, ""))
 	assert.ElementsMatch(t, []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media", "search_store", "review_summary",
+		"find_media", "find_icons", "search_store", "review_summary",
 		"add_section", "update_section", "move_section", "remove_section",
 		"set_texts",
 	}, change)
@@ -77,7 +77,7 @@ func TestTheEditorIsOfferedOnlyItsTools(t *testing.T) {
 	_, ideas := editorBridge(t, dj, EditorIdeas, editorTurnOn(t, "hero_1"))
 	assert.ElementsMatch(t, []string{
 		"get_page", "list_blocks", "get_block", "find_link_targets",
-		"find_media", "search_store", "review_summary",
+		"find_media", "find_icons", "search_store", "review_summary",
 		"offer_ideas",
 	}, ideas)
 }
@@ -143,6 +143,7 @@ func TestNoEditorToolReachesADjangoWriteRoute(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
+		{"find_icons", map[string]any{"query": "cart"}},
 		{"search_store", map[string]any{"query": "mug"}},
 		{"review_summary", map[string]any{}},
 		{"update_section", map[string]any{"page": "page:about",

@@ -121,6 +121,8 @@ type designCatalogue struct {
 	groups        map[string][]string
 	documentKinds map[string]*catalogueDocumentKind
 	templates     []string
+	// icons are nil for a catalogue without iconSets.
+	icons *iconIndex
 
 	schemaMu sync.Mutex
 	schemas  map[string]*jsonschema.Schema
@@ -195,7 +197,12 @@ func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
 	if err != nil {
 		return nil, err
 	}
+	icons, err := newIconIndex(c.IconSets, c.Icons)
+	if err != nil {
+		return nil, err
+	}
 	d := &designCatalogue{
+		icons:         icons,
 		hash:          c.Hash,
 		blocks:        blocks,
 		byType:        make(map[string]*catalogueBlock, len(blocks)),
@@ -216,7 +223,7 @@ func parseDesign(c *django.BuilderCataloguePayload) (*designCatalogue, error) {
 		if kind == nil {
 			continue
 		}
-		// A document's own settings name no shape, in either form.
+		// A document's own settings name no shape.
 		if _, err := (&shortForm{}).fullSchema(kind.Schema); err != nil {
 			return nil, fmt.Errorf("catalogue documentKind %s: %w", name, err)
 		}
@@ -242,6 +249,10 @@ func (p *designCatalogue) compileSchema(
 		return nil, err
 	}
 	c := jsonschema.NewCompiler()
+	if p.icons != nil {
+		c.RegisterVocabulary(p.icons.vocabulary())
+		c.AssertVocabs()
+	}
 	url := "https://builder.grooveshop.internal/" + p.hash + "/" + key + ".json"
 	if err := c.AddResource(url, doc); err != nil {
 		return nil, err
@@ -254,8 +265,12 @@ func (p *designCatalogue) compileSchema(
 	return s, nil
 }
 
+// validateSettings are the problems of settings against the schema of key.
+// held are the icon names the stored draft holds already (draftDoc.held), none
+// for a new document.
 func (p *designCatalogue) validateSettings(
 	key string, rawSchema json.RawMessage, settings map[string]any,
+	held heldIcons,
 ) ([]mcptool.Problem, error) {
 	trimmed := bytes.TrimSpace(rawSchema)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -270,7 +285,7 @@ func (p *designCatalogue) validateSettings(
 	}
 	if err := s.Validate(settings); err != nil {
 		if ve, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
-			return collectSchemaProblems(ve), nil
+			return p.schemaProblems(ve, held), nil
 		}
 		return []mcptool.Problem{{
 			Path:   "",
@@ -289,40 +304,71 @@ func catalogueBrokenErr(hint string) *mcptool.ToolError {
 	}
 }
 
-func collectSchemaProblems(ve *jsonschema.ValidationError) []mcptool.Problem {
-	if len(ve.Causes) == 0 {
-		path := ""
-		if len(ve.InstanceLocation) > 0 {
-			escaped := make([]string, len(ve.InstanceLocation))
-			for i, tok := range ve.InstanceLocation {
-				escaped[i] = escapePointerToken(tok)
-			}
-			path = "/" + strings.Join(escaped, "/")
+// schemaProblems are ve's problems. An icon name no set has is one of its
+// own, unless the document holds it already; a text that has not the shape of
+// a name is invalid_settings alone.
+func (p *designCatalogue) schemaProblems(
+	ve *jsonschema.ValidationError, held heldIcons,
+) []mcptool.Problem {
+	leaves := schemaErrorLeaves(ve)
+	misshapen := map[string]bool{}
+	for _, leaf := range leaves {
+		if _, ok := leaf.ErrorKind.(*unknownIcon); !ok {
+			misshapen[instancePointer(leaf)] = true
 		}
-		return []mcptool.Problem{{
-			Path:   path,
-			Code:   "invalid_settings",
-			Detail: mcptool.MarkUntrusted("page", ve.Error()),
-		}}
 	}
 	var out []mcptool.Problem
-	for _, cause := range ve.Causes {
-		out = append(out, collectSchemaProblems(cause)...)
+	for _, leaf := range leaves {
+		path := instancePointer(leaf)
+		e, ok := leaf.ErrorKind.(*unknownIcon)
+		switch {
+		case !ok:
+			out = append(out, mcptool.Problem{
+				Path:   path,
+				Code:   "invalid_settings",
+				Detail: mcptool.MarkUntrusted("page", leaf.Error()),
+			})
+		case !misshapen[path] && !held[e.name]:
+			out = append(out, p.icons.problem(path, e))
+		}
 	}
 	return out
+}
+
+// schemaErrorLeaves are the errors of ve that have no cause of their own.
+func schemaErrorLeaves(
+	ve *jsonschema.ValidationError,
+) []*jsonschema.ValidationError {
+	if len(ve.Causes) == 0 {
+		return []*jsonschema.ValidationError{ve}
+	}
+	var out []*jsonschema.ValidationError
+	for _, cause := range ve.Causes {
+		out = append(out, schemaErrorLeaves(cause)...)
+	}
+	return out
+}
+
+// instancePointer is where in the settings ve is, as a JSON pointer.
+func instancePointer(ve *jsonschema.ValidationError) string {
+	var path strings.Builder
+	for _, tok := range ve.InstanceLocation {
+		path.WriteString("/" + escapePointerToken(tok))
+	}
+	return path.String()
 }
 
 // validateNodeTree validates n and every descendant against its own block
 // schema, prefixing child problem paths with /blocks/<id>.
 func (p *designCatalogue) validateNodeTree(
-	n *draftNode, prefix string,
+	n *draftNode, prefix string, held heldIcons,
 ) ([]mcptool.Problem, error) {
 	bare := bareBlockType(n.Type)
 	b, ok := p.byType[bare]
 	if !ok {
 		return nil, fmt.Errorf("adminmcp: block type %q is not in catalogue", bare)
 	}
-	probs, err := p.validateSettings("block:"+b.Type, b.Schema, n.Settings)
+	probs, err := p.validateSettings("block:"+b.Type, b.Schema, n.Settings, held)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +383,7 @@ func (p *designCatalogue) validateNodeTree(
 			continue
 		}
 		childPrefix := prefix + "/blocks/" + escapePointerToken(cid)
-		cprobs, err := p.validateNodeTree(child, childPrefix)
+		cprobs, err := p.validateNodeTree(child, childPrefix, held)
 		if err != nil {
 			return nil, err
 		}

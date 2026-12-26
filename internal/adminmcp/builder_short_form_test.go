@@ -17,46 +17,35 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 )
 
-// builder_catalogue_short.json and builder_catalogue_long.json are what
-// Django's GET /builder/catalogue answers for one catalogue in the
-// storefront's two forms: a store's 182 blocks with every element. The
-// infrastructure's deploy gate takes the short one in a release as the proof
-// that the release reads that form (scripts/check-api-contract.py,
-// GATEWAY_READS_SHORT): moving it changes the gate first.
-const (
-	shortFixture = "builder_catalogue_short.json"
-	longFixture  = "builder_catalogue_long.json"
-)
+// builder_catalogue_short.json is what Django's GET /builder/catalogue
+// answers for a store of the default design: the storefront's own catalogue
+// of v3.427.0 (its test/fixtures/builder/catalogue/default.json) with the
+// limits and languages. The infrastructure's deploy gate takes the file in a
+// release as the proof that the release reads the short form
+// (scripts/check-api-contract.py, GATEWAY_READS_SHORT): moving it changes the
+// gate first.
+const shortFixture = "builder_catalogue_short.json"
 
-func catalogueFixture(t *testing.T, name string) *django.BuilderCatalogue {
+func catalogueFixture(t *testing.T) *django.BuilderCatalogue {
 	t.Helper()
 	var raw django.BuilderCatalogue
-	require.NoError(t, json.Unmarshal(loadFixture(t, name), &raw))
+	require.NoError(t, json.Unmarshal(loadFixture(t, shortFixture), &raw))
 	return &raw
 }
 
 func noDesign([32]byte) *designCatalogue { return nil }
 
-func TestTheShortFormWrittenOutIsTheLongOne(t *testing.T) {
-	short, err := parseCatalogue(catalogueFixture(t, shortFixture), noDesign)
-	require.NoError(t, err)
-	long, err := parseCatalogue(catalogueFixture(t, longFixture), noDesign)
+func TestTheStorefrontsCatalogueIsWrittenOut(t *testing.T) {
+	d, err := parseCatalogue(catalogueFixture(t), noDesign)
 	require.NoError(t, err)
 
-	require.Len(t, short.blocks, 182)
-	require.Len(t, long.blocks, 182)
-	for i, b := range short.blocks {
-		want := long.blocks[i]
-		assert.JSONEq(t, string(want.Schema), string(b.Schema), b.Type)
+	require.Len(t, d.blocks, 107)
+	for _, b := range d.blocks {
 		assert.NotContains(t, string(b.Schema), "$ref", b.Type)
-		assert.ElementsMatch(t, want.Children.Allowed, b.Children.Allowed, b.Type)
-		b.Schema, want.Schema = nil, nil
-		b.Children, want.Children = catalogueChildren{}, catalogueChildren{}
-		assert.Equal(t, want, b)
+		assert.NotContains(t, strings.Join(b.Children.Allowed, " "), "@", b.Type)
 	}
-	assert.Equal(t, []string{"@element"}, short.byType["card"].Children.Written)
-	assert.Len(t, short.byType["card"].Children.Allowed, 62)
-	assert.Empty(t, long.groups)
+	assert.Equal(t, []string{"@element"}, d.byType["card"].Children.Written)
+	assert.Len(t, d.byType["card"].Children.Allowed, 29)
 }
 
 // smallCatalogue is a sound catalogue in the short form, less or more what
@@ -111,9 +100,9 @@ func TestANameThatStandsForNothingBreaksTheCatalogue(t *testing.T) {
 		"shape in a shape": {ref, `{"s1":{"items":` + ref + `}}`, oneGroup, noKinds, "names another shape"},
 		"no such group":    {ref, oneShape, `{}`, noKinds, "no group is called @element"},
 		"group in a group": {ref, oneShape, `{"element":["@box"]}`, noKinds, "names the group @box"},
-		"no groups key":    {ref, oneShape, `null`, noKinds, "go together"},
-		"no shapes key":    {ref, `null`, oneGroup, noKinds, "go together"},
-		"in the long form": {ref, `null`, `null`, noKinds, "no shape is called #/$defs/s1"},
+		"no groups key":    {ref, oneShape, `null`, noKinds, "are required"},
+		"no shapes key":    {ref, `null`, oneGroup, noKinds, "are required"},
+		"neither key":      {fullShape, `null`, `null`, noKinds, "are required"},
 		"a document's settings": {ref, oneShape, oneGroup,
 			`{"page":{"schema":` + ref + `}}`, "documentKind page: no shape"},
 	} {
@@ -150,7 +139,7 @@ func TestGetBlockShowsNoShapeByName(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "$ref")
 	icon := block["schema"].(map[string]any)["properties"].(map[string]any)["icon"]
-	assert.Len(t, icon.(map[string]any)["enum"], 39)
+	assert.Equal(t, iconFormat, icon.(map[string]any)["format"])
 }
 
 func listed(out map[string]any) map[string]map[string]any {
@@ -181,7 +170,7 @@ func TestListBlocksGivesSectionsFirstAndAGroupWhenAsked(t *testing.T) {
 	require.Len(t, groups, 1)
 	group := groups[0].(map[string]any)
 	assert.Equal(t, "element", group["name"])
-	assert.EqualValues(t, 62, group["count"])
+	assert.EqualValues(t, 29, group["count"])
 	assert.Contains(t, group["purpose"], "@element")
 
 	second := callOK(t, session, "list_blocks",
@@ -289,7 +278,7 @@ func TestAGroupsBlocksGoWhereItIsNamed(t *testing.T) {
 	callOK(t, session, "add_section", addTo("c2", "card"))
 	assert.Equal(t, int32(1), f.putCalls.Load())
 
-	e := callRefused(t, session, "add_section", addTo("c2", "input"))
+	e := callRefused(t, session, "add_section", addTo("c2", "faq_item"))
 	require.Len(t, e.Problems, 1)
 	assert.Equal(t, "child_not_allowed", e.Problems[0].Code)
 
@@ -297,7 +286,7 @@ func TestAGroupsBlocksGoWhereItIsNamed(t *testing.T) {
 	start := addTo("c2", "container")
 	start["blocks"] = []map[string]any{{"type": "separator"}}
 	callOK(t, session, "add_section", start)
-	start["blocks"] = []map[string]any{{"type": "input"}}
+	start["blocks"] = []map[string]any{{"type": "faq_item"}}
 	e = callRefused(t, session, "add_section", start)
 	require.Len(t, e.Problems, 1)
 	assert.Equal(t, "child_not_allowed", e.Problems[0].Code)
@@ -314,7 +303,7 @@ func TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced(t *testing.T) {
 		map[string]any{"page": "page:about", "group": "element"})
 	assert.NotContains(t, listed(out), "card")
 	groups := out["groups"].([]any)
-	assert.EqualValues(t, 61, groups[0].(map[string]any)["count"])
+	assert.EqualValues(t, 28, groups[0].(map[string]any)["count"])
 
 	callRefused(t, session, "add_section", addTo("c2", "card"))
 	assert.Zero(t, f.putCalls.Load())
@@ -366,7 +355,7 @@ func TestASectionDeeperThanTheStoreAllowsIsRefused(t *testing.T) {
 }
 
 func TestABlocksOwnDepthTightensTheStores(t *testing.T) {
-	cat, err := parseCatalogue(catalogueFixture(t, shortFixture), noDesign)
+	cat, err := parseCatalogue(catalogueFixture(t), noDesign)
 	require.NoError(t, err)
 	draft := &draftDoc{Sections: map[string]*draftNode{
 		"free": {Type: "free_section@1", Blocks: map[string]*draftNode{
@@ -406,8 +395,8 @@ func TestStoresOfOneDesignShareOneCatalogue(t *testing.T) {
 		require.NoError(t, err)
 		return cat
 	}
-	acmes := get("acme", catalogueFixture(t, shortFixture))
-	other := catalogueFixture(t, shortFixture)
+	acmes := get("acme", catalogueFixture(t))
+	other := catalogueFixture(t)
 	other.Limits.MaxDepth = 5
 	other.Languages.Served = []string{"el"}
 	alphas := get("alpha", other)
@@ -428,16 +417,10 @@ func TestStoresOfOneDesignShareOneCatalogue(t *testing.T) {
 	assert.Nil(t, demos.byType["card"])
 	assert.NotNil(t, acmes.byType["card"])
 
-	// So is the long form's: a store read after the storefront changed form
-	// is not handed the list written out.
-	long := get("late", catalogueFixture(t, longFixture))
-	assert.Equal(t, acmes.hash, long.hash)
-	assert.NotSame(t, acmes.designCatalogue, long.designCatalogue)
-
 	// Read again, the store keeps the catalogue and its compiled schemas.
 	cache.drop("acme")
 	assert.Same(t, alphas.designCatalogue,
-		get("acme", catalogueFixture(t, shortFixture)).designCatalogue)
+		get("acme", catalogueFixture(t)).designCatalogue)
 }
 
 func TestStoresReadAtOnceShareOneCatalogue(t *testing.T) {
@@ -447,7 +430,7 @@ func TestStoresReadAtOnceShareOneCatalogue(t *testing.T) {
 	asked.Add(stores)
 	cats := make([]*parsedCatalogue, stores)
 	for i := range stores {
-		raw := catalogueFixture(t, shortFixture)
+		raw := catalogueFixture(t)
 		done.Go(func() {
 			cat, err := cache.get(t.Context(), answers{raw: raw, after: func() {
 				asked.Done()

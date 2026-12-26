@@ -50,7 +50,8 @@ func catalogueDir(t *testing.T, types ...string) string {
 			"schema": map[string]any{"properties": map[string]any{
 				"content": map[string]any{"contentMediaType": "text/html"}}}})
 	}
-	raw, err := json.Marshal(map[string]any{"blocks": blocks})
+	raw, err := json.Marshal(map[string]any{"blocks": blocks,
+		"$defs": map[string]any{}, "childGroups": map[string]any{}})
 	require.NoError(t, err)
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(
@@ -443,7 +444,8 @@ func TestAMistakenFileIsRefused(t *testing.T) {
 // is none of a page's.
 func TestAPageCanHoldOnlyItsOwnSections(t *testing.T) {
 	catalogue := []byte(`{"blocks":[{"type":"hero_banner","kinds":["section"]},` +
-		`{"type":"header_menu","kinds":["section"],"groups":["header"]}]}`)
+		`{"type":"header_menu","kinds":["section"],"groups":["header"]}],` +
+		`"$defs":{},"childGroups":{}}`)
 
 	types, err := adminmcp.SectionTypesIn(catalogue, "page:x")
 

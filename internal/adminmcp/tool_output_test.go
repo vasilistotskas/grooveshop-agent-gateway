@@ -44,7 +44,7 @@ func emptyStoreDjango(t *testing.T) *django.Client {
 	emptyCat := `{"catalogue":{"hash":"h1","blocks":[` +
 		`{"type":"hero_banner","version":3,"schema":{"type":"object"},"translatable":["/heading"],"refs":{},"linkRefs":[],"kinds":["section"],"children":{"allowed":[]},"presets":[{"id":"default"}]}],` +
 		`"documentKinds":{"page":{"schema":{"type":"object"},"translatable":["/seoTitle"]},"theme":{"schema":{"type":"object"},"translatable":[]}},` +
-		`"templates":["home"]},` +
+		`"templates":["home"],"iconSets":{"lucide":["zap"]},"$defs":{},"childGroups":{}},` +
 		`"limits":{"maxSectionsPerDocument":40,"maxBlocksPerNode":30,"maxDepth":4,"maxDocumentBytes":524288},` +
 		`"languages":{"base":"el","overlays":["en"],"served":["el","en"]}}`
 	answers := map[string]string{
@@ -165,6 +165,7 @@ func TestToolOutputsListNothingAsEmptyArrays(t *testing.T) {
 		"list_pages": {}, "get_page": {"page": "page:about"},
 		"list_blocks": {"page": "page:about"}, "get_block": {"type": "hero_banner"},
 		"find_link_targets": {"query": "mug"}, "find_media": {},
+		"find_icons":      {"query": "cart"},
 		"get_brand_guide": {},
 		"search_store":    {"query": "mug"},
 		"review_summary":  {},

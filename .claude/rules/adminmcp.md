@@ -191,7 +191,7 @@ Loads when working on the staff server. It must not import
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,
-  `find_media`, `get_brand_guide`, `search_store`, `review_summary`
+  `find_media`, `find_icons`, `get_brand_guide`, `search_store`, `review_summary`
   (listed, and named in the server's instructions, only while the store has
   product reviews on: the server cache keys on it; Django's 404 to a call
   without a product is read as reviews switched off),
@@ -284,24 +284,50 @@ Loads when working on the staff server. It must not import
     `/type` for a section). The
     shared catalogue fetch outlives a caller that gives up but ends at the
     shutdown cut (`httpmw.UntilShutdown`).
+  - **Icons** (gateway#326, `builder_icons.go`): an icon setting's schema
+    says `format: "builder-icon"`, and the names are the catalogue's
+    `iconSets` (`{set: [names]}`, the name `i-<set>-<name>`), too many for
+    any answer or prompt. `find_icons` searches them by words and answers at
+    most 20, by the search rule of the editor's picker (the storefront's
+    `app/utils/builderIcons.ts`): the catalogue's `icons`, the ones a shop
+    usually takes, first among equals, and found by their `labels` too,
+    which is where Greek comes from. A query may also be a whole name
+    (`i-<set>-truck`, or `<set>:truck`), any punctuation parts its words,
+    and a set's name is no word of its icons. The older and the retired
+    names of a set are offered and accepted: `iconSets` lists them
+    unmarked, so they stay offered until the catalogue marks them.
+    `get_block` says to find the name with `find_icons`. Every settings
+    check holds an icon setting to the sets, whole name, through a schema
+    vocabulary of its own (no other `format` is asserted): `unknown_icon`
+    at the setting, with the nearest names by Django's rule
+    (`builder/icons.py`). As Django does, a text without the shape of a name
+    is `invalid_settings` alone, a catalogue without `iconSets` checks
+    nothing, and a name the stored draft holds is left alone wherever it is
+    put (`pages.readDraft`): on `/mcp/admin` the draft just read, for the
+    editor's assistant the copy as the turn started. Guards:
+    `TestAnIconNoSetHasIsRefusedBeforeTheSave`,
+    `TestAnIconThePageHoldsIsLeftAlone`,
+    `TestAnIconTheTurnStartedWithStaysAllowed`, `TestANewBlocksIconIsChecked`,
+    `TestAnIdeasIconIsChecked`, `TestACatalogueWithoutIconSetsChecksNoName`,
+    `TestNoOtherFormatIsAsserted`, `TestASearchFindsIconsByWords`,
+    `TestAnIconSettingSaysWhereItsNamesAre`.
   - **The short form** (storefront#891, `builder_short_form.go`): a
-    catalogue may write a shape many settings share once, under `$defs`
+    catalogue writes a shape many settings share once, under `$defs`
     (`{"$ref": "#/$defs/<name>"}` in a block's schema), and a list of
     block types once, under `childGroups` (`@<name>` in
     `children.allowed`). `readBlocks` writes both out, so settings are
     checked against, and `get_block` shows, the whole schema, and
-    `Children.Allowed` is the whole list. A name that stands for nothing, a
-    `$ref` in any other place and one key without the other break the
-    catalogue, as in Django (`builder/short_form.py`), with one difference:
-    a group's member that is not among the blocks is one Django left out
-    for this store, so it is neither listed nor allowed. A catalogue with
-    neither key is the long form, read until the storefront's release with
-    the short one is live in production and staging. The deploy gate
+    `Children.Allowed` is the whole list. Both keys are required (empty
+    where nothing is shared); a catalogue without one, a name that stands
+    for nothing and a `$ref` in any other place break the catalogue, as in
+    Django (`builder/short_form.py`), with one difference: a group's member
+    that is not among the blocks is one Django left out for this store, so
+    it is neither listed nor allowed. The deploy gate
     (grooveshop-infrastructure, `scripts/check-api-contract.py`) lets a
-    storefront with the short form out only beside a gateway release that
+    storefront with this form out only beside a gateway release that
     carries `testdata/fixtures/django/builder_catalogue_short.json`: keep
     that file where it is, with the test that reads it. Guards:
-    `TestTheShortFormWrittenOutIsTheLongOne`,
+    `TestTheStorefrontsCatalogueIsWrittenOut`,
     `TestANameThatStandsForNothingBreaksTheCatalogue`,
     `TestAGroupsMemberTheStoreLacksIsNeitherListedNorPlaced`.
   - **`list_blocks` gives sections first**: the sections the page may
@@ -422,8 +448,8 @@ Loads when working on the staff server. It must not import
   With a node selected, a save that changes anything outside it and its
   children, or moves or removes it, is refused `outside_selection`
   (`changedOnlyWithin`). Offered: `get_page`, `list_blocks`, `get_block`,
-  `find_link_targets`, `find_media`, `search_store`, `review_summary`
-  (offered only while the store has product reviews on), and
+  `find_link_targets`, `find_media`, `find_icons`, `search_store`,
+  `review_summary` (offered only while the store has product reviews on), and
   in `change` mode
   `add_section`, `update_section`, `move_section`, `remove_section`,
   `set_texts` (the editor reads the store's brand guide from its system

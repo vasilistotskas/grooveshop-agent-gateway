@@ -280,6 +280,7 @@ func TestNoToolReachesARouteThatPublishes(t *testing.T) {
 		{"get_block", map[string]any{"type": "hero_banner"}},
 		{"find_link_targets", map[string]any{"query": "blue"}},
 		{"find_media", map[string]any{"query": "hero"}},
+		{"find_icons", map[string]any{"query": "cart"}},
 		{"get_brand_guide", map[string]any{}},
 		{"search_store", map[string]any{"query": "mug"}},
 		{"review_summary", map[string]any{}},
@@ -2214,10 +2215,10 @@ func TestCatalogueCacheDropWinsOverInFlightFetch(t *testing.T) {
 		if n == 1 {
 			close(inFlight)
 			<-release
-			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
+			_, _ = w.Write([]byte(`{"catalogue":{"hash":"v1","blocks":[],"$defs":{},"childGroups":{}},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[]},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
+		_, _ = w.Write([]byte(`{"catalogue":{"hash":"v2","blocks":[],"$defs":{},"childGroups":{}},"limits":{},"languages":{"base":"el","overlays":["en"],"served":["el"]}}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -2267,7 +2268,7 @@ func TestSchemaProblemsEscapeJSONPointerTokens(t *testing.T) {
 	probs, err := cat.validateSettings("block:esc", rawSchema, map[string]any{
 		"a/b": 123,
 		"c~d": 456,
-	})
+	}, nil)
 	require.NoError(t, err)
 	paths := make([]string, len(probs))
 	for i, p := range probs {
