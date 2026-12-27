@@ -14,8 +14,8 @@ paths:
 Loads when working on a checkout session on either surface, its completion, its order events or the cart it holds. These are the invariants that keep one checkout to one order. The code wins over this page.
 
 - **A checkout no session is stored for is not "nothing happened".**
-  The id does not say whether the checkout was never completed, placed
-  an order and is no longer kept (expiry, a flush or a restore, a
+  The id does not say whether the checkout was never completed, was
+  canceled, placed an order and is no longer kept (expiry, a flush or a restore, a
   release that changes the session key), or
   never existed. Every "no session" answer is `mcpsrv.errCheckoutGone`
   (UCP, `not_found`) or `acp.msgSessionGone` (ACP's 404): an order may exist, check

@@ -1544,11 +1544,12 @@ func (h *Handler) lockSession(
 }
 
 // msgSessionGone answers an id no session is stored for. The id does not
-// say why: the session was never completed and expired, it placed an
+// say why: the session was never completed and expired, it was canceled, it placed an
 // order and is no longer kept, or the id is wrong. So the answer never
 // reads as "nothing happened, create another".
 const msgSessionGone = "No checkout session is held for this id. It " +
-	"may never have been completed, it may have placed an order and " +
+	"may never have been completed, it may have been canceled, it may " +
+	"have placed an order and " +
 	"no longer be kept, or the id may be wrong, so an order may " +
 	"exist: check for it (the order id complete returned, or the " +
 	"buyer's order confirmation) before creating another session."

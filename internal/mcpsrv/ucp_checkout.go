@@ -288,9 +288,8 @@ func notStored(err error) error {
 			RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
 			Hint: "there is no room to store this checkout now, for this " +
 				"caller, this store or the server as a whole; wait " +
-				"retryAfterSeconds, then send the call again. Completing " +
-				"an open checkout makes room at once, canceling one " +
-				"does not"}
+				"retryAfterSeconds, then send the call again. Canceling " +
+				"other checkouts does not help"}
 	}
 	return errCheckoutUnavailable
 }
@@ -1607,13 +1606,13 @@ func guidance(err error) string {
 }
 
 // errCheckoutGone answers a checkout id no session is stored for. The id
-// does not say why: the checkout was never completed and expired, it
-// placed an order and its session is no longer kept, or the id is wrong.
+// does not say why: the checkout was never completed and expired, it was
+// canceled, it placed an order and its session is no longer kept, or the id is wrong.
 // So the answer never says only to start another: an agent that did
 // would order a second time in the second case.
 var errCheckoutGone = &mcptool.ToolError{Code: mcptool.CodeNotFound,
 	Hint: "that checkout no longer exists here. It may never have been " +
-		"completed, it may have placed an order whose checkout is no " +
+		"completed, it may have been canceled, it may have placed an order whose checkout is no " +
 		"longer kept, or the id may be wrong, so an order may exist: " +
 		"do not start another checkout before checking. If you hold " +
 		"its order id, read the order with get_order or track_order; " +

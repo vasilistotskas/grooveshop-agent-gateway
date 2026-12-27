@@ -348,8 +348,10 @@ func TestWhatGuestsLeaveHasALimit(t *testing.T) {
 			}
 			require.Contains(t, a.refusal, `"code":"throttled"`)
 			assert.Contains(t, a.refusal, `"retryAfterSeconds":`)
-			assert.Contains(t, a.refusal, "Completing an open checkout "+
-				"makes room at once, canceling one does not")
+			assert.Contains(t, a.refusal, "wait retryAfterSeconds, then "+
+				"send the call again. Canceling other checkouts does not help")
+			assert.NotContains(t, strings.ToLower(a.refusal), "completing",
+				"no reason to place an order")
 			assert.Contains(t, a.refusal, "No checkout was created")
 			assert.Equal(t, carts, stack.faults.cartCreates.Load())
 			refused++

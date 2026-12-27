@@ -410,6 +410,7 @@ func TestAMissingCheckoutIsNotOnlyStartANewOne(t *testing.T) {
 				assert.Equal(t, "not_found", m.Code)
 				assert.Equal(t, "unrecoverable", m.Severity)
 				for _, part := range []string{
+					"it may have been canceled",
 					"an order may exist",
 					"do not start another checkout before checking",
 					"get_order or track_order",
