@@ -694,13 +694,13 @@ var (
 // destination's address_region names it.
 func (h *handlers) applyRegion(
 	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
-	delivered bool,
+	delivered *submittedDelivery,
 ) error {
-	if !delivered {
+	if delivered == nil {
 		return nil
 	}
 	if err := checkout.ResolveRegion(
-		ctx, h.deps.Django, t, s, s.Fulfillment.RegionID,
+		ctx, h.deps.Django, t, s, delivered.region,
 	); err != nil {
 		return upstreamErr(err,
 			"the delivery regions are unavailable; retry shortly")

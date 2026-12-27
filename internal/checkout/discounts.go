@@ -81,13 +81,14 @@ func CheckDiscountCodes(codes []string) error {
 	}}}
 }
 
-// heldCodes are the codes as the session keeps and echoes them: one longer
-// than any coupon's is kept one character past that length, so it is still a
-// code no coupon has.
+// heldCodes are the codes as the session keeps and echoes them: without the
+// white space around them, and one longer than any coupon's one character
+// past that length, so it is still a code no coupon has.
 func heldCodes(codes []string) []string {
 	held := make([]string, 0, len(codes))
 	for _, code := range codes {
-		held = append(held, text.Runes(code, django.MaxCouponLength()+1))
+		held = append(held, text.Runes(
+			strings.TrimSpace(code), django.MaxCouponLength()+1))
 	}
 	return held
 }
@@ -137,7 +138,7 @@ func ApplyDiscountCodes(
 		return err
 	}
 
-	first := strings.TrimSpace(codes[0])
+	first := codes[0]
 	for _, extra := range codes[1:] {
 		s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
 			Code:   extra,

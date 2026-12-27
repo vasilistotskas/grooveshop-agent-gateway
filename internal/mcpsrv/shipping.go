@@ -228,6 +228,8 @@ func (h *handlers) findPickupPoints(
 		return nil, out, err
 	}
 	lang := django.Language(ctx, t.TenantConfig)
+	in.PostalCode = strings.TrimSpace(in.PostalCode)
+	in.City, in.Street = strings.TrimSpace(in.City), strings.TrimSpace(in.Street)
 	if in.CountryCode == "" {
 		return nil, out, errors.New("countryCode is required (e.g. GR)")
 	}

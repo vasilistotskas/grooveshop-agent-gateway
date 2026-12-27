@@ -47,6 +47,17 @@ func TestTheLongestSubmissionHasABound(t *testing.T) {
 	assert.Less(t, len(raw), 32<<10)
 }
 
+// The white space around a discount code is no part of it: a coupon's longest
+// code is still that code.
+func TestACodeIsHeldWithoutTheSpaceAroundIt(t *testing.T) {
+	longest := strings.Repeat("Κ", django.MaxCouponLength())
+	spaces := strings.Repeat(" ", 50)
+
+	assert.Equal(t, []string{longest, longest + "Χ", ""},
+		heldCodes([]string{spaces + longest + spaces,
+			spaces + longest + "ΧΧ", spaces}))
+}
+
 // One character past each length is refused, by the name the order gives it.
 func TestATextLongerThanTheStoreTakesIsRefused(t *testing.T) {
 	set := map[string]func(s *Session, text string){

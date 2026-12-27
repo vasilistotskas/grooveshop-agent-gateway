@@ -743,34 +743,31 @@ func saveFailed(w http.ResponseWriter, err error) {
 func applyBuyer(
 	s *checkout.Session, b *Buyer, fd *FulfillmentDetails,
 ) {
+	take := func(held *string, sent string) {
+		if sent = strings.TrimSpace(sent); sent != "" {
+			*held = sent
+		}
+	}
 	if b != nil {
-		if b.FirstName != "" {
-			s.Buyer.FirstName = b.FirstName
-		}
-		if b.LastName != "" {
-			s.Buyer.LastName = b.LastName
-		}
-		if b.Email != "" {
-			s.Buyer.Email = b.Email
-		}
-		if b.PhoneNumber != "" {
-			s.Buyer.Phone = b.PhoneNumber
-		}
+		take(&s.Buyer.FirstName, b.FirstName)
+		take(&s.Buyer.LastName, b.LastName)
+		take(&s.Buyer.Email, b.Email)
+		take(&s.Buyer.Phone, b.PhoneNumber)
 	}
 	if fd == nil {
 		return
 	}
-	if s.Buyer.Phone == "" && fd.PhoneNumber != "" {
-		s.Buyer.Phone = fd.PhoneNumber
+	if s.Buyer.Phone == "" {
+		take(&s.Buyer.Phone, fd.PhoneNumber)
 	}
-	if s.Buyer.Email == "" && fd.Email != "" {
-		s.Buyer.Email = fd.Email
+	if s.Buyer.Email == "" {
+		take(&s.Buyer.Email, fd.Email)
 	}
-	if s.Buyer.FirstName == "" && fd.Name != "" {
-		first, last, _ := strings.Cut(fd.Name, " ")
-		s.Buyer.FirstName = first
-		if s.Buyer.LastName == "" && last != "" {
-			s.Buyer.LastName = last
+	if s.Buyer.FirstName == "" {
+		first, last, _ := strings.Cut(strings.TrimSpace(fd.Name), " ")
+		take(&s.Buyer.FirstName, first)
+		if s.Buyer.LastName == "" {
+			take(&s.Buyer.LastName, last)
 		}
 	}
 }
@@ -784,8 +781,8 @@ func applyFulfillment(
 		// line_one is the street line, its house number after the
 		// street, which Django splits; line_two what it does not hold.
 		a := fd.Address
-		f.Street = strings.TrimSpace(a.LineOne)
-		f.AddressLine2 = strings.TrimSpace(a.LineTwo)
+		f.Street = a.LineOne
+		f.AddressLine2 = a.LineTwo
 		f.City = a.City
 		f.Zipcode = a.PostalCode
 		f.CountryCode = a.Country

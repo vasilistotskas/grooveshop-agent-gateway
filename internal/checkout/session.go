@@ -363,7 +363,9 @@ func (s *Session) order() django.OrderCreate {
 // CheckLengths is nil while every text the session holds of its buyer and
 // delivery fits the order it is for, else a *django.OverlongError. A surface
 // asks as soon as it has read a submission, before anything is looked up or
-// stored for it.
+// stored for it. What the session holds is judged, so a surface puts there
+// only what is stored: a buyer's texts trimmed, and never the region as it
+// was submitted, which may be a name (ResolveRegion).
 func (s *Session) CheckLengths() error {
 	return django.CheckLengths(s.order())
 }
@@ -546,13 +548,20 @@ type Locality struct {
 }
 
 // Deliver sets the checkout's delivery, the one way every surface sets
-// it. Django knows a country only by its upper-case code (in any other
+// it. The address is held without the white space around each text, as
+// Django keeps it, so its length is judged as Django judges it
+// (CheckLengths). Django knows a country only by its upper-case code (in any other
 // case it has no regions, and refuses the order at the end), so the
 // country is stored so, and compared so: a destination the store refused
 // is refused no longer once the destination changes, and the same one
 // in another case is not another.
 func (s *Session) Deliver(f Fulfillment) {
-	f.CountryCode = strings.ToUpper(strings.TrimSpace(f.CountryCode))
+	for _, text := range []*string{
+		&f.Street, &f.AddressLine2, &f.City, &f.Zipcode, &f.CountryCode,
+	} {
+		*text = strings.TrimSpace(*text)
+	}
+	f.CountryCode = strings.ToUpper(f.CountryCode)
 	if !s.Fulfillment.sameDestination(f) {
 		s.DestinationRefused = nil
 	}

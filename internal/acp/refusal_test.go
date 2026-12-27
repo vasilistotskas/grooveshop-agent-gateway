@@ -176,7 +176,7 @@ func TestEveryLengthNamesItsMember(t *testing.T) {
 			Phone: long},
 		Fulfillment: checkout.Fulfillment{ProviderCode: long,
 			CountryCode: long, City: long, Zipcode: long, Street: long,
-			AddressLine2: long, RegionID: long},
+			AddressLine2: long},
 	}
 
 	var refused *django.OverlongError
@@ -192,4 +192,36 @@ func TestEveryLengthNamesItsMember(t *testing.T) {
 	assert.Equal(t, "$.discounts.codes lists more than the 10 entries it may "+
 		"have.", refusalMessages(checkSubmitted(&checkout.Session{},
 		&DiscountsIn{Codes: make([]string, 11)}))[0].Content)
+}
+
+// The white space around a text is no part of it: one as long as the store
+// takes is taken with it, and held without it.
+func TestTheSpaceAroundATextIsNotItsLength(t *testing.T) {
+	text := func(n int) string { return strings.Repeat("ώ", n) }
+	spaced := func(n int) string { return "  " + text(n) + " \n" }
+	s := &checkout.Session{}
+	address := &FulfillmentDetails{Address: &Address{
+		LineOne: spaced(255), LineTwo: spaced(255), City: spaced(100),
+		PostalCode: spaced(20), Country: " gr ",
+	}}
+
+	applyBuyer(s, &Buyer{FirstName: spaced(150), LastName: spaced(150),
+		Email: spaced(255), PhoneNumber: spaced(128)}, address)
+	applyFulfillment(s, address, nil)
+
+	require.NoError(t, checkSubmitted(s, nil))
+	assert.Equal(t, checkout.Buyer{FirstName: text(150), LastName: text(150),
+		Email: text(255), Phone: text(128)}, s.Buyer)
+	assert.Equal(t, checkout.Fulfillment{Street: text(255),
+		AddressLine2: text(255), City: text(100), Zipcode: text(20),
+		CountryCode: "GR"}, s.Fulfillment)
+
+	// A name of white space is none: the delivery's contact fills it.
+	contact := &checkout.Session{}
+	applyBuyer(contact, &Buyer{FirstName: " "}, &FulfillmentDetails{
+		Name: " Μαρία  Παπαδοπούλου ", Email: " m@e.test ",
+		PhoneNumber: " +30691 "})
+	assert.Equal(t, checkout.Buyer{FirstName: "Μαρία",
+		LastName: "Παπαδοπούλου", Email: "m@e.test", Phone: "+30691"},
+		contact.Buyer)
 }
