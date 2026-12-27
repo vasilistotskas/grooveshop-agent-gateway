@@ -17,6 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Turn is one persisted conversation exchange. Only text is stored:
@@ -110,7 +111,7 @@ func (s *Store) Room(
 ) error {
 	next := *c
 	next.Turns = append(slices.Clone(c.Turns), Turn{Role: "user", Text: message})
-	raw, err := json.Marshal(next)
+	raw, err := text.JSON(next)
 	if err != nil {
 		return fmt.Errorf("chat: encode conversation: %w", err)
 	}
@@ -118,7 +119,7 @@ func (s *Store) Room(
 }
 
 func (s *Store) Save(ctx context.Context, schema string, c *Conversation) error {
-	raw, err := json.Marshal(c)
+	raw, err := text.JSON(c)
 	if err != nil {
 		return fmt.Errorf("chat: encode conversation: %w", err)
 	}

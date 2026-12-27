@@ -83,3 +83,34 @@ func TestTheChatsConversationsHaveALimit(t *testing.T) {
 	assert.Equal(t, 1, spent, "a refused turn is not spent")
 	assert.Equal(t, http.StatusOK, turn(other, "").StatusCode)
 }
+
+// A conversation is stored as long as its messages are: no character of one
+// is spelled longer, and a control character no one writes is not kept.
+func TestAConversationIsStoredAsLongAsItsMessages(t *testing.T) {
+	fake := &fakeChatAPI{answer: func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(textTurnSSE("Ορίστε.")))
+	}}
+	gw, rdb := newChatGateway(t, fake, fakeDjangoMux(t), quietLogger())
+	for name, tc := range map[string]struct{ sent, stored string }{
+		"marks a page would escape": {
+			strings.Repeat("<&>", 600), strings.Repeat("<&>", 600)},
+		"control characters": {
+			"μία\nσειρά\tκαι" + strings.Repeat("\x01\r", 900) + " άλλη",
+			"μία\nσειρά\tκαι άλλη"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			events := postChatAs(t, gw.URL, http.Header{},
+				map[string]any{"message": tc.sent})
+			id, _ := events[len(events)-1].data["conversationId"].(string)
+			require.NotEmpty(t, id)
+			raw, err := rdb.Get(t.Context(), "ag:demostore:chat:"+id).Result()
+			require.NoError(t, err)
+
+			var stored struct{ Turns []struct{ Text string } }
+			require.NoError(t, json.Unmarshal([]byte(raw), &stored))
+			assert.Equal(t, tc.stored, stored.Turns[0].Text)
+			assert.Less(t, len(raw), len(tc.stored)+400)
+		})
+	}
+}
