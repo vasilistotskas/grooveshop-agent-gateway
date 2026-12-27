@@ -348,6 +348,9 @@ func TestCompleteErrorMapsEverySentinel(t *testing.T) {
 		"checkout.ErrClaimLapsed": {
 			checkout.ErrClaimLapsed, http.StatusConflict,
 			"idempotency_in_flight"},
+		"checkout.ErrNotKept": {
+			checkout.ErrNotKept, http.StatusServiceUnavailable,
+			"unavailable"},
 		"checkout.ErrLocked": {
 			checkout.ErrLocked, http.StatusConflict, "idempotency_in_flight"},
 		"checkout.ErrUnavailable": {

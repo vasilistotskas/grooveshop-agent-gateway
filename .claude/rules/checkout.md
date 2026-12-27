@@ -175,8 +175,10 @@ Loads when working on a checkout session on either surface, its completion, its 
     are kept a day and an open checkout half an hour, so in one pool they
     would hold up new checkouts. One checkout's keys keep `mostKept`
     answers to calls that changed nothing (`HeldKey.KeepUnchanged`). Past
-    either a refused complete is `throttled`, its key freed and nothing
-    shown (`notKept`); a cancel is done, and its key freed. A text of the
+    either (`checkout.ErrNotKept`) a refused complete is `throttled`, its
+    key freed and nothing shown (`errNotKept`). It names no wait: an order
+    needs no room, and a checkout ends long before the answers do. Every
+    other answer, a cancel's included, is given and its key freed. A text of the
     request with no length of its own is quoted in an answer with
     `mcpsrv.quoted`. A kept answer is never
     dropped to make room: its call would run again. An answer that placed

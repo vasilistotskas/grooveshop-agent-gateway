@@ -12,9 +12,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
-	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
-	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
@@ -258,8 +256,8 @@ func (h *handlers) refusedToPlace(
 		return nil, CheckoutResult{}, err
 	}
 	kept := h.keep(ctx, c, nil, plain)
-	if full, ok := errors.AsType[*room.FullError](kept); ok {
-		return nil, CheckoutResult{}, notKept(full)
+	if errors.Is(kept, checkout.ErrNotKept) {
+		return nil, CheckoutResult{}, errNotKept
 	}
 	c.settled = true
 	if kept == nil {
@@ -271,17 +269,13 @@ func (h *handlers) refusedToPlace(
 	return nil, plain, nil
 }
 
-// notKept answers a complete that placed no order and whose refusal there is no
-// room to keep: the room among the answers is taken, or the checkout's keys keep
-// as many as they may.
-func notKept(full *room.FullError) error {
-	return &mcptool.ToolError{Code: mcptool.CodeThrottled,
-		RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
-		Hint: "no order was placed, and too many completes were refused for " +
-			"this checkout, this caller, this store or the server as a " +
-			"whole to take another now; read it with get_checkout, settle " +
-			"what it says, wait, then complete"}
-}
+// errNotKept answers a complete that placed no order and whose refusal there is
+// no room to keep (checkout.ErrNotKept). It names no wait: only another refusal
+// would need the room, and the checkout ends long before that is back.
+var errNotKept = &mcptool.ToolError{Code: mcptool.CodeThrottled,
+	Hint: "no order was placed, and too many completes were refused to show " +
+		"the checkout beside this answer. There is no need to wait: read it " +
+		"with get_checkout, settle what it says, then send the complete again"}
 
 // withRefusal answers a refused update, complete or cancel with the checkout
 // as it is stored: the refusal first among its messages, and an open one

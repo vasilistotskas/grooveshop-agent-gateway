@@ -103,7 +103,7 @@ func (h *handlers) settleKey(
 	}
 	if err == nil && !out.again {
 		err := h.keep(ctx, c, res, out)
-		if !errors.As(err, new(*room.FullError)) {
+		if !errors.Is(err, checkout.ErrNotKept) {
 			return
 		}
 	}
@@ -139,7 +139,7 @@ func (h *handlers) keep(
 	default:
 		err = c.key.KeepUnchanged(ctx, answer, account)
 	}
-	if err != nil && !errors.As(err, new(*room.FullError)) {
+	if err != nil && !errors.Is(err, checkout.ErrNotKept) {
 		h.logUnsettled(ctx, c, err)
 	}
 	return err

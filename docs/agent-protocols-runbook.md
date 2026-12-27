@@ -706,7 +706,7 @@ The new pods do not read sessions the old pods stored, and the reverse, on purpo
 
 **A conversation of the chat** has a key of its own, which moves in the same release (`ag:{schema}:chat:{id}` to `ag:{schema}:chat:v2:{id}`, `internal/chat/store.go`), for the same reason. One that is open during the rollout starts afresh, as one that has ended does; during the rollout it may do so more than once, on a pod of either kind. The cart is not part of it.
 
-**An ACP answer kept by the release before `cs:v10`.** That release moves the idempotency records too (`internal/checkout/idempotency.go`, `keyVersion`), and the new pods do not read the old ones. An ACP request answered before the rollout and sent again after it, with its key, runs as a new one. For a complete that placed its order that is the 404 "an order may exist, check for it", though the key was to keep its answer for 24 hours; a create makes a second session. No second order can follow: the old session is not found. Check before the rollout that no ACP order was placed in the last hours, or tell the platform.
+**An ACP answer kept by the release before `cs:v10`.** That release moves the idempotency records too (`internal/checkout/idempotency.go`, `keyVersion`), and the new pods do not read the old ones. An ACP request answered before the rollout and sent again after it, with its key, runs as a new one. For a complete that placed its order that is the 404 "an order may exist, check for it", though the key was to keep its answer for 24 hours; a create makes a second session. No second order can follow: the old session is not found. The check below lists the ACP orders placed in the last 24 hours, the ones whose answers are lost: wait until there are none, or tell the platform.
 
 **A cart held by the other release's checkout.** The record of the checkout that holds a cart (`ag:{schema}:checkoutcart:{cartId}`) is not versioned: it names its session by id. A pod that finds a record whose session it does not read under its own key holds the cart until the record ends (`CartHolder.Unread`, since the `cs:v7` release), with the lifetime its session gave it: half an hour after an open checkout's last save, up to a day for one that ended or whose order exists or may. A `create_checkout` naming such a cart is answered `conflict`: held by a checkout this server cannot read, an order may exist, check before starting another. That holds for the old release's checkouts during the rollout and after it, until their records end, and it is the same rule for a session Redis lost. Pods older than the `cs:v7` release read such a record as a free cart, so while one serves beside a new pod, a create on it can take a cart a new pod's checkout holds. The Deployment rolls its two replicas one at a time (`maxSurge: 1`, `maxUnavailable: 1`, the infrastructure repo's `base/agent-gateway.yaml`), so that window lasts from the first new pod's readiness until the last old pod stops taking requests; Django still refuses an agent's order from a cart whose earlier order awaits its online payment (django-api #693). From the move after `cs:v7` on, pods of both releases hold such a cart.
 
@@ -721,6 +721,7 @@ all=$($R --scan --pattern 'ag:*:cs:*') || { echo "the scan failed: nothing was c
 keys=$(printf '%s\n' "$all" | grep -Ev ':(lock|order)$')
 echo "sessions scanned: $(printf '%s\n' "$keys" | grep -c .)"
 found=0
+acp=0
 while read -r key; do
   [ -n "$key" ] || continue
   value=$($R GET "$key") || { echo "GET $key failed: the list is incomplete, do not deploy on it"; exit 1; }
@@ -729,15 +730,20 @@ while read -r key; do
   [ -n "$status" ] || { echo "$key holds no status: the list is incomplete, do not deploy on it"; exit 1; }
   case $status in
     complete_in_progress | requires_escalation) echo "$status $key"; found=1 ;;
+    completed)
+      case $value in
+        *'"protocol":"acp"'*) echo "ACP order $key"; acp=1 ;;
+      esac ;;
   esac
 done <<EOF
 $keys
 EOF
 [ "$found" = 1 ] || echo "none being placed or awaiting payment"
+[ "$acp" = 1 ] || echo "no ACP order in the last 24 hours"
 CHECK
 ```
 
-`-e` makes `redis-cli` exit non-zero when Redis refuses a command, which is how the check tells a failed read from an empty answer. "none being placed or awaiting payment" is printed only when every read succeeded. "sessions scanned: 0" with agent checkouts in use means the wrong Redis or database, not an empty one.
+`-e` makes `redis-cli` exit non-zero when Redis refuses a command, which is how the check tells a failed read from an empty answer. "none being placed or awaiting payment" and "no ACP order in the last 24 hours" are printed only when every read succeeded. The ACP orders matter only to a release that moves the idempotency records too (above). "sessions scanned: 0" with agent checkouts in use means the wrong Redis or database, not an empty one.
 
 - **None:** deploy.
 - **Some:** wait, or deploy and accept that those platforms are told an order may exist and to check for it. A session awaiting payment leaves the list when its payment lands (it becomes `completed`), when its order is canceled and an event or a read says so (from the `cs:v5` release on), or 24 hours after its order was placed, one whose order call went unanswered 24 hours after that was stored, and one only marked in progress 30 minutes after the mark. (On pods older than the #84 release, each left 30 minutes after its last save.)

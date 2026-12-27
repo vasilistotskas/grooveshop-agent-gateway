@@ -198,8 +198,8 @@ type HeldKey struct {
 }
 
 // Keep records the call's answer against its key, and is nil when the key holds
-// it. The answer takes room in Redis from account: it is a *room.FullError when
-// that has none, and the key keeps what it held. The zero Account is for an
+// it. The answer takes room in Redis from account: it is ErrNotKept when that has
+// none, and the key keeps what it held. The zero Account is for an
 // answer that placed an order, which waits for no room, and for the store's own
 // platform. ErrClaimLapsed: another call has the key. On any other error the
 // key may or may not hold it.
@@ -213,8 +213,8 @@ func (k *HeldKey) Keep(
 }
 
 // KeepUnchanged is Keep for the answer to a call that changed nothing, of which
-// a checkout can be sent any number. It is a *room.FullError also when the
-// checkout's keys keep mostKept of them already.
+// a checkout can be sent any number. It is ErrNotKept also when the checkout's
+// keys keep mostKept of them already.
 func (k *HeldKey) KeepUnchanged(
 	ctx context.Context, answer any, account room.Account,
 ) error {
@@ -246,7 +246,10 @@ func (k *HeldKey) keep(
 	if err != nil {
 		return fmt.Errorf("checkout: keep answer: %w", err)
 	}
-	return k.st.room.Refusal(account, wait)
+	if err := k.st.room.Refusal(account, wait); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotKept, err)
+	}
+	return nil
 }
 
 // Free gives the key back for the same call to run again. It outlives ctx,

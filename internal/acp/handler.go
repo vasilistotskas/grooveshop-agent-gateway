@@ -1574,9 +1574,12 @@ func (h *Handler) completeError(
 	case errors.Is(err, checkout.ErrSessionNotSaved):
 		writePlacedUnsaved(w, s.OrderUUID)
 	// ErrCartHeld is a create's, and is answered as create answers it:
-	// a cart made for a session is never another checkout's.
+	// a cart made for a session is never another checkout's. ErrNotKept is
+	// a key's whose answers take room, which the store's own platform's
+	// do not.
 	case errors.Is(err, checkout.ErrUnavailable),
-		errors.Is(err, checkout.ErrCartHeld):
+		errors.Is(err, checkout.ErrCartHeld),
+		errors.Is(err, checkout.ErrNotKept):
 		writeUnavailable(w, msgRecordsUnavailable)
 	// ErrClaimLapsed is a key's, and is answered as claimKey answers one
 	// another request holds.

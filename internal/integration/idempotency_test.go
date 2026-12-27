@@ -429,6 +429,32 @@ func TestIdempotency(t *testing.T) {
 		})
 	}
 
+	row("33 another payload while the first call runs",
+		func(t *testing.T, s completionSurface) {
+			ctx := t.Context()
+			id, key := s.ready(t), uuid.NewString()
+			placed := faults.ordersPlaced.Load()
+			other := map[string]any{"payment": codPayment()}
+			spent := "Idempotency key reused"
+			if s.name == "acp" {
+				other, spent = otherBuyer(), "422 idempotency_conflict"
+			}
+			held := stack.hold(t, "POST /api/v1/order", 1)[0]
+			answered := make(chan surfaceAnswer, 1)
+			go func() { answered <- s.answer(ctx, id, key, nil) }()
+			await(t, held, "the first complete's order")
+
+			assert.Contains(t, s.answer(ctx, id, key, other).refusal,
+				inTheWay[s.name])
+
+			held.open()
+			first := <-answered
+			assert.Equal(t, "completed", first.status, first.refusal)
+			assert.Contains(t, s.answer(ctx, id, key, other).refusal, spent)
+			assert.Equal(t, first, s.answer(ctx, id, key, nil))
+			assert.Equal(t, placed+1, faults.ordersPlaced.Load())
+		})
+
 	// The members in another order: the same call, whose refusal is given
 	// again though its cause is gone.
 	row("16 the same arguments written another way",
@@ -713,18 +739,61 @@ func TestIdempotency(t *testing.T) {
 		placed := faults.ordersPlaced.Load()
 		firstKey, first := refusedOften(t, s, id)
 		before := stack.storedSession(t, id).Shown
-		off := setFault(t, &faults.codFee)
+		setFault(t, &faults.codFee)
 
 		refused := s.answer(ctx, id, key, nil)
 
 		assert.Contains(t, refused.refusal, `"code":"throttled"`)
 		assert.Contains(t, refused.refusal, "no order was placed")
+		assert.NotContains(t, refused.refusal, "retryAfterSeconds")
 		assert.Equal(t, keyReleased, keyState(t, s, id, key))
 		assert.Equal(t, before, stack.storedSession(t, id).Shown)
 		assert.Equal(t, first, s.answer(ctx, id, firstKey, nil),
 			"no kept answer is dropped")
-		off()
+		require.NotEmpty(t, s.read(ctx, id).status)
 		completes(t, s, id, key, placed)
+	})
+
+	t.Run("34 a placed checkout completed again and again",
+		func(t *testing.T) {
+			ctx := t.Context()
+			s := surfaces["ucp"]
+			id := s.ready(t)
+			placed := faults.ordersPlaced.Load()
+			completes(t, s, id, uuid.NewString(), placed)
+			for i := range 22 {
+				key := uuid.NewString()
+				again := s.answer(ctx, id, key, nil)
+				require.Equal(t, "completed", again.status, again.refusal)
+				want := keySpent
+				if i >= 20 {
+					want = keyReleased
+				}
+				require.Equal(t, want, keyState(t, s, id, key), "%d", i)
+			}
+			assert.Equal(t, placed+1, faults.ordersPlaced.Load())
+		})
+
+	// The count of a checkout's kept answers ends with the last of them: it
+	// never forgets one that is still kept.
+	t.Run("27 the count lives as long as its answers", func(t *testing.T) {
+		ctx := t.Context()
+		s := surfaces["ucp"]
+		id := s.ready(t)
+		off := setFault(t, &faults.stockShort)
+		defer off()
+		count := "ag:demostore:idem:v4:kept:" + id
+		require.NotEmpty(t, s.answer(ctx, id, uuid.NewString(), nil).refusal)
+		require.NoError(t, stack.rdb.PExpire(ctx, count, time.Hour).Err())
+
+		key := uuid.NewString()
+		require.NotEmpty(t, s.answer(ctx, id, key, nil).refusal)
+
+		ends, err := stack.rdb.PExpireTime(ctx, count).Result()
+		require.NoError(t, err)
+		answer, err := stack.rdb.PExpireTime(ctx, s.keyName(id, key)).Result()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, ends, answer)
 	})
 
 	// The cancel's answer is kept beside them, whichever call gives it: the
@@ -754,10 +823,11 @@ func TestIdempotency(t *testing.T) {
 	}
 }
 
-// Rows 28, 29 and 32: what a caller's keys keep has a room of its own, apart
-// from its checkouts'. With none left a refusal is throttled and shows nothing,
-// a cancel is done and its key is free, an order waits for none and its answer
-// takes none, and a new checkout is stored.
+// Rows 28, 29, 32 and 34: what a caller's keys keep has a room of its own, apart
+// from its checkouts'. With none left a refusal is throttled, shows nothing and
+// names no wait, a cancel is done and its key is free, an order waits for none
+// and its answer takes none, a placed checkout is read back, and a new checkout
+// is stored.
 func TestIdempotencyWithoutRoom(t *testing.T) {
 	ctx := t.Context()
 	stack := startUCPGatewayWith(t,
@@ -784,6 +854,7 @@ func TestIdempotencyWithoutRoom(t *testing.T) {
 		key = strings.Repeat("k", 219) + uuid.NewString()
 		a := s.answer(ctx, id, key, nil)
 		if strings.Contains(a.refusal, `"code":"throttled"`) {
+			assert.NotContains(t, a.refusal, "retryAfterSeconds")
 			break
 		}
 		require.Contains(t, a.refusal, "out_of_stock")
@@ -811,6 +882,24 @@ func TestIdempotencyWithoutRoom(t *testing.T) {
 	assert.Equal(t, first, cancel(other, cancelKey))
 	stack.lapse(t, sessionRedisKey(other))
 	assert.Contains(t, cancel(other, cancelKey).refusal, "not_found")
+
+	// Another of the caller's checkouts, whose total changed: one read, and the
+	// same call orders at the total it showed.
+	third, thirdKey := s.ready(t), uuid.NewString()
+	off = setFault(t, &stack.faults.codFee)
+	refused := s.answer(ctx, third, thirdKey, nil)
+	assert.Contains(t, refused.refusal, `"code":"throttled"`)
+	assert.NotContains(t, refused.refusal, "retryAfterSeconds")
+	require.NotEmpty(t, s.read(ctx, third).status)
+	assert.Equal(t, "completed", s.answer(ctx, third, thirdKey, nil).status)
+	assert.Equal(t, map[string]any{
+		"amount":   float64(fixtureShownTotal.Amount + 450),
+		"currency": fixtureShownTotal.Currency,
+	}, (*stack.faults.lastOrder.Load())["expectedTotal"])
+	readBack := uuid.NewString()
+	assert.Equal(t, "completed", s.answer(ctx, third, readBack, nil).status)
+	assert.Zero(t, exists(s.keyName(third, readBack)))
+	off()
 
 	placed := s.answer(ctx, id, key, nil)
 

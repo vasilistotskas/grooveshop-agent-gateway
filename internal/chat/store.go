@@ -68,7 +68,8 @@ func NewStore(
 
 // key is versioned with how conversations are written, as a checkout's session
 // is: v2 ones carry the account their bytes are counted in, which a pod from
-// before it would drop as it saved one, leaving them counted for good.
+// before it would drop as it saved one, leaving them counted until the time they
+// were to end, a CHAT_CONVERSATION_TTL at most.
 func key(schema, id string) string {
 	return "ag:" + schema + ":chat:v2:" + id
 }
