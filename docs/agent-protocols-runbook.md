@@ -809,11 +809,10 @@ Callers are told "in progress" for three upstream timeouts after the mark. After
 
 2. Decide whether an order exists. Only the checkout's id names an order as this checkout's: an order found by the buyer's email, the products or the total may be another of the buyer's orders, and is not this checkout's on that alone.
    - `$key:order` exists, or the session has an `orderUuid`: it does. Leave the session; give the platform or the buyer the order.
-   - Otherwise ask Django for the order that names the checkout (`agentCheckout`, on every order a `cs:v7` or later session sends; Django #759). `<schema>` and `<session id>` are the key's second and last parts:
+   - Otherwise ask Django for the order that names the checkout (`agentCheckout`, on every order a `cs:v7` or later session sends; Django #759). `<schema>` and `<session id>` are the key's second and last parts. From a `grooveshop-infrastructure` checkout (the command runs in a pod of its own: `docs/deploying.md` there, "Running `manage.py`"):
 
      ```bash
-     kubectl --context grooveshop -n <namespace> exec deploy/backend -c backend -- \
-       .venv/bin/python manage.py shell -c "
+     uv run -q scripts/manage-pod.py <staging|production> shell -c "
      from uuid import UUID
      from django_tenants.utils import schema_context
      from order.checkout.service import CheckoutService
