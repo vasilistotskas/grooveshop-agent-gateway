@@ -393,20 +393,24 @@ func (s *Session) MayHaveOrder() bool {
 		s.Status == StatusCompleted
 }
 
-// keptLong reports whether the session is kept terminalTTL: it is
-// terminal, or what the gateway knows says an order exists or was sent
-// (it awaits payment, it names its order, or its order went unanswered).
+// keptLong reports whether the session is kept terminalTTL: what the
+// gateway knows says an order exists or was sent (it is completed or awaits
+// payment, it names its order, or its order went unanswered).
 // A session merely marked in progress is not: nothing has been sent for
 // it yet. If its completion then dies, or Django refuses the order and
 // the save that says so fails, it must not claim an order for a day.
 func (s *Session) keptLong() bool {
-	return s.Terminal() || s.Status == StatusRequiresEscalation ||
+	return s.Status == StatusCompleted ||
+		s.Status == StatusRequiresEscalation ||
 		s.OrderUUID != "" || s.Unconfirmed
 }
 
 // keptUntil is when the session, saved at now, ends. Calls keep an open
-// session alive for activeTTL at a time, and a session just marked in
-// progress has that long too. One an order exists for, or may
+// session alive for activeTTL at a time. A session just marked in progress
+// has that long too, and so does one canceled without an order: there is
+// nothing to tell of it later, and UCP leaves it to the business how long a
+// canceled checkout is read (Checkout, "Get Checkout"). One an order exists
+// for, or may
 // (keptLong), is kept terminalTTL: while it is held, a caller is told
 // what became of the checkout (do not order again, the order, its
 // payment page), and a payment event finds it; once it is gone the id is

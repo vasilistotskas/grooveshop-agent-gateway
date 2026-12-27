@@ -179,7 +179,12 @@ Loads when working on a checkout session on either surface, its completion, its 
     set by `Flow.place`), a day after that save. While it is held a
     caller is told what became of the checkout and a payment event
     finds it; afterwards its id is only "no session" (above). A
-    session only marked in progress keeps an open one's half hour. The
+    session only marked in progress keeps an open one's half hour, and so
+    does one canceled without an order, counted from the cancel: UCP leaves
+    it to the business how long a canceled checkout is read, so a
+    `cancel_checkout` sent again is answered with the canceled checkout for
+    that half hour and as a missing one after it (a cancel's key keeps no
+    answer of its own, where the spec asks for 24 hours). The
     mark is written before Django is asked, and the save after the
     answer can fail: a session Django refused the order of must not
     read "an order may exist" for a day because Redis failed twice
@@ -345,7 +350,8 @@ Loads when working on a checkout session on either surface, its completion, its 
   `expires_at`. It never moves earlier than a value already published
   (a platform stops polling at it), and the session is kept at least
   until it (`keptUntil`). Each save sets it to the session's own end
-  (`Session.expire`): an open one's half hour, a placed one's day. A
+  (`Session.expire`): an open or canceled one's half hour, a placed one's
+  day. A
   checkout awaiting its payment is the exception: its expiry is its
   order's `paymentDecidedBy` (`Session.AwaitDecision`), when Django's
   sweep will have decided the order, or the session's end when nothing

@@ -286,9 +286,11 @@ func notStored(err error) error {
 	if full, ok := errors.AsType[*room.FullError](err); ok {
 		return &mcptool.ToolError{Code: mcptool.CodeThrottled,
 			RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
-			Hint: "too many checkouts are open for this caller or this " +
-				"store now, so this one was not stored; complete or " +
-				"cancel open ones, or wait, then send the call again"}
+			Hint: "there is no room to store this checkout now, for this " +
+				"caller, this store or the server as a whole; wait " +
+				"retryAfterSeconds, then send the call again. Completing " +
+				"an open checkout makes room at once, canceling one " +
+				"does not"}
 	}
 	return errCheckoutUnavailable
 }

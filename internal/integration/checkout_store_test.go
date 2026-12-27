@@ -283,7 +283,8 @@ func TestSaveDoesNotTakeAnotherWritersTwinForItsOwn(t *testing.T) {
 }
 
 // How long a stored session lives, by what it is. An open one lives half
-// an hour from each save. One that may have an order, or is canceled, is
+// an hour from each save, and so does one canceled without an order. One
+// that may have an order is
 // kept a day: while it is held a caller is told what became of the
 // checkout and a payment event finds it, and once it is gone its id is
 // only "not found". A placed one ends a day after it was placed.
@@ -297,7 +298,7 @@ func TestSessionLifetimeByStatus(t *testing.T) {
 		checkout.StatusCompleteInProgress: halfHour,
 		checkout.StatusRequiresEscalation: day - time.Hour,
 		checkout.StatusCompleted:          day - time.Hour,
-		checkout.StatusCanceled:           day,
+		checkout.StatusCanceled:           halfHour,
 	} {
 		t.Run(string(status), func(t *testing.T) {
 			s := newSession()

@@ -117,7 +117,7 @@ func TestAnAccountHoldsWhatItsCheckoutsTake(t *testing.T) {
 		assert.Equal(t, counted, ledger(t, rdb, key), key)
 		ttl, err := rdb.TTL(ctx, key).Result()
 		require.NoError(t, err)
-		assert.InDelta(t, (24 * time.Hour).Seconds(), ttl.Seconds(), 360,
+		assert.InDelta(t, (30 * time.Minute).Seconds(), ttl.Seconds(), 360,
 			"kept while its last checkout is")
 	}
 	assert.InEpsilon(t, counted, used, 0.15)
@@ -200,6 +200,43 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 	platform := newSession()
 	require.NoError(t, store.Create(ctx, platform, checkout.CartHolder{}),
 		"the store's own platform takes none")
+}
+
+// A canceled checkout takes room no longer than an open one: with every one
+// canceled, there is room again as soon as if none were.
+func TestACanceledCheckoutTakesRoomNoLongerThanAnOpenOne(t *testing.T) {
+	ctx := t.Context()
+	rdb := startRedis(t)
+	store := checkout.NewStore(rdb, storeTimeout,
+		room.New(rdb, smallRoom, nil))
+	next := func() *checkout.Session {
+		s := guestSession("demostore", "203.0.113.1")
+		s.Buyer.FirstName = strings.Repeat("Μ", 150)
+		return s
+	}
+	var open []*checkout.Session
+	var full *room.FullError
+	for {
+		s := next()
+		err := store.Create(ctx, s, checkout.CartHolder{})
+		if err != nil {
+			require.ErrorAs(t, err, &full)
+			break
+		}
+		open = append(open, s)
+		require.Less(t, len(open), 200, "no share was ever full")
+	}
+
+	for _, s := range open {
+		s.Status = checkout.StatusCanceled
+		require.NoError(t, store.Save(ctx, s))
+	}
+
+	require.ErrorAs(t, store.Room(ctx, next()), &full)
+	assert.LessOrEqual(t, full.RetryAfter, 35*time.Minute)
+	ttl, err := rdb.TTL(ctx, "ag:room:guests").Result()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, ttl, 35*time.Minute, "all of it is back by then")
 }
 
 // What ended is counted no more, without any call having removed it.
@@ -311,6 +348,8 @@ func TestWhatGuestsLeaveHasALimit(t *testing.T) {
 			}
 			require.Contains(t, a.refusal, `"code":"throttled"`)
 			assert.Contains(t, a.refusal, `"retryAfterSeconds":`)
+			assert.Contains(t, a.refusal, "Completing an open checkout "+
+				"makes room at once, canceling one does not")
 			assert.Contains(t, a.refusal, "No checkout was created")
 			assert.Equal(t, carts, stack.faults.cartCreates.Load())
 			refused++
