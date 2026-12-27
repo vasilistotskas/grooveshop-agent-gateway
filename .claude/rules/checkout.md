@@ -291,8 +291,9 @@ Loads when working on a checkout session on either surface, its completion, its 
       written after it, so what can still leave a cart that the session
       does not know is an answer that was lost, a not-found (Django gives
       one, too, for a list it had written), or a failure past the lines.
-      The list replaces the cart as it is then, as both protocols have an
-      update do: a product someone else added to the cart since the
+      The list replaces the cart as it is then. UCP has an update do that
+      ("a full replacement"); ACP does not say ("Items to update"), and is
+      read the same way here. So a product someone else added to the cart since the
       platform read the checkout goes too, and the answer shows the lines
       that are left. The list carries the surface as `attribution`, which Django
       records only for a cart that held no lines: one begun elsewhere

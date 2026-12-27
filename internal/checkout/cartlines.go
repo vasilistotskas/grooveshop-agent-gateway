@@ -25,9 +25,9 @@ func ProductID(ref string) (int64, bool) {
 }
 
 // SyncCartLines makes the Django cart hold exactly lines, or changes
-// nothing. Both protocols treat a submitted line list as the full desired
-// state, so a surface that applied only additions would complete an order
-// the buyer no longer wants. A product named on several lines is one cart
+// nothing. UCP has an update replace the checkout, and ACP, which does not
+// say, is read the same way: a surface that applied only additions would
+// complete an order the buyer no longer wants. A product named on several lines is one cart
 // line of their sum (MergeLines).
 //
 // It is one call, not one a line. A list that takes the place of another
