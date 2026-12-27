@@ -354,9 +354,6 @@ func TestCompleteErrorMapsEverySentinel(t *testing.T) {
 		"checkout.ErrCompletionInProgress": {
 			checkout.ErrCompletionInProgress, http.StatusConflict,
 			"idempotency_in_flight"},
-		"checkout.ErrInvalidIdempotencyKey": {
-			checkout.ErrInvalidIdempotencyKey, http.StatusBadRequest,
-			"invalid"},
 		"checkout.ErrNotReady": {
 			checkout.ErrNotReady, http.StatusBadRequest, "missing"},
 		"checkout.ErrChoiceRefused": {
@@ -544,19 +541,6 @@ func TestCompleteErrorMapsEverySentinel(t *testing.T) {
 			"order_placed")
 		assert.Contains(t, body["message"], placed.OrderUUID)
 	})
-}
-
-// Every operation's keys live under a versioned scope: a record of
-// another shape or fingerprint, written by an older pod, is under another
-// key and never read.
-func TestIdempotencyKeysAreVersioned(t *testing.T) {
-	const id = "6f1c2a52-3d8e-4c55-9a0f-0c6a2b9e1d11"
-	assert.Equal(t, "ag:alpha:acp:idem:create.v3:k",
-		idemRedisKey("alpha", idemScope(opCreate, ""), "k"))
-	for _, op := range []string{opUpdate, opComplete, opCancel} {
-		assert.Equal(t, "ag:alpha:acp:idem:"+op+".v3:"+id+":k",
-			idemRedisKey("alpha", idemScope(op, id), "k"))
-	}
 }
 
 // A 405 names what its target still serves, even when that is nothing.

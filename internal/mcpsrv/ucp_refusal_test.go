@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,7 +164,7 @@ func TestCreateCheckoutSaysWhyItsLinesWereRefused(t *testing.T) {
 // the checkout holds is pointed at. The checkout is the stored one,
 // incomplete for the platform to read them, and its own messages stay.
 func TestEveryRefusedLineIsNamed(t *testing.T) {
-	out, ok := refusedResult(opCreate, ucp.Negotiated{}, refusedLines())
+	out, ok := refusedResult(&call{op: opCreate}, refusedLines())
 	require.True(t, ok)
 	assert.Equal(t, "invalid", out.RefusedAs(), "the reasons differ")
 	assert.Equal(t, refusedLineMessages("unrecoverable", "$.line_items"),
@@ -182,7 +183,7 @@ func TestEveryRefusedLineIsNamed(t *testing.T) {
 	_, before, err := h.checkoutResult(t.Context(), tn, s, ucp.Negotiated{})
 	require.NoError(t, err)
 
-	res, out, err := h.withRefusal(t.Context(), tn, s, ucp.Negotiated{},
+	res, out, err := h.withRefusal(t.Context(), &call{t: tn, op: opUpdate}, s,
 		refusedLines())
 
 	require.NoError(t, err)
@@ -215,7 +216,7 @@ func TestARefusalsCodeStaysInvalidOnceItsLinesDiffer(t *testing.T) {
 			[]django.RefusedLine{lines[0], lines[1], lines[0]}, "invalid"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, ok := refusedResult(opCreate, ucp.Negotiated{},
+			out, ok := refusedResult(&call{op: opCreate},
 				&django.CartLinesRefusedError{Lines: tc.lines})
 			require.True(t, ok)
 			assert.Equal(t, tc.code, out.RefusedAs())
@@ -265,7 +266,7 @@ func TestARefusalLeavesAClosedCheckoutsStatus(t *testing.T) {
 		fixtureCartID)
 	s.Status = checkout.StatusCanceled
 
-	_, out, err := h.withRefusal(t.Context(), tn, s, ucp.Negotiated{},
+	_, out, err := h.withRefusal(t.Context(), &call{t: tn, op: opUpdate}, s,
 		h.closedTo(t.Context(), s, "updated"))
 
 	require.NoError(t, err)
@@ -291,7 +292,7 @@ func TestAClosedCheckoutIsUnrecoverable(t *testing.T) {
 			checkout.ProtocolUCP, fixtureCartID)
 		s.Status, s.UpdatedAt = status, time.Now()
 
-		out, ok := refusedResult(opComplete, ucp.Negotiated{},
+		out, ok := refusedResult(&call{op: opComplete},
 			h.closedTo(t.Context(), s, "completed"))
 
 		require.True(t, ok, status)
@@ -334,5 +335,67 @@ func TestAddToCartSaysACartIsFull(t *testing.T) {
 			AddToCartIn{CartID: fixtureCartID, ProductID: 7})
 		assert.Equal(t, &mcptool.ToolError{Code: "cart_line_limit",
 			Detail: limitDetail, Hint: limitRemedy}, err, s.label())
+	}
+}
+
+// A keyed call's key keeps every refusal that is final for it, and is freed
+// by one that asks for the same call again (docs/idempotency.md). A kept one
+// tells the platform to send a new attempt with a new key, unless none can
+// do better.
+func TestWhichRefusalsAKeyKeeps(t *testing.T) {
+	s := checkout.NewSession("demostore", "shop.test", checkout.ProtocolUCP,
+		fixtureCartID)
+	s.OrderUUID = "o"
+	refusedChange := &django.APIError{Status: http.StatusConflict}
+	for name, tc := range map[string]struct {
+		err  error
+		want next
+	}{
+		"the total changed":   {completeErr(s, django.ErrTotalChanged), attemptAnew},
+		"not ready":           {completeErr(s, checkout.ErrNotReady), attemptAnew},
+		"another method":      {errPaymentChanged, attemptAnew},
+		"no method":           {errNoPaymentMethod, attemptAnew},
+		"the store's own 409": {completeErr(s, refusedChange), attemptAnew},
+		"no legal text": {completeErr(s,
+			django.ErrLegalDocumentUnavailable), doNotRepeat},
+		"a gone cart": {completeErr(s, checkout.ErrCartGone), doNotRepeat},
+		"an order that can no longer be paid": {completeErr(s,
+			checkout.ErrPaymentWindowClosed), doNotRepeat},
+		"an order whose checkout was not saved": {completeErr(s,
+			checkout.ErrSessionNotSaved), doNotRepeat},
+		"an order whose checkout was not rendered": {unrenderedErr(s), sendAgain},
+		"an order found beside a checkout":         {placedUnsavedErr("o"), sendAgain},
+		"an unknown outcome": {completeErr(s,
+			checkout.ErrOrderOutcomeUnknown), sendAgain},
+		"no payment link": {completeErr(s,
+			checkout.ErrPaymentSessionFailed), sendAgain},
+		"a busy checkout": {errCheckoutBusy, sendAgain},
+		"a changed one": {completeErr(s, checkout.ErrSessionChanged),
+			sendAgain},
+		"a running completion": {completeErr(s,
+			checkout.ErrCompletionInProgress), sendAgain},
+		"no checkout": {errCheckoutGone, sendAgain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &call{op: opComplete}
+
+			out, ok := refusedResult(c, tc.err)
+
+			require.True(t, ok)
+			assert.Equal(t, tc.want == sendAgain, out.again)
+			said := out.failure.Messages[0].Text
+			kept := strings.TrimSpace(checkout.RefusalKept)
+			assert.Equal(t, tc.want == attemptAnew,
+				strings.HasSuffix(said, "Read the checkout with "+
+					"get_checkout first. "+kept), said)
+			assert.Equal(t, tc.want == attemptAnew,
+				strings.Contains(said, kept), said)
+		})
+	}
+	for _, err := range []error{errCheckoutUnavailable,
+		completeErr(s, &django.APIError{Status: http.StatusTooManyRequests}),
+	} {
+		_, ok := refusedResult(&call{op: opComplete}, err)
+		assert.False(t, ok, "a protocol error frees the key: %v", err)
 	}
 }

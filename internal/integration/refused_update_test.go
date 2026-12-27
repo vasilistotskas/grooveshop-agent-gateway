@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 )
 
 // shortLine is what both protocols say of the line the fake refuses for
@@ -83,7 +86,7 @@ func TestARefusedUpdateAnswersWithTheCheckoutAsItIs(t *testing.T) {
 			"type": "error", "code": "out_of_stock",
 			"param": "$.line_items", "resolution": "recoverable",
 			"content_type": "plain", "content": shortLine +
-				" This Idempotency-Key keeps this answer for 24 hours: " +
+				" This idempotency key keeps this answer for 24 hours: " +
 				"send a new attempt with a new key.",
 		}}, out["messages"])
 		assert.NotEqual(t, otherBuyerEmail,
@@ -242,32 +245,51 @@ func TestAStoredUpdateWhoseLockIsAnothersSaysItIsStored(t *testing.T) {
 	assert.Equal(t, otherBuyerEmail, stack.storedSession(t, id).Buyer.Email)
 }
 
-// A refused complete shows no checkout: the total it would show is the
-// store's new one, and showing it stores it for the next order. So the same
-// call sent again, by a platform that lost the answer, is refused again and
-// never orders at a total nobody saw.
-func TestARefusedCompleteShowsNoTotal(t *testing.T) {
+// A refused complete is answered with the checkout as it is now, the
+// refusal first: the total it shows is stored, and the next complete places
+// the order at it. The same call sent again, by a platform that lost the
+// answer, is answered the same and orders nothing.
+func TestARefusedCompleteShowsTheTotalNow(t *testing.T) {
 	stack := startUCPGateway(t)
 	id := surfacesByName(t, stack)["ucp"].ready(t)
-	shown := stack.storedSession(t, id).Shown
 	// The payment method's fee is no longer waived: the total grows.
 	stack.faults.codFee.Store(true)
 	t.Cleanup(func() { stack.faults.codFee.Store(false) })
 	p := newPlatform(t, stack)
-	key := uuid.NewString()
-
-	for range 2 {
-		res := callTool(t, p.session, "complete_checkout", map[string]any{
+	total := fixtureShownTotal.Amount + 450
+	complete := func(t *testing.T, key string) *mcp.CallToolResult {
+		t.Helper()
+		return callTool(t, p.session, "complete_checkout", map[string]any{
 			"meta": p.meta(key), "id": id,
 			"checkout": map[string]any{"payment": map[string]any{}},
 		})
-		refused := refusedCall(t, res)
-		assert.Equal(t, "total_changed", refused.Code)
-		assert.Equal(t, "recoverable", refused.Severity)
-		out := structured(t, res)
-		assert.Equal(t, "error", out["ucp"].(map[string]any)["status"])
-		assert.NotContains(t, out, "totals")
-		assert.Equal(t, shown, stack.storedSession(t, id).Shown)
 	}
+	key := uuid.NewString()
+
+	first := complete(t, key)
+
+	out := structured(t, first)
+	assert.Equal(t, id, out["id"])
+	assert.Equal(t, "incomplete", out["status"])
+	assert.Equal(t, []any{map[string]any{
+		"type": "error", "code": "total_changed", "severity": "recoverable",
+		"content": "the store's total for this checkout is no longer the " +
+			"one it showed, so no order was placed; confirm the total now " +
+			"with the buyer, then complete." + checkout.RefusalKept,
+	}}, out["messages"])
+	assert.Contains(t, out["totals"], map[string]any{
+		"type": "total", "amount": float64(total),
+	})
+	assert.Equal(t, total, stack.storedSession(t, id).Shown.Total.Amount)
+
+	again := complete(t, key)
+	assert.Equal(t, out, structured(t, again))
+	assert.Equal(t, first.Content, again.Content)
 	assert.Zero(t, stack.faults.ordersPlaced.Load())
+
+	assert.Equal(t, "completed",
+		structured(t, complete(t, uuid.NewString()))["status"])
+	assert.Equal(t, map[string]any{
+		"amount": float64(total), "currency": fixtureShownTotal.Currency,
+	}, (*stack.faults.lastOrder.Load())["expectedTotal"])
 }

@@ -23,6 +23,12 @@ type CheckoutResult struct {
 	// refusedAs is the code of the refusal the result carries, in either
 	// of the two; empty for a call that was done.
 	refusedAs string
+	// again: the result asks for the same call again, so its idempotency
+	// key keeps nothing (settleKey).
+	again bool
+	// kept is the result as an idempotency key keeps it, in place of either:
+	// the answer to the same call sent again.
+	kept json.RawMessage
 }
 
 // RefusedAs is the refusal's code, for the call's log line
@@ -30,7 +36,10 @@ type CheckoutResult struct {
 func (r CheckoutResult) RefusedAs() string { return r.refusedAs }
 
 func (r CheckoutResult) MarshalJSON() ([]byte, error) {
-	if r.failure != nil {
+	switch {
+	case r.kept != nil:
+		return r.kept, nil
+	case r.failure != nil:
 		return json.Marshal(r.failure)
 	}
 	return json.Marshal(r.checkout)

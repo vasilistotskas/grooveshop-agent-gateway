@@ -1812,9 +1812,9 @@ func TestUCPEndToEnd(t *testing.T) {
 			assert.NotContains(t, delivered, internal)
 		}
 
-		// The session is now terminal; complete re-renders the outcome.
+		// The session is now terminal; a new complete renders the outcome.
 		res = callTool(t, session, "complete_checkout", map[string]any{
-			"meta":     meta("22222222-2222-2222-2222-222222222222"),
+			"meta":     meta(uuid.NewString()),
 			"id":       checkoutID,
 			"checkout": map[string]any{"payment": map[string]any{}},
 		})
@@ -1930,15 +1930,15 @@ func TestUCPEndToEnd(t *testing.T) {
 			require.Equal(t, "ready_for_complete", created["status"])
 			id := created["id"].(string)
 			orders := stack.faults.orderCreates.Load()
-			key := uuid.NewString()
 
-			placedNothing(t, complete(t, id, key, map[string]any{
+			placedNothing(t, complete(t, id, uuid.NewString(), map[string]any{
 				"payment": map[string]any{}, "pay_way_id": 2,
 			}), created, "payment_method_changed", orders)
 			assert.EqualValues(t, 1, stack.storedSession(t, id).PayWayID)
 
-			// The checkout's own method, under the same key.
-			res := complete(t, id, key, map[string]any{"payment": codInstrument})
+			// The checkout's own method is another payload: a new key.
+			res := complete(t, id, uuid.NewString(),
+				map[string]any{"payment": codInstrument})
 			require.False(t, res.IsError, "%v", res.Content)
 			assert.Equal(t, "completed", structured(t, res)["status"])
 		})
@@ -2111,9 +2111,8 @@ func TestUCPEndToEnd(t *testing.T) {
 			require.Equal(t, "incomplete", created["status"])
 			id := created["id"].(string)
 			orders := stack.faults.orderCreates.Load()
-			key := uuid.NewString()
 
-			said := placedNothing(t, complete(t, id, key,
+			said := placedNothing(t, complete(t, id, uuid.NewString(),
 				map[string]any{"payment": codInstrument}),
 				created, "payment_fee_added", orders)
 			assert.Contains(t, said, "a fee of 4.50 EUR")
@@ -2138,8 +2137,8 @@ func TestUCPEndToEnd(t *testing.T) {
 				"type": "total", "amount": float64(93386),
 			})
 
-			// The same key: the refused complete claimed nothing.
-			res = complete(t, id, key, map[string]any{"payment": codInstrument})
+			// The first key keeps its refusal: a new attempt, a new key.
+			res = complete(t, id, uuid.NewString(), map[string]any{"payment": codInstrument})
 			require.False(t, res.IsError, "%v", res.Content)
 			assert.Equal(t, "completed", structured(t, res)["status"])
 		})
@@ -2241,8 +2240,8 @@ func TestUCPEndToEnd(t *testing.T) {
 		})
 
 	// The order lands and every answer to it is lost: the checkout says
-	// the store has not confirmed it. A later complete, under a new key,
-	// asks the store again with the checkout's id, which answers the
+	// the store has not confirmed it. A later complete, under a new key
+	// here, asks the store again with the checkout's id, which answers the
 	// order it placed: the checkout then awaits that order's payment,
 	// and no second order is placed.
 	t.Run("an unconfirmed order is the one a later complete finds",

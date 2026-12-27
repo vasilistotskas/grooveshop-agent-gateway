@@ -93,23 +93,24 @@ func TestASessionAnswersOnlyOnItsOwnSurface(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, n, "a lock is left on %s's session", other[name])
 	}
-	// Not one key of either session was written, the lock included. ACP
-	// claims the Idempotency-Key of each POST before it loads the
-	// session, in its own family, and keeps the 404 it answered.
+	// Not one key of either session was written, the lock included. A call
+	// takes its idempotency key before it loads the session. ACP keeps the
+	// 404 it answered; UCP, whose callers may name any id, keeps nothing.
 	for _, name := range written.seen() {
-		assert.Contains(t, name, ":acp:idem:", "written: %s", name)
+		assert.Contains(t, name, ":idem:v4:", "written: %s", name)
 	}
-	keys, err := stack.rdb.Keys(ctx, "ag:demostore:acp:idem:*").Result()
+	keys, err := stack.rdb.Keys(ctx, "ag:demostore:idem:*").Result()
 	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(keys, " "), ":ucp:")
 	for _, key := range keys {
 		if !strings.Contains(key, ids["ucp"]) {
 			continue
 		}
 		raw, err := stack.rdb.Get(ctx, key).Result()
 		require.NoError(t, err)
-		var record struct{ Status int }
+		var record struct{ Answer struct{ Status int } }
 		require.NoError(t, json.Unmarshal([]byte(raw), &record), raw)
-		assert.Equal(t, http.StatusNotFound, record.Status, key)
+		assert.Equal(t, http.StatusNotFound, record.Answer.Status, key)
 	}
 
 	ready := map[string]string{

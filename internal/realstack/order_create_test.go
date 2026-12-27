@@ -106,7 +106,7 @@ func TestAStreetLineWithoutItsNumberIsRefusedAtTheLine(t *testing.T) {
 // compares the cart digest the checkout stored with the cart's own, under
 // the cart's lock, and refuses another cart with 409 cart_changed before
 // it compares the total. The cart is written in Django, as the storefront
-// writes a cart the buyer claimed. Nothing is placed, a read shows and
+// writes a cart the buyer claimed. Nothing is placed, the refusal shows and
 // stores the cart now, and the next completion places it.
 func TestACartWrittenAfterItsCheckoutShowedItIsNotOrdered(t *testing.T) {
 	s := connect(t, "")
@@ -124,24 +124,17 @@ with schema_context("demostore"):
     item.save(update_fields=["quantity"])
 `, cart))
 
-	text := ucpRefusal(t, completeOnDelivery(t, s, id))
+	refused := completeOnDelivery(t, s, id)
 
-	assert.Contains(t, text, `"code":"cart_changed"`)
+	assert.Contains(t, ucpRefusal(t, refused), `"code":"cart_changed"`)
 	assertOrdersFromCart(t, cart, 0)
-	// A retry under another key sends the cart the checkout stored, and
-	// is refused again.
-	assert.Contains(t, ucpRefusal(t, completeOnDelivery(t, s, id)),
-		`"code":"cart_changed"`)
-
-	read := structured(t, call(t, s, "get_checkout", map[string]any{
-		"meta": meta(""), "id": id,
-	}))
-	require.Equal(t, "ready_for_complete", read["status"],
-		"%v", read["messages"])
-	lines := read["line_items"].([]any)
+	shown := structured(t, refused)
+	require.Equal(t, "incomplete", shown["status"])
+	lines := shown["line_items"].([]any)
 	require.Len(t, lines, 1)
 	assert.EqualValues(t, 2, lines[0].(map[string]any)["quantity"],
-		"the read shows the cart as it is now")
+		"the refusal shows the cart as it is now")
+	require.Equal(t, "ready_for_complete", checkoutStatus(t, s, id))
 	done := structured(t, completeOnDelivery(t, s, id))
 	require.Equal(t, "completed", done["status"])
 	assertOrdersFromCart(t, cart, 1)
@@ -150,9 +143,8 @@ with schema_context("demostore"):
 // An order accepts the versions of the terms of use and privacy policy
 // its checkout linked, and Django records them with it. The store edits
 // its terms in Django after the checkout read them: the order is refused
-// with 409 legal_document_changed, placing nothing; a complete before the
-// next read sends no order; the read links the edited terms, and the
-// order placed then records them.
+// with 409 legal_document_changed, placing nothing; the refusal links the
+// edited terms, and the order placed then records them.
 func TestTermsEditedAfterTheCheckoutLinkedThemAreNotAccepted(t *testing.T) {
 	const edited = "Edited after the checkout linked the terms."
 	s := connect(t, "")
@@ -175,17 +167,7 @@ with schema_context("demostore"):
 
 	assert.Contains(t, refused, `"code":"legal_document_changed"`)
 	assertOrdersFromCart(t, cart, 0)
-	// The versions Django refused are not sent again.
-	again := ucpRefusal(t, completeOnDelivery(t, s, id))
-	assert.Contains(t, again, `"code":"missing"`)
-	assert.Contains(t, again, "has not linked the store's terms of use")
-	assertOrdersFromCart(t, cart, 0)
-
-	read := structured(t, call(t, s, "get_checkout", map[string]any{
-		"meta": meta(""), "id": id,
-	}))
-	require.Equal(t, "ready_for_complete", read["status"],
-		"%v", read["messages"])
+	require.Equal(t, "ready_for_complete", checkoutStatus(t, s, id))
 	done := structured(t, completeOnDelivery(t, s, id))
 	require.Equal(t, "completed", done["status"])
 	assertOrdersFromCart(t, cart, 1)

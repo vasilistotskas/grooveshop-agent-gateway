@@ -45,15 +45,16 @@ wins over this page.
   `messages`, and protocol errors (authentication, rate limiting,
   unavailability) apart. A step fails with an error that says why, and
   what comes of it is decided once, for all five checkout tools:
-  - a refused `update_checkout` or `cancel_checkout` is answered with the
-    checkout as it is stored, never with the snapshot the request was
-    applied to (`withRefusal`, from `finish`): the refusal first among its
-    messages, `recoverable`, and an open one `incomplete`. The spec
-    requires it for an update while the order is being placed, when the
-    completion holds the lock: a call that finds the lock taken reads the
-    checkout without it (`busy`). An open checkout whose total changed
-    since cannot be shown then, because only the lock's holder may store
-    it, and is the error response;
+  - a refused `update_checkout`, `complete_checkout` or
+    `cancel_checkout` is answered with the checkout as it is stored,
+    never with the snapshot the request was applied to (`withRefusal`,
+    from `finish`): the refusal first among its messages, `recoverable`,
+    and an open one `incomplete`. The spec requires it for an update
+    while the order is being placed, when the completion holds the lock:
+    a call that finds the lock taken reads the checkout without it
+    (`busy`). An open checkout whose total changed since cannot be shown
+    then, because only the lock's holder may store it, and is the error
+    response;
   - every other refusal, and one whose checkout cannot be rendered, is the
     spec's error response (`refusedResult`, `ucp.Refused`):
     `unrecoverable` when no checkout is stored to go on with (a create, a
@@ -62,13 +63,12 @@ wins over this page.
     `legal_document_unavailable` are `unrecoverable` in either answer:
     nothing the platform sends changes them, and the text says what to do
     instead of the "retry with a new resource" that severity reads as;
-  - **a deviation: a refused `complete_checkout` shows no checkout**, where
-    the spec returns it (`incomplete` for a recoverable change). Showing
-    one stores its total, and the key of a complete that placed nothing is
-    free, where the spec has a duplicate return the cached response: a
-    platform that lost the answer and sent the same call again would order
-    at a total nobody saw. #336 keeps the refusal against the key, then
-    shows the checkout;
+  - a refused complete shows its open checkout only once its key keeps the
+    refusal (`refusedToPlace`), since showing one stores the total the next
+    order is placed at. A refusal that frees the key (a `conflict`) is the
+    error response while the checkout is open;
+  - a refusal the key keeps ends by saying that a new attempt takes a new
+    key (`checkout.RefusalKept`), except one no attempt can better;
   - each line the store refused is a message of its own, with UCP's
     standard code where it has one (`out_of_stock`, `item_unavailable`),
     at the line of the checkout shown that holds the product, else at
@@ -195,6 +195,14 @@ wins over this page.
   that made them (`spec/requests/generator`) bundles an instrument's
   `{"$ref": "#"}` onto the Payment object, so the schema accepts any
   instrument: `resolvePayWay` checks it.
+- **Complete and cancel take their `idempotency-key` before the checkout is
+  read** (`onSession`, `takeKey`): the same call again gets the answer the
+  key keeps, the same key with other arguments is `-32000`
+  `idempotency_conflict`, and one still running is answered as a busy
+  checkout. The signing platform is part of the key's scope. The rule and
+  every case: `docs/idempotency.md`. A cancel leaves its mark in the
+  checkout (`Session.AppliedBy`), so its own retry is not told that a
+  canceled checkout cannot be canceled; another cancel is.
 - **A member of an extension that was not negotiated is ignored,
   silently**, except `pay_way_id` (refused, above). `discounts` is read
   only while `dev.ucp.shopping.discount` is negotiated; the profile
@@ -287,20 +295,19 @@ wins over this page.
     not sent, `street_number_missing` and `street_number_is_postcode`
     worded by the gateway; `pickup_point_unknown`,
     `pickup_point_in_another_country`, `pickup_point_required` on the
-    carrier's location field; `region_not_served` on `regionId`, a region
-    the store's shipping zones no longer reach, and `region_required`, none
-    named in a country that has some; read from
+    carrier's location field; `region_not_served` on `regionId`, a
+    region the store's shipping zones no longer reach, and
+    `region_required`, none named in a country that has some; read from
     `fields` whatever the body's own code) is stored on the session
     (`Session.DestinationRefused`) until the destination changes
     (`Session.Deliver`) or, for a region, until the regions the store
-    serves are read again (`checkout.ResolveRegion`, which also refuses a
-    country none of whose regions is served, `country_not_served` at
-    `…destinations[0].address_country`): the checkout reads
-    `incomplete` with that code
-    at the street (`…destinations[0].street_address`), the region
-    (`…destinations[0].address_region`) or the selection
+    serves are read again (`checkout.ResolveRegion`, which also refuses
+    a country none of whose regions is served, `country_not_served` at
+    `…destinations[0].address_country`): the checkout reads `incomplete`
+    with that code at the street (`…destinations[0].street_address`),
+    the region (`…destinations[0].address_region`) or the selection
     (`…methods[1].selected_destination_id`), and the complete that met
-    it is answered with that checkout, nothing placed.
+    it is refused with that code, in that checkout, nothing placed.
 - **update_checkout replaces the checkout** ("the platform is REQUIRED to
   send the entire checkout resource"). `line_items` is required and
   replaces the cart's lines; `buyer` is what the request carries, none
@@ -336,42 +343,40 @@ wins over this page.
     incomplete`, and a `recoverable` error `payment_method_changed`;
   - the first one, for a checkout that holds none, with no fee for this
     cart (its free threshold included): the method is taken. It is
-    stored after the completion is claimed and before the flow, so a
-    refused complete keeps it. The order is placed from the cart the
-    checkout showed: the digest holds no pay way (django-api #770), so
-    the platform's last read already carries the one the order is
-    checked against, and a cart changed since, at the same total or not,
-    is refused `cart_changed`. A delivery the store refuses now is named
-    first (`firstMethodFee`, as `Flow.admit` names it);
+    stored before the flow, so a refused complete keeps it. The order is
+    placed from the cart the checkout showed: the digest holds no pay
+    way (django-api #770), so the platform's last read already carries
+    the one the order is checked against, and a cart changed since, at
+    the same total or not, is refused `cart_changed`. A delivery the
+    store refuses now is named first (`firstMethodTaken`, as
+    `Flow.admit` names it);
   - the first one, with a fee: `incomplete` and a `recoverable` error
     `payment_fee_added` saying the fee and the new total. The fee is the
     render's own (`checkout.ComputePricing` on the checkout as it would
-    be with the method, `firstMethodFee`); a fee that cannot be read is
+    be with the method, `firstMethodTaken`); a fee that cannot be read is
     `unavailable`, never "no fee", and a `pay_way_id` the store does not
     have is `not_found`, read before the fee.
 
-  An `incomplete` answer stores nothing, claims no completion (the same
-  key can be used again) and places nothing; the stored checkout keeps
-  its status. The platform selects the method with update_checkout,
-  which shows the new fee and total. A first method the store does not
-  offer for the delivery is `unsupported`.
+  Such a refusal places nothing and stores nothing of the call; the
+  stored checkout keeps its status, and the key keeps the refusal. The
+  platform selects the method with update_checkout, which shows the new
+  fee and total. A first method the store does not offer for the
+  delivery is `unsupported`.
 
-  The order is placed at the total the checkout showed, from the cart
-  it showed (`Session.Shown`, `.claude/rules/checkout.md`). One Django
-  refuses because the total changed since is the error response
-  `total_changed`, its completion claim released, and shows no total:
-  the platform reads the checkout, which shows and stores the total now.
-  One refused because the cart changed since (`cart_changed`) is
-  answered the same way. A retry under the same key runs again and sends
-  what was stored before, so it places nothing at a total or from a cart
-  no answer showed, and a complete after the read places the order at
-  what the read showed. The order also sends the versions of the terms
-  and privacy policy the checkout's `links` led to when it first gave
-  them (`Shown.Legal`, read in the store's default language, which the
-  links use whatever the request's; a later read keeps them): one Django refuses because a text changed since is the
-  error response `legal_document_changed`, its claim released, and the
-  checkout drops the versions it recorded, so a complete before the
-  next read is `missing` and that read presents, and stores, the texts
+  The order is placed at the total the checkout showed, from the cart it
+  showed (`Session.Shown`, `.claude/rules/checkout.md`). One Django
+  refuses because the total changed since is answered `total_changed`,
+  in the checkout with the total now, which is stored. One refused
+  because the cart changed since (`cart_changed`) is answered the same
+  way. A retry under the same key gets that answer again, so nothing is
+  placed at a total or from a cart no answer showed, and a complete with
+  a new key places the order at what the refusal showed. The order also
+  sends the versions of the terms and privacy policy the checkout's
+  `links` led to when it first gave them (`Shown.Legal`, read in the
+  store's default language, which the links use whatever the request's;
+  a later read keeps them): one Django refuses because a text changed
+  since is answered `legal_document_changed`: the checkout drops the
+  versions it recorded, and the answer presents, and stores, the texts
   in force. A store with no text of one in that language is
   `legal_document_unavailable`, which no retry corrects.
 - **continue_url** is only where the spec requires it,

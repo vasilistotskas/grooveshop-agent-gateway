@@ -233,7 +233,7 @@ type Session struct {
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
 
 	// AppliedBy names the keyed request whose change this state holds
-	// (ACP's update and cancel), written by the save that applied it. A
+	// (an update of ACP's, a cancel), written by the save that applied it. A
 	// retry of that request finds itself here and is answered with the
 	// session, not run again: its first attempt may have been saved and
 	// then failed to answer. One slot: the latest such request.

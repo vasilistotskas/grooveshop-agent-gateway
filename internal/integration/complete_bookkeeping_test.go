@@ -292,7 +292,7 @@ func completionSurfaces(t *testing.T, stack ucpStack) []completionSurface {
 			return acpAnswer(ctx, base+"/"+id, "", nil)
 		},
 		keyName: func(id, key string) string {
-			return "ag:demostore:acp:idem:complete.v3:" + id + ":" + key
+			return "ag:demostore:idem:v4:acp:complete:" + id + ":" + key
 		},
 		cancel: func(t *testing.T, id string) {
 			t.Helper()
@@ -414,7 +414,7 @@ func completionSurfaces(t *testing.T, stack ucpStack) []completionSurface {
 				map[string]any{"meta": meta(""), "id": id})
 		},
 		keyName: func(id, key string) string {
-			return "ag:demostore:idem:" + id + ":" + key
+			return "ag:demostore:idem:v4:ucp:complete:" + id + ":" + key
 		},
 		cancel: func(t *testing.T, id string) {
 			t.Helper()
@@ -442,16 +442,6 @@ const (
 	keyInFlight = "inflight"
 	keySpent    = "spent"
 )
-
-// refusalKey is what a refused completion leaves its key as. ACP's key
-// keeps the refusal, the original response every replay returns (§6.3);
-// UCP's completion claim is released, so the same key runs again.
-func refusalKey(surface string) string {
-	if surface == "acp" {
-		return keySpent
-	}
-	return keyReleased
-}
 
 // bookkeeping is what a completion leaves in Redis.
 type bookkeeping struct {
@@ -490,12 +480,10 @@ func (stack ucpStack) bookkeeping(
 	return out
 }
 
-// UCP's completion claim and ACP's record are different stores, but an
-// outcome means the same for both: the same session, the same order link,
-// the key spent once an order may exist. A refusal differs: ACP's key
-// keeps it as its answer, UCP's is released (refusalKey). So does an
-// order the store did not confirm: ACP's key keeps no 5xx (§6.5), and
-// its retry resumes the completion (checkout.Flow.Resume).
+// An outcome means the same on both surfaces: the same session, the same
+// order link, and the key kept for an answer that is final, an order or a
+// refusal. An order the store did not confirm frees it: the same call again
+// resumes the completion (checkout.Flow.Resume).
 func TestCompleteBookkeepingIsTheSameOnBothSurfaces(t *testing.T) {
 	stack := startUCPGateway(t)
 	surfaces := completionSurfaces(t, stack)
@@ -503,30 +491,30 @@ func TestCompleteBookkeepingIsTheSameOnBothSurfaces(t *testing.T) {
 		name  string
 		fault *atomic.Bool
 		want  bookkeeping
-		// refusal: the key is left as refusalKey says.
-		refusal bool
 		// untouched: the completion must not write the session at all.
 		untouched bool
-		// acpReleases: ACP's key is released, whatever want says.
-		acpReleases bool
 	}{
 		{name: "an order placed", want: bookkeeping{
 			Session: checkout.StatusCompleted, Linked: true, Key: keySpent,
 		}},
 		{name: "an order the store did not confirm",
-			fault: &stack.faults.orderCreate, acpReleases: true,
+			fault: &stack.faults.orderCreate,
 			want: bookkeeping{
-				Session: checkout.StatusCompleteInProgress, Key: keySpent,
+				Session: checkout.StatusCompleteInProgress, Key: keyReleased,
 			}},
 		{name: "an order the store refused",
-			fault: &stack.faults.orderRefuse, refusal: true,
-			want: bookkeeping{Session: checkout.StatusReadyForComplete}},
+			fault: &stack.faults.orderRefuse,
+			want: bookkeeping{
+				Session: checkout.StatusReadyForComplete, Key: keySpent,
+			}},
 		// Refused before the order is sent, by a call that submits
 		// nothing new: neither the handler nor the flow has anything
 		// to store.
 		{name: "stock that ran out", fault: &stack.faults.stockShort,
-			refusal: true, untouched: true,
-			want: bookkeeping{Session: checkout.StatusReadyForComplete}},
+			untouched: true,
+			want: bookkeeping{
+				Session: checkout.StatusReadyForComplete, Key: keySpent,
+			}},
 	}
 	for _, outcome := range outcomes {
 		for _, surface := range surfaces {
@@ -542,14 +530,7 @@ func TestCompleteBookkeepingIsTheSameOnBothSurfaces(t *testing.T) {
 				key := uuid.NewString()
 				surface.complete(ctx, id, key, nil)
 
-				want := outcome.want
-				if outcome.refusal {
-					want.Key = refusalKey(surface.name)
-				}
-				if outcome.acpReleases && surface.name == "acp" {
-					want.Key = keyReleased
-				}
-				assert.Equal(t, want,
+				assert.Equal(t, outcome.want,
 					stack.bookkeeping(t, id, surface.keyName(id, key)))
 				if outcome.untouched {
 					assert.Equal(t, before, stack.storedBytes(t, id),
@@ -591,10 +572,10 @@ func (w *requestWatch) last() context.Context {
 // A platform that gives up while Django is creating the order has still
 // ordered. The gateway finishes what it started: the checkout is saved as
 // placed and the order is linked, so the platform's retry is answered
-// with the order instead of "in flight" until the session expires. UCP
-// spends its claim. ACP answered the platform that had gone with a 503
-// (the order placed, the session not read back), which its key does not
-// keep (§6.5): the retry runs afresh and finds the placed session.
+// with the order instead of "in flight" until the session expires. The
+// platform that had gone was answered that its order is placed and its
+// checkout not read back, which the key does not keep: the retry runs
+// afresh and finds the placed session.
 func TestCompleteOutlivesAPlatformThatHangsUp(t *testing.T) {
 	watch := new(requestWatch)
 	stack := startUCPGatewayBehind(t, watch.front)
@@ -642,10 +623,7 @@ func TestCompleteOutlivesAPlatformThatHangsUp(t *testing.T) {
 			<-gone
 
 			want := bookkeeping{
-				Session: checkout.StatusCompleted, Linked: true, Key: keySpent,
-			}
-			if surface.name == "acp" {
-				want.Key = keyReleased
+				Session: checkout.StatusCompleted, Linked: true, Key: keyReleased,
 			}
 			keyName := surface.keyName(id, key)
 			got := stack.bookkeeping(t, id, keyName)
@@ -836,7 +814,7 @@ func TestRefusedCompleteKeepsWhatItSubmitted(t *testing.T) {
 					"refused: the stock ran out")
 				assert.Equal(t, bookkeeping{
 					Session: checkout.StatusReadyForComplete,
-					Key:     refusalKey(surface.name),
+					Key:     keySpent,
 				}, stack.bookkeeping(t, id, surface.keyName(id, key)))
 				require.EqualValues(t, refused.stored,
 					tc.read(stack.storedSession(t, id)))
@@ -912,11 +890,8 @@ func TestACPCompleteKeepsTheBuyerItCouldNotOrderFor(t *testing.T) {
 	})
 }
 
-// A UCP complete whose key another attempt holds, or has finished with,
-// is that attempt's duplicate. The lock can lapse while a complete looks
-// up its payment, so the other attempt may have placed the order by now:
-// the duplicate writes nothing, or it would put its own snapshot over a
-// placed session.
+// A UCP complete whose key another call holds, or that was answered for
+// another payload, does not run: it writes nothing.
 func TestCompleteWithoutItsClaimWritesNothing(t *testing.T) {
 	stack := startUCPGateway(t)
 	var ucpSurface completionSurface
@@ -926,7 +901,8 @@ func TestCompleteWithoutItsClaimWritesNothing(t *testing.T) {
 		}
 	}
 	for name, claim := range map[string]string{
-		"another attempt's": "inflight:" + uuid.NewString(), "done": "done",
+		"another attempt's":        "inflight:" + uuid.NewString(),
+		"kept for another payload": `{"request":"other","answer":{}}`,
 	} {
 		t.Run("a key that is "+name, func(t *testing.T) {
 			ctx := t.Context()

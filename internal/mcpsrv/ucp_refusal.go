@@ -13,7 +13,6 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
-	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
@@ -27,39 +26,39 @@ import (
 // So each step of the checkout tools fails with an error that says why,
 // and what comes of it is decided here, once for all five (refusalOf):
 //
-//   - an update or a cancel is answered with the checkout as it is stored,
-//     the refusal first among its messages (withRefusal), also when another
-//     call is at work on it (handlers.busy);
+//   - a refused update, complete or cancel is answered with the checkout as
+//     it is stored, the refusal first among its messages (withRefusal),
+//     also when another call is at work on it (handlers.busy);
 //   - every other refusal, and one whose checkout cannot be rendered, is
 //     the spec's error response (refusedResult);
 //   - a protocol error stays the tool error it is, with its wait. So does
 //     what is refused before the platform is negotiated, whose capabilities
 //     an answer declares: a call without its profile or its key.
 //
-// A refused complete shows no checkout, though one is stored and the spec
-// has it returned. That departs from the spec. Showing it would store the
-// total it shows (checkout.Session.Shown), and the key of a complete that
-// placed nothing is free: a platform that lost the answer and sent the same
-// call again would order at a total nobody saw. The checkout can be shown
-// once the key keeps its refusal (gateway #336).
+// A complete shows an open checkout only beside a refusal its key keeps
+// (refusedToPlace). Showing one stores the total it shows
+// (checkout.Session.Shown), which the next order is placed at: a platform
+// that lost the answer and sent a call whose key was free again would order
+// at a total nobody saw.
 
 // checkoutOp is what the opening steps and the refusals of a checkout tool
 // depend on.
 type checkoutOp struct {
-	// keyed: the call needs an idempotency key.
-	keyed bool
+	// keyed is the operation its idempotency key is scoped to; empty for one
+	// that takes no key.
+	keyed string
 	// creates: a call that is refused leaves no checkout.
 	creates bool
-	// showsRefused: a refusal is answered with the stored checkout.
-	showsRefused bool
+	// places: the call places an order, at the total last shown.
+	places bool
 }
 
 var (
 	opCreate   = checkoutOp{creates: true}
 	opGet      = checkoutOp{}
-	opUpdate   = checkoutOp{showsRefused: true}
-	opComplete = checkoutOp{keyed: true}
-	opCancel   = checkoutOp{keyed: true, showsRefused: true}
+	opUpdate   = checkoutOp{}
+	opComplete = checkoutOp{keyed: checkout.OperationComplete, places: true}
+	opCancel   = checkoutOp{keyed: checkout.OperationCancel}
 )
 
 // The severities of a refusal's messages (message_error.json).
@@ -77,7 +76,22 @@ type refusal struct {
 	// code is the messages' own when they share one, else CodeInvalid.
 	code     string
 	messages []ucp.Message
+	next     next
 }
+
+// next is what a refusal leaves the platform to do. One that asks for the
+// same call again frees the call's idempotency key; the key keeps the
+// others, which are final for the call (docs/idempotency.md).
+type next int
+
+const (
+	// attemptAnew: a new call, once what it was refused for is settled.
+	attemptAnew next = iota
+	// sendAgain: the same call, its key included.
+	sendAgain
+	// doNotRepeat: no call of the operation can do better.
+	doNotRepeat
+)
 
 // refusalOf reads a failed call's error as a refusal, and reports false
 // for one that is none: a protocol error, or an error written for no
@@ -118,7 +132,50 @@ func refusalOf(
 		// sends changes it. The text says what to do instead.
 		m.Severity = severityUnrecoverable
 	}
-	return refusal{code: te.Code, messages: []ucp.Message{m}}, true
+	return refusal{code: te.Code, messages: []ucp.Message{m},
+		next: nextAfter(m, err)}, true
+}
+
+// nextAfter is what a refusal of one message leaves to do. The same call is
+// sent again when another call was in its way, or when its order is placed,
+// or may be, and there is more to say of it: its outcome, its payment link,
+// the checkout. The exception is the order whose checkout was never saved
+// (errOrderUnsettled). A checkout that is not held is no reason to keep a
+// record either: the answer cannot change, and any caller can name an id.
+func nextAfter(m ucp.Message, err error) next {
+	switch {
+	case errors.Is(err, errOrderUnsettled):
+		return doNotRepeat
+	case errors.Is(err, errCheckoutGone),
+		// Another call was in the way. A bare conflict is the store's own
+		// refusal of what was asked (upstreamErr).
+		errors.Is(err, errCheckoutBusy),
+		errors.Is(err, errCheckoutChanged),
+		errors.Is(err, errCompletionInFlight):
+		return sendAgain
+	case m.Severity == severityUnrecoverable:
+		return doNotRepeat
+	}
+	switch m.Code {
+	case mcptool.CodeOrderPlaced, mcptool.CodeOrderOutcomeUnknown,
+		mcptool.CodePaymentLinkFailed:
+		return sendAgain
+	}
+	return attemptAnew
+}
+
+// say adds a sentence to the refusal's last message.
+func (r refusal) say(sentence string) {
+	last := &r.messages[len(r.messages)-1]
+	last.Text = text.Sentence(last.Text) + " " + sentence
+}
+
+// noteKept says of a refusal the call's key keeps that a new attempt takes a
+// new key.
+func (r refusal) noteKept(c *call) {
+	if c.op.keyed != "" && r.next == attemptAnew {
+		r.say(strings.TrimSpace(checkout.RefusalKept))
+	}
 }
 
 // pathLineItems is a checkout's list of lines.
@@ -169,11 +226,9 @@ func refusalText(te *mcptool.ToolError) string {
 // response. Its messages are recoverable while a checkout is stored that
 // the platform can go on with, and unrecoverable when there is none to act
 // on ("retry with new resource or inputs") or it is closed (refusalOf).
-func refusedResult(
-	op checkoutOp, neg ucp.Negotiated, err error,
-) (CheckoutResult, bool) {
+func refusedResult(c *call, err error) (CheckoutResult, bool) {
 	severity := severityRecoverable
-	if op.creates || errors.Is(err, errCheckoutGone) ||
+	if c.op.creates || errors.Is(err, errCheckoutGone) ||
 		errors.Is(err, errCheckoutCartGone) || errors.Is(err, errIDRequired) {
 		severity = severityUnrecoverable
 	}
@@ -181,23 +236,49 @@ func refusedResult(
 	if !ok {
 		return CheckoutResult{}, false
 	}
-	return CheckoutResult{refusedAs: r.code, failure: ucp.Refused(
-		neg.Declaration(ucp.CapabilityCheckout), r.messages)}, true
+	if c.op.places && r.next == attemptAnew {
+		r.say("Read the checkout with get_checkout first.")
+	}
+	r.noteKept(c)
+	return CheckoutResult{refusedAs: r.code, again: r.next == sendAgain,
+		failure: ucp.Refused(
+			c.neg.Declaration(ucp.CapabilityCheckout), r.messages)}, true
 }
 
-// withRefusal answers a refused update or cancel with the checkout as it
-// is stored: the refusal first among its messages, and an open one
+// refusedToPlace answers a complete that placed no order, for its checkout
+// now, which is open: with the checkout, once the call's key keeps the
+// refusal. The key keeps the error response first, which shows no total,
+// and then the checkout in its place. So whatever fails between the two, no
+// total is stored that the same call, run again, would order at.
+func (h *handlers) refusedToPlace(
+	ctx context.Context, c *call, now *checkout.Session, err error,
+) (*mcp.CallToolResult, CheckoutResult, error) {
+	plain, ok := refusedResult(c, err)
+	if !ok || plain.again {
+		return nil, CheckoutResult{}, err
+	}
+	if !h.keep(ctx, c, nil, plain) {
+		return nil, plain, nil
+	}
+	res, shown, renderErr := h.withRefusal(ctx, c, now, err)
+	if renderErr == nil {
+		return res, shown, nil
+	}
+	return nil, plain, nil
+}
+
+// withRefusal answers a refused update, complete or cancel with the checkout
+// as it is stored: the refusal first among its messages, and an open one
 // incomplete, which has a platform read them. A checkout that cannot be
 // rendered gives err back, for refusedResult.
 func (h *handlers) withRefusal(
-	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
-	neg ucp.Negotiated, err error,
+	ctx context.Context, c *call, s *checkout.Session, err error,
 ) (*mcp.CallToolResult, CheckoutResult, error) {
 	var zero CheckoutResult
 	if _, ok := refusalOf(err, nil, severityRecoverable); !ok {
 		return nil, zero, err
 	}
-	_, out, renderErr := h.checkoutResult(ctx, t, s, neg)
+	_, out, renderErr := h.checkoutResult(ctx, c.t, s, c.neg)
 	if renderErr != nil {
 		return nil, zero, err
 	}
@@ -206,7 +287,8 @@ func (h *handlers) withRefusal(
 		// Where a ToolError's hint says it (linesNotSet): at the end.
 		r.messages[len(r.messages)-1].Text += " " + checkoutUnchanged
 	}
-	out.refusedAs = r.code
+	r.noteKept(c)
+	out.refusedAs, out.again = r.code, r.next == sendAgain
 	out.checkout.Messages = append(
 		slices.Clone(r.messages), out.checkout.Messages...)
 	if s.Open() {

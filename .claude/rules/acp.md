@@ -61,41 +61,43 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     takes its lock, complete included: a complete without a key is 400
     `idempotency_key_required` whatever the session is, and a replay
     is answered without the lock.
-  - Each key keeps the response that was sent, status and body
-    (`idemRecord`), and a replay with an equivalent body answers those
+  - The keys are the store's (`checkout.Store.TakeKey`), one record and
+    one rule with UCP's: `docs/idempotency.md` has the table of cases.
+    Each key keeps the response that was sent, status and body
+    (`keptAnswer`), and a replay with an equivalent body answers those
     bytes with `Idempotent-Replayed: true` for the record's 24 hours,
     whatever the session became since, or whether it lives. The answer
     is written into a `heldResponse` and sent only once the key is
     settled by it (`settle`). Another body under the key is 422
     `idempotency_conflict`.
-  - An update or a cancel writes its own mark into the session with
-    the save that applies it (`Session.AppliedBy`, `requestMark`: the
-    endpoint, the key and the body, hashed). A retry that runs afresh
-    (the first attempt was saved and could not render, so its 5xx
-    freed the key; or its pod died before settling) finds the mark and
-    is answered with the session (`alreadyApplied`), changing nothing:
-    a cancel run again would be a 405, kept against the key that
-    canceled. `finish` reads the mark too: a save that was stored
-    while Redis lost its reply leaves the request holding the older
-    revision, and the stored session, which holds its mark, is its
-    answer. One slot: after another key's update, an earlier
-    update's retry applies again.
-  - Equivalence is the body's JSON (§6.2, `fingerprint`): decoded and
+  - An update or a cancel writes its own mark into the session with the
+    save that applies it (`Session.AppliedBy`,
+    `checkout.KeyedCall.Mark`: the endpoint, the key and the body,
+    hashed). A retry that runs afresh (the first attempt was saved and
+    could not render, so its 5xx freed the key; or its pod died before
+    settling) finds the mark and is answered with the session
+    (`alreadyApplied`), changing nothing: a cancel run again would be a
+    405, kept against the key that canceled. `finish` reads the mark
+    too: a save that was stored while Redis lost its reply leaves the
+    request holding the older revision, and the stored session, which
+    holds its mark, is its answer. One slot: after another key's update,
+    an earlier update's retry applies again.
+  - Equivalence is the body's JSON (§6.2, `checkout.Fingerprint`): decoded and
     encoded again, so member order and `1.0` against `1` do not count,
     `null` against an absent member does, array order does, and an
     unknown member counts (§6.7). Cancel's body is optional; an absent
     one has a fingerprint of its own.
-  - What a key keeps (`keptAgainstKey`): every answer that is final
-    for its request, refusals included (400, 404, 405 with its
-    `Allow`), replayed for 24 hours however the conditions that caused
-    it change (§6.3). A platform that wants a new attempt sends a new key,
-    and a kept refusal's message ends by saying so (`noteKept`,
-    `msgRefusalKept`), since its own words may name a condition that
-    changes (stock, an unpaid order, missing data).
-    The key is freed, and the same key runs afresh, only for an answer
-    that asks for the same request again: a 5xx (§6.5), a 409
-    `idempotency_in_flight` (§6.4: the key or the lock in use, a
-    session another request changed) and a 429.
+  - What a key keeps (`keptAgainstKey`): every answer that is final for
+    its request, refusals included (400, 404, 405 with its `Allow`),
+    replayed for 24 hours however the conditions that caused it change
+    (§6.3). A platform that wants a new attempt sends a new key, and a
+    kept refusal's message ends by saying so (`noteKept`,
+    `checkout.RefusalKept`), since its own words may name a condition
+    that changes (stock, an unpaid order, missing data). The key is
+    freed, and the same key runs afresh, only for an answer that asks
+    for the same request again: a 5xx (§6.5), a 409
+    `idempotency_in_flight` (§6.4: the key or the lock in use, a session
+    another request changed) and a 429.
   - One 5xx answer is kept, departing from §6.5: 500 `order_placed`
     for an order whose session was not saved. The order exists and the
     stored session may not say so, so a retry run afresh could be told
@@ -104,18 +106,17 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     asks for a retry, a complete's 200 must carry the order). 502
     `order_outcome_unknown` is not kept: the same key sent again
     resumes the completion, which never orders twice.
-  - Keys are `ag:{schema}:acp:idem:create.v3:{key}` and
-    `…:{update|complete|cancel}.v3:{session}:{key}` (`idemScope`,
-    versioned by `idemVersion` with the record and the fingerprint: a
-    record an older release wrote is a miss, and its key runs as after
-    expiry). So the buyer data a request carried and its answer
-    renders (name, email, phone, address) is kept in Redis for 24
-    hours unless the record is lost (a flush or a restore), for all
-    four operations, while an open
-    session lives 30 minutes: the spec requires a key's response to be
-    kept at least 24 hours (§6.6). Django's own idempotency cache keeps
-    order responses as long, and a placed session the same data a day.
-    Nothing else reads it.
+  - Keys are `ag:{schema}:idem:v4:acp:create:{key}` and
+    `…:acp:{update|complete|cancel}:{session}:{key}`
+    (`checkout.KeyedCall`, versioned by `keyVersion` with the record and
+    the fingerprint: a record an older release wrote is a miss, and its
+    key runs as after expiry). So the buyer data a request carried and
+    its answer renders (name, email, phone, address) is kept in Redis
+    for 24 hours unless the record is lost (a flush or a restore), for
+    all four operations, while an open session lives 30 minutes: the
+    spec requires a key's response to be kept at least 24 hours (§6.6).
+    Django's own idempotency cache keeps order responses as long, and a
+    placed session the same data a day. Nothing else reads it.
   - A create or an update settles every lookup and refusal it can make
     without the cart (item ids that are not numbers, a quantity that is
     not a count, the region, the pay way) before its first cart write,
@@ -155,7 +156,7 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     create that ran past its key's claim, with another create holding
     the key by then, discards its session and answers 409: one key
     answers one session. A create whose record could not be written
-    (`storeIdem` returned an error that is not `errClaimLapsed`) does
+    (`settle` returned an error that is not `errClaimLapsed`) does
     not know whether the key holds its response: it answers 503 and
     hands out no session, and does not discard it, because the record
     may name it. A retry of the key replays the session if it was

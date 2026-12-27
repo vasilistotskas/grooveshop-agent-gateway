@@ -9,52 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 )
 
-// Request equivalence is the spec's table (§6.2), plus what "semantic
-// JSON equality of the request body" and §6.7 (extension fields "MUST
-// participate in body comparison") imply.
-func TestFingerprintFollowsTheSpecsEquivalence(t *testing.T) {
-	cases := []struct {
-		name       string
-		a, b       string
-		equivalent bool
-	}{
-		{"different key ordering",
-			`{"a":1,"b":{"c":2,"d":[3]}}`, `{"b":{"d":[3],"c":2},"a":1}`,
-			true},
-		{"null value vs absent key",
-			`{"a":1,"b":null}`, `{"a":1}`, false},
-		{"trailing zeros in numbers", `{"q":1.0}`, `{"q":1}`, true},
-		{"a number's spelling", `{"q":10.50}`, `{"q":1.05e1}`, true},
-		{"array element ordering", `{"a":[1,2]}`, `{"a":[2,1]}`, false},
-		{"an extension field", `{"a":1}`, `{"a":1,"ext":{"x":true}}`,
-			false},
-		{"whitespace", "{\n  \"a\" : [ 1 , 2 ]\n}", `{"a":[1,2]}`, true},
-		// The first spells é as a JSON escape: backslash, u, 00e9.
-		{"a string's escapes", "{\"s\":\"\x5cu00e9\"}", `{"s":"é"}`, true},
-		{"another value", `{"a":1}`, `{"a":2}`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			a, err := fingerprint([]byte(tc.a))
-			require.NoError(t, err)
-			b, err := fingerprint([]byte(tc.b))
-			require.NoError(t, err)
-			assert.Equal(t, tc.equivalent, a == b)
-		})
-	}
-
-	// Cancel's body is optional: none at all is not an empty object.
-	none, err := fingerprint(nil)
-	require.NoError(t, err)
-	empty, err := fingerprint([]byte(`{}`))
-	require.NoError(t, err)
-	assert.NotEqual(t, none, empty)
-}
-
 func TestAnOptionalBodyMayBeAbsentButNotMalformed(t *testing.T) {
-	none, err := fingerprint(nil)
+	none, err := checkout.Fingerprint(nil)
 	require.NoError(t, err)
 	for body, want := range map[string]int{
 		"": http.StatusOK, "  \n": http.StatusOK,
@@ -147,7 +107,7 @@ func TestAKeptRefusalSaysItsKeyKeepsIt(t *testing.T) {
 	require.NoError(t, json.Unmarshal(refusal.body.Bytes(), &e))
 	assert.Equal(t, Error{
 		Type: "invalid_request", Code: "out_of_stock", Param: "$.x",
-		Message: "Not enough stock." + msgRefusalKept,
+		Message: "Not enough stock." + checkout.RefusalKept,
 	}, e)
 
 	session := newHeldResponse()

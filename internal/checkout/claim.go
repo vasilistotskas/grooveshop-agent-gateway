@@ -87,7 +87,7 @@ func (st *Store) claim(
 	return nil, held, nil
 }
 
-// Settle replaces the claim with value, kept for ttl, and reports
+// Settle replaces what the claim holds with value, kept for ttl, and reports
 // whether the key holds it. It does not when the claim lapsed and
 // another request has the key: that request settles it.
 func (c *Claim) Settle(

@@ -152,7 +152,7 @@ func TestACPErrorsFollowTheSpec(t *testing.T) {
 			assert.Equal(t, "invalid", body["code"])
 			// Django's own sentence, then that the key keeps the answer.
 			assert.Equal(t, "The cart changed while it was ordered. This "+
-				"Idempotency-Key keeps this answer for 24 hours: send a "+
+				"idempotency key keeps this answer for 24 hours: send a "+
 				"new attempt with a new key.", body["message"])
 
 			// The refusal is the key's answer; nothing was placed, so a

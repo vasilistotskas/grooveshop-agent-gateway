@@ -402,7 +402,7 @@ func TestACommandSentTwiceIsAnsweredAsDone(t *testing.T) {
 		var err error
 		twice.during(t, func() {
 			claim, _, err = store.Claim(ctx,
-				"ag:demostore:acp:idem:test:claim-twice")
+				"ag:demostore:idem:test:claim-twice")
 		})
 		require.NoError(t, err)
 		assert.NotNil(t, claim, "the claim's own first run held the key")
@@ -410,7 +410,7 @@ func TestACommandSentTwiceIsAnsweredAsDone(t *testing.T) {
 
 	t.Run("a settled claim", func(t *testing.T) {
 		claim, _, err := store.Claim(ctx,
-			"ag:demostore:acp:idem:test:settle-twice")
+			"ag:demostore:idem:test:settle-twice")
 		require.NoError(t, err)
 		require.NotNil(t, claim)
 		var recorded bool
@@ -461,7 +461,7 @@ func TestLock(t *testing.T) {
 func TestClaim(t *testing.T) {
 	ctx := t.Context()
 	store, rdb := startStore(t)
-	const prefix = "ag:demostore:acp:idem:test:"
+	const prefix = "ag:demostore:idem:test:"
 	// held reports who has key: a claim, a settled value, or neither.
 	held := func(t *testing.T, key string) (bool, string) {
 		t.Helper()

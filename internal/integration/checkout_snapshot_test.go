@@ -224,30 +224,27 @@ func TestACompleteOnASpentKeyAnswersTheStoredCheckout(t *testing.T) {
 	stack := startUCPGateway(t)
 	surfaces := surfacesByName(t, stack)
 
-	// UCP looks the payment up before it claims its key: a slow store
-	// holds the first call there, past its lock.
+	// The store holds the first call past its lock and its key's claim.
 	t.Run("ucp", func(t *testing.T) {
 		surface := surfaces["ucp"]
 		id := surface.ready(t)
 		key := uuid.NewString()
 		creates := stack.faults.orderCreates.Load()
+		cod := map[string]any{"payment": codPayment()}
 		held := stack.hold(t, "GET /api/v1/pay_way", 1)[0]
 		first := make(chan surfaceAnswer, 1)
-		go func() {
-			first <- surface.answer(ctx, id, key,
-				map[string]any{"payment": codPayment()})
-		}()
+		go func() { first <- surface.answer(ctx, id, key, cod) }()
 		await(t, held, "the first complete's payment lookup")
 		stack.lapse(t, lockRedisKey(id))
-		require.Equal(t, "completed", surface.complete(ctx, id, key, nil))
+		stack.lapse(t, surface.keyName(id, key))
+		require.Equal(t, "completed", surface.complete(ctx, id, key, cod))
 
 		held.open()
 		assertStored(t, <-first, "completed")
 		assert.Equal(t, creates+1, stack.faults.orderCreates.Load())
 	})
 
-	// ACP claims its key right after loading: the retry runs between
-	// the two.
+	// The retry runs just ahead of the first call's claim.
 	t.Run("acp", func(t *testing.T) {
 		surface := surfaces["acp"]
 		id := surface.ready(t)

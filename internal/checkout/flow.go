@@ -103,18 +103,14 @@ func refused(err error) bool {
 }
 
 // Placement is what a completion did about the order, whatever error
-// came with it. Each surface settles its idempotency key by it.
+// came with it.
 type Placement int
 
 const (
-	// OrderMayExist: an order exists, or may. The caller spends its key,
-	// so a retry re-renders the session and never places a second order.
-	// It is the zero value: a Placement nobody set must not release a
-	// key.
+	// OrderMayExist: an order exists, or may. It is the zero value: a
+	// Placement nobody set must not read as "nothing happened".
 	OrderMayExist Placement = iota
-	// NothingPlaced: refused, and nothing was created. UCP releases its
-	// completion claim, so the same key can try again; ACP's key keeps
-	// a refusal's answer like any other (acp.keptAgainstKey).
+	// NothingPlaced: refused, and nothing was created.
 	NothingPlaced
 )
 
@@ -134,10 +130,11 @@ func CompletionBudget(upstreamTimeout time.Duration) time.Duration {
 
 // settleSteps counts what a completion's request does on its own once
 // Complete has returned, each step on a context of its own from
-// Store.Settling: settle its idempotency key (UCP's by the placement,
-// ACP's by the answer it sent), then release the session lock
-// (Store.Lock). A step added there is counted
-// here, or the shutdown window does not hold it.
+// Store.Settling: settle its idempotency key by its answer (HeldKey) and
+// release the session lock (Store.Lock). A UCP complete that was refused
+// keeps two answers, and renders its checkout between them, which it cannot
+// once its context has ended: it takes no more steps from there. A step
+// added there is counted here, or the shutdown window does not hold it.
 const settleSteps = 2
 
 // CompletionTail is the longest an order completion keeps its request
@@ -189,8 +186,7 @@ func NewFlow(
 }
 
 // Complete places the order for a ready session and stores the session
-// as that left it. The caller settles its idempotency key by the
-// returned Placement.
+// as that left it.
 //
 // One completion places a session's order, whatever became of the
 // caller's lock and key meanwhile (both expire while a slow Django is

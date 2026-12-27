@@ -308,7 +308,7 @@ func TestCheckoutStoreOutageIsUnavailable(t *testing.T) {
 		"complete_checkout locks it": func(
 			ctx context.Context, h *handlers, t *testing.T,
 		) error {
-			_, _, err := h.completeCheckout(ctx, nil, CompleteCheckoutIn{
+			_, _, err := h.completeCheckout(ctx, callWith(t), CompleteCheckoutIn{
 				Meta: ucpMeta(t, uuid.NewString()), ID: id,
 			})
 			return err
@@ -316,7 +316,7 @@ func TestCheckoutStoreOutageIsUnavailable(t *testing.T) {
 		"cancel_checkout locks it": func(
 			ctx context.Context, h *handlers, t *testing.T,
 		) error {
-			_, _, err := h.cancelCheckout(ctx, nil, CancelCheckoutIn{
+			_, _, err := h.cancelCheckout(ctx, callWith(t), CancelCheckoutIn{
 				Meta: ucpMeta(t, uuid.NewString()), ID: id,
 			})
 			return err
@@ -378,14 +378,14 @@ func TestAMissingCheckoutIsNotOnlyStartANewOne(t *testing.T) {
 				return out, err
 			},
 			"complete_checkout": func() (CheckoutResult, error) {
-				_, out, err := h.completeCheckout(ctx, nil,
+				_, out, err := h.completeCheckout(ctx, callWith(t),
 					CompleteCheckoutIn{
 						Meta: ucpMeta(t, uuid.NewString()), ID: id,
 					})
 				return out, err
 			},
 			"cancel_checkout": func() (CheckoutResult, error) {
-				_, out, err := h.cancelCheckout(ctx, nil, CancelCheckoutIn{
+				_, out, err := h.cancelCheckout(ctx, callWith(t), CancelCheckoutIn{
 					Meta: ucpMeta(t, uuid.NewString()), ID: id,
 				})
 				return out, err
@@ -431,14 +431,14 @@ func TestCompleteAndCancelBoundTheIdempotencyKey(t *testing.T) {
 		"complete_checkout": func(
 			ctx context.Context, h *handlers, meta *MetaIn,
 		) error {
-			_, _, err := h.completeCheckout(ctx, nil,
+			_, _, err := h.completeCheckout(ctx, callWith(t),
 				CompleteCheckoutIn{Meta: meta, ID: id})
 			return err
 		},
 		"cancel_checkout": func(
 			ctx context.Context, h *handlers, meta *MetaIn,
 		) error {
-			_, _, err := h.cancelCheckout(ctx, nil,
+			_, _, err := h.cancelCheckout(ctx, callWith(t),
 				CancelCheckoutIn{Meta: meta, ID: id})
 			return err
 		},
@@ -561,19 +561,19 @@ func TestCheckoutRefusalsCarryACode(t *testing.T) {
 		"an outcome never recorded": {
 			completeErr(placed, checkout.ErrOrderOutcomeUnknown),
 			mcptool.CodeOrderOutcomeUnknown,
-			[]string{"has not confirmed", "complete_checkout on this " +
-				"checkout again", "never places a second",
+			[]string{"has not confirmed", "same complete_checkout call again",
+				"same meta.idempotency-key", "never places a second",
 				"do not start another checkout"}},
 		"an outcome never recorded, found by a call": {
 			h.closedTo(ctx, unknown, "updated"),
 			mcptool.CodeOrderOutcomeUnknown,
-			[]string{"has not confirmed", "complete_checkout on this " +
-				"checkout again"}},
+			[]string{"has not confirmed", "same complete_checkout call again",
+				"same meta.idempotency-key"}},
 		"a payment link not made": {
 			completeErr(placed, checkout.ErrPaymentSessionFailed),
 			mcptool.CodePaymentLinkFailed,
 			[]string{"order " + fixtureOrderUUID + " is placed",
-				"call complete_checkout again", "do not start a new checkout"}},
+				"send the same complete_checkout call", "do not start a new checkout"}},
 		"an order placed, its checkout not saved": {
 			completeErr(placed, checkout.ErrSessionNotSaved),
 			mcptool.CodeOrderPlaced,
@@ -689,13 +689,13 @@ func TestUpdateCheckoutSettlesEverythingBeforeTheFirstCartWrite(
 			ctx := platformCtx(t)
 
 			tc.session.Status = checkout.StatusReadyForComplete
-			_, out, err := h.negotiated(ctx, ucpMeta(t, ""), opUpdate,
-				func(tn *tenant.Tenant, neg ucp.Negotiated) (
-					*mcp.CallToolResult, CheckoutResult, error,
-				) {
-					return h.updateSession(ctx, tn, &tc.session,
-						UpdateCheckoutIn{Checkout: tc.checkout}, neg).answer()
-				})
+			c := &call{meta: ucpMeta(t, ""), op: opUpdate}
+			_, out, err := h.negotiated(ctx, c, func() (
+				*mcp.CallToolResult, CheckoutResult, error,
+			) {
+				return h.updateSession(ctx, c.t, &tc.session,
+					UpdateCheckoutIn{Checkout: tc.checkout}, c.neg).answer()
+			})
 
 			if tc.want == mcptool.CodeUnavailable {
 				require.ErrorContains(t, err, tc.want)
@@ -711,6 +711,15 @@ func TestUpdateCheckoutSettlesEverythingBeforeTheFirstCartWrite(
 			}
 		})
 	}
+}
+
+// callWith is the request of a tool called with no arguments: a keyed tool
+// takes the fingerprint of what it was sent.
+func callWith(t *testing.T) *mcp.CallToolRequest {
+	t.Helper()
+	return &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Arguments: []byte(`{}`),
+	}}
 }
 
 // downDjango answers every call with a 503 and records the calls.

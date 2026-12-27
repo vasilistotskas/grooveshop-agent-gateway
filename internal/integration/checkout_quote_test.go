@@ -13,10 +13,10 @@ import (
 
 // A checkout's order is placed at the total the checkout showed. A
 // completion sends it, and Django refuses another (the total changed
-// since). That refusal places nothing and leaves the checkout ready, and
-// the answer shows no total: it tells the platform to read the
-// checkout, which shows and stores the total now. The next completion places the order
-// at the total the checkout shows then.
+// since). That refusal places nothing and leaves the checkout ready. UCP's
+// shows the total now; ACP's shows none, and tells the platform to read the
+// session, which does. The next completion places the order at the total
+// shown last.
 func TestAnOrderIsPlacedAtTheTotalItsCheckoutShowed(t *testing.T) {
 	stack := startUCPGateway(t)
 	for _, surface := range completionSurfaces(t, stack) {
@@ -31,7 +31,7 @@ func TestAnOrderIsPlacedAtTheTotalItsCheckoutShowed(t *testing.T) {
 
 			assert.Equal(t, placed, stack.faults.ordersPlaced.Load(),
 				"nothing is placed at a total the checkout did not show")
-			assert.Empty(t, refused.status, "no total is shown")
+			assert.Empty(t, refused.status, "no order is placed")
 			switch surface.name {
 			case "ucp":
 				assert.Contains(t, refused.refusal, "total_changed")
@@ -58,8 +58,8 @@ func TestAnOrderIsPlacedAtTheTotalItsCheckoutShowed(t *testing.T) {
 
 // A price that changes after the checkout showed its total (the store's
 // cash-on-delivery fee now applies) is not charged unseen: the
-// completion is refused and places nothing, a read shows and stores the
-// new total, and the next completion places the order at it.
+// completion is refused and places nothing, UCP's answer or a read shows
+// and stores the new total, and the next completion places the order at it.
 func TestAChangedPriceIsChargedOnlyOnceShown(t *testing.T) {
 	stack := startUCPGateway(t)
 	for _, surface := range completionSurfaces(t, stack) {
@@ -77,9 +77,9 @@ func TestAChangedPriceIsChargedOnlyOnceShown(t *testing.T) {
 			if surface.name == "acp" {
 				assert.Equal(t, "400 total_changed", refused.refusal)
 			}
-			assert.Empty(t, refused.status, "the answer shows no total")
-			// A retry under the same key, its answer lost, sends the
-			// total stored before: still refused, nothing placed.
+			assert.Empty(t, refused.status)
+			// A retry under the same key, its answer lost, is answered the
+			// same: still refused, nothing placed.
 			again := surface.answer(ctx, id, key, nil)
 			assert.Empty(t, again.status)
 			assert.Equal(t, placed, stack.faults.ordersPlaced.Load())
@@ -215,15 +215,15 @@ func TestACartChangedAtTheSameTotalIsNotOrdered(t *testing.T) {
 
 			assert.Equal(t, placed, stack.faults.ordersPlaced.Load(),
 				"nothing is placed from a cart the checkout did not show")
-			assert.Empty(t, refused.status, "no checkout is shown")
+			assert.Empty(t, refused.status, "no order is placed")
 			switch surface.name {
 			case "ucp":
 				assert.Contains(t, refused.refusal, "cart_changed")
 			case "acp":
 				assert.Equal(t, "400 cart_changed", refused.refusal)
 			}
-			// A retry under the same key, its answer lost, sends the cart
-			// stored before: still refused, nothing placed.
+			// A retry under the same key, its answer lost, is answered the
+			// same: still refused, nothing placed.
 			again := surface.answer(ctx, id, key, nil)
 			assert.Empty(t, again.status)
 			assert.Equal(t, placed, stack.faults.ordersPlaced.Load())

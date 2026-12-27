@@ -283,7 +283,7 @@ func TestAnUnconfirmedOrderIsAnsweredAsOne(t *testing.T) {
 				ucpRefusal(t, answer.refusal).Code, what)
 			assert.Contains(t, answer.refusal, "has not confirmed", what)
 			assert.Contains(t, answer.refusal,
-				"complete_checkout on this checkout again", what)
+				"Send the same complete_checkout call again", what)
 			assert.Contains(t, answer.refusal,
 				"do not start another checkout", what)
 			assert.NotContains(t, answer.refusal, "check its status", what)
@@ -337,7 +337,7 @@ func TestAnUnconfirmedOrderIsAnsweredAsOne(t *testing.T) {
 	read := surfaces["ucp"].read(ctx, ids["ucp"])
 	assert.Equal(t, "complete_in_progress", read.status, read.refusal)
 	assert.Contains(t, read.text, "has not confirmed")
-	assert.Contains(t, read.text, "complete_checkout on this checkout again")
+	assert.Contains(t, read.text, "Send the same complete_checkout call again")
 
 	// The store never got those orders, so the complete places them.
 	t.Run("a complete asks the store again", func(t *testing.T) {
