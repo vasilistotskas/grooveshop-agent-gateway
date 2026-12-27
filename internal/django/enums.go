@@ -58,6 +58,27 @@ const (
 // a feature gate's bare NotFound.
 const CodeCartNotFound = "cart_not_found"
 
+// CodeCartLineLimit is the `code` of Django's 400 refusing a cart more
+// different products than it may hold (cart/limits.py). AddCartItem and
+// ReplaceCartLines report it as a *CartLineLimitError.
+const CodeCartLineLimit = "cart_line_limit"
+
+// The codes a line of a cart's whole list is refused with (cart/lines.py),
+// each on the line's `product` or its `quantity`. A product named twice
+// and a quantity below one are refused too, but no list the gateway sends
+// holds either (checkout.MergeLines). ReplaceCartLines reports them in a
+// *CartLinesRefusedError.
+const (
+	CodeInsufficientStock   = "insufficient_stock"
+	CodeProductUnavailable  = "product_unavailable"
+	CodeProductDoesNotExist = "does_not_exist"
+	CodeQuantityTooLarge    = "quantity_too_large"
+)
+
+// ReasonCouponInvalid is the `reason` of Django's 400 for a coupon code it
+// does not have (promotion.enum, CouponRejectionReason.INVALID).
+const ReasonCouponInvalid = "discount_code_invalid"
+
 // CodeCartHasUnpaidOrder is the `code` of Django's 400 refusing an agent's
 // order from a cart whose earlier order still awaits its online payment
 // (order/views/order.py, CartHasUnpaidOrderError). CreateOrder reports it

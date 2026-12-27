@@ -125,13 +125,28 @@ those answers have none.
   `apply_coupon`'s says to ask for the product first and never to add one
   only to try a code), the checkout store down
   (`errCheckoutUnavailable`, one value, `retryAfterSeconds` as an
-  upstream outage). Every refusal of the UCP checkout tools is one,
-  named as ACP's `Error` codes name the same state:
+  upstream outage), a new product a full cart has no room for
+  (`cart_line_limit`, Django's `django.CartLineLimitError`, with the
+  store's limit and what to do in the hint). The steps of the UCP checkout
+  tools fail with one too, or with the lines the store refused
+  (`django.CartLinesRefusedError`), but **UCP answers a refusal with a
+  result, never with a tool error**: `refusalOf` turns either into the
+  spec's messages, in one place for all five tools
+  (`internal/mcpsrv/ucp_refusal.go`, `.claude/rules/ucp.md`, "A refusal is
+  a result"). What stays a tool error there is `unavailable`,
+  `throttled` and `unauthorized`, and what is refused before the platform is
+  negotiated: arguments the input schema refuses, and a call without its
+  profile or its idempotency key (`invalid`). A refusal a result carries is logged and counted by its
+  code as a `ToolError`'s is (`mcptool.Refusal`). The codes, named as ACP's
+  `Error` codes name the same state:
   - arguments the input schema cannot refuse: `invalid`
     (`invalidInput`);
   - a checkout no session is stored for: `not_found`
-    (`errCheckoutGone`), answered as the spec's error response, not a
-    tool error (`negotiated`, `ucp.CheckoutNotFound`);
+    (`errCheckoutGone`);
+  - lines the store refused, each named with its reason:
+    `out_of_stock`, `item_unavailable` (a product the store does not sell,
+    or does not have), else Django's code (`quantity_too_large`); more
+    different products than a cart may hold: `cart_line_limit`;
   - a checkout another request holds the lock of (`errCheckoutBusy`,
     send again shortly) and one whose completion may still be running
     (`errCompletionInFlight`, read it, never complete again):
@@ -152,7 +167,7 @@ those answers have none.
     `legal_document_unavailable` (no retry corrects it);
   - an order placed whose checkout was not saved or not rendered:
     `order_placed`; an order the store has not confirmed:
-    `order_outcome_unknown`, with `retry_after`, whose hint says to
+    `order_outcome_unknown`, whose text says how long to wait and to
     complete the same checkout again (`checkout.Flow.Resume`); an order
     whose payment link could not be made: `payment_link_failed`. Each
     hint says not to start another checkout.

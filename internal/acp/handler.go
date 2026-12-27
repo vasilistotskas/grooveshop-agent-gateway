@@ -211,17 +211,31 @@ func writeBody(w http.ResponseWriter, status int, body []byte) {
 	_, _ = w.Write(body)
 }
 
-// upstreamError maps Django client failures, and the line refusal
+// upstreamError maps Django client failures, and the line refusals
 // cartLines makes before any of them, onto the protocol Error body.
 func upstreamError(w http.ResponseWriter, err error) {
+	var unknown *unknownItemError
+	var limit *django.CartLineLimitError
+	var refused *django.CartLinesRefusedError
 	switch {
 	case errors.Is(err, checkout.ErrInvalidQuantity):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "invalid",
-			Param: "$.line_items", Message: "Every line item's quantity " +
-				"must be at least 1, and a product's lines together at " +
-				"most 9007199254740991.",
+			Param: paramLineItems, Message: msgInvalidQuantity,
 		})
+	case errors.As(err, &unknown):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: "not_found",
+			Param:   fmt.Sprintf("%s[%d].id", paramLineItems, unknown.at),
+			Message: unknown.Error() + ".",
+		})
+	case errors.As(err, &limit):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: django.CodeCartLineLimit,
+			Param: paramLineItems, Message: limitText(limit),
+		})
+	case errors.As(err, &refused):
+		writeLinesRefused(w, refused)
 	case errors.Is(err, django.ErrNotFound),
 		errors.Is(err, django.ErrCartUnreachable):
 		writeError(w, http.StatusBadRequest, Error{
@@ -238,13 +252,9 @@ func upstreamError(w http.ResponseWriter, err error) {
 		errors.Is(err, django.ErrForbidden),
 		errors.Is(err, django.ErrUnauthorized),
 		errors.Is(err, django.ErrInvalidCartToken):
-		msg := "The store rejected the request as invalid."
-		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
-			apiErr.Detail != "" {
-			msg = apiErr.Detail
-		}
 		writeError(w, http.StatusBadRequest, Error{
-			Type: "invalid_request", Code: "invalid", Message: msg,
+			Type: "invalid_request", Code: "invalid",
+			Message: rejectedText(err),
 		})
 	default:
 		w.Header().Set("Retry-After",
@@ -832,11 +842,10 @@ func streetRefusedText(r *checkout.Refusal) string {
 // cartLines maps ACP item refs onto product lines.
 func cartLines(items []ItemRef) ([]checkout.Line, error) {
 	lines := make([]checkout.Line, 0, len(items))
-	for _, ref := range items {
-		productID, err := strconv.ParseInt(ref.ID, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("%w: unknown item id %q",
-				django.ErrNotFound, ref.ID)
+	for i, ref := range items {
+		productID, ok := checkout.ProductID(ref.ID)
+		if !ok {
+			return nil, &unknownItemError{at: i}
 		}
 		// The spec's request item has no quantity, so a platform that
 		// follows it buys one. One it does send must be a count
@@ -1085,6 +1094,9 @@ type answer struct {
 	// orderUnsettled: a completion whose order exists while the stored
 	// session may not say so (see keptAgainstKey).
 	orderUnsettled bool
+	// refused: the update was refused, for these reasons. Its answer is
+	// the stored session with them (refusedBy).
+	refused []Message
 }
 
 // fromSnapshot is an answer made from the session as the request holds
@@ -1128,6 +1140,8 @@ func (h *Handler) finish(
 	switch {
 	case err != nil:
 		h.sessionError(w, err)
+	case now.Revision == s.Revision && a.refused != nil:
+		h.renderRefused(w, r, t, now, a.refused)
 	case now.Revision == s.Revision:
 		a.write(w)
 	case mark != "" && now.AppliedBy == mark:
@@ -1156,8 +1170,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s, release, ok := h.lockSession(k.rec, r, t, id); ok {
-		defer release()
+	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
+		defer lock.Release()
+		r := r.WithContext(lock.Held(r.Context()))
 		a := h.updateSession(r, t, s, req, k.mark)
 		h.finish(k.rec, r, t, s, a, k.mark,
 			func(w http.ResponseWriter, now *checkout.Session) bool {
@@ -1176,12 +1191,6 @@ func (h *Handler) updateSession(
 	if s.AppliedBy == mark {
 		return h.alreadyApplied(r, t, s)
 	}
-	// refused answers with Django's refusal.
-	refused := func(err error) answer {
-		return fromSnapshot(func(w http.ResponseWriter) {
-			upstreamError(w, err)
-		})
-	}
 	if !s.Open() {
 		return fromSnapshot(func(w http.ResponseWriter) {
 			h.refuseChange(w, r, s, updateAllow, "change")
@@ -1195,7 +1204,7 @@ func (h *Handler) updateSession(
 	if req.LineItems != nil {
 		var err error
 		if lines, err = cartLines(req.LineItems); err != nil {
-			return refused(err)
+			return refusedBy(err)
 		}
 	}
 	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
@@ -1203,10 +1212,10 @@ func (h *Handler) updateSession(
 		req.SelectedFulfillmentOptions)
 	if err := h.applyRegion(r, t, s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions); err != nil {
-		return refused(err)
+		return refusedBy(err)
 	}
 	if err := h.selectPayWay(r, t, s); err != nil {
-		return refused(err)
+		return refusedBy(err)
 	}
 	hasCodes := req.Discounts != nil && req.Discounts.Codes != nil
 	if req.LineItems != nil || hasCodes {
@@ -1221,14 +1230,14 @@ func (h *Handler) updateSession(
 	}
 	if req.LineItems != nil {
 		if err := h.syncCart(r, t, s.CartID, lines); err != nil {
-			return refused(err)
+			return cartRefusedBy(err)
 		}
 	}
 	if hasCodes {
 		if err := checkout.ApplyDiscountCodes(
 			r.Context(), h.dj, t, s, req.Discounts.Codes,
 		); err != nil {
-			return refused(err)
+			return cartRefusedBy(err)
 		}
 	}
 	s.Recompute()
@@ -1266,8 +1275,9 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s, release, ok := h.lockSession(k.rec, r, t, id); ok {
-		defer release()
+	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
+		defer lock.Release()
+		r := r.WithContext(lock.Held(r.Context()))
 		a := h.completeSession(r, t, s, req)
 		h.finish(k.rec, r, t, s, a, "",
 			func(w http.ResponseWriter, now *checkout.Session) bool {
@@ -1450,8 +1460,9 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s, release, ok := h.lockSession(k.rec, r, t, id); ok {
-		defer release()
+	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
+		defer lock.Release()
+		r := r.WithContext(lock.Held(r.Context()))
 		a := h.cancelSession(r, t, s, k.mark)
 		h.finish(k.rec, r, t, s, a, k.mark,
 			func(w http.ResponseWriter, now *checkout.Session) bool {
@@ -1504,8 +1515,8 @@ func (h *Handler) alreadyApplied(
 
 func (h *Handler) lockSession(
 	w http.ResponseWriter, r *http.Request, t *tenant.Tenant, id string,
-) (*checkout.Session, func(), bool) {
-	s, release, err := h.store.LockSession(r.Context(), t.SchemaName,
+) (*checkout.Session, *checkout.SessionLock, bool) {
+	s, lock, err := h.store.LockSession(r.Context(), t.SchemaName,
 		acpCaller, id)
 	switch {
 	case errors.Is(err, checkout.ErrLocked):
@@ -1515,7 +1526,7 @@ func (h *Handler) lockSession(
 		h.sessionError(w, err)
 		return nil, nil, false
 	}
-	return s, release, true
+	return s, lock, true
 }
 
 // msgSessionGone answers an id no session is stored for. The id does not
@@ -1527,6 +1538,23 @@ const msgSessionGone = "No checkout session is held for this id. It " +
 	"no longer be kept, or the id may be wrong, so an order may " +
 	"exist: check for it (the order id complete returned, or the " +
 	"buyer's order confirmation) before creating another session."
+
+// msgCartGone answers a session without an order whose cart the store no
+// longer serves. Django removes a guest cart that an order emptied or a
+// sign-in merged, so the buyer may have checked it out on the store's own
+// site: like msgSessionGone it never reads as "create another".
+const msgCartGone = "This session's cart no longer exists: the buyer may " +
+	"have checked it out on the store's site, so an order may exist. " +
+	"Check with the buyer, or for the store's order confirmation, before " +
+	"creating another session."
+
+// writeCartGone answers as for a session that is not held: it can be
+// neither read nor changed again.
+func writeCartGone(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, Error{
+		Type: "invalid_request", Code: "not_found", Message: msgCartGone,
+	})
+}
 
 func (h *Handler) sessionError(w http.ResponseWriter, err error) {
 	if errors.Is(err, checkout.ErrNotFound) {
@@ -1586,6 +1614,8 @@ func (h *Handler) completeError(
 		})
 	case errors.Is(err, checkout.ErrNotFound):
 		h.sessionError(w, err)
+	case errors.Is(err, checkout.ErrCartGone):
+		writeCartGone(w)
 	case errors.Is(err, checkout.ErrLocked):
 		writeInFlight(w, idemRetryAfter, msgSessionBusy)
 	case errors.Is(err, checkout.ErrSessionChanged):
@@ -1734,33 +1764,59 @@ func (h *Handler) render(
 	}
 }
 
-// storeShown stores the total a render of a stored session showed, which
-// its order is placed at: a session publishes only what is stored, so
-// one that cannot be stored is not rendered (renderBody). A session not
-// created yet is stored by its create, with the total.
-//
-// A GET holds no lock, and stores it only by taking the lock
-// (checkout.Store.StoreShown): the update or complete holding it never
-// loses its save to a read. A HEAD sends no body, so it shows nothing
-// and stores nothing (renderBody).
-func (h *Handler) storeShown(r *http.Request, s *checkout.Session) error {
-	if r.Method == http.MethodGet {
-		return h.store.StoreShown(r.Context(), acpCaller, s)
+// renderRefused answers a refused update with the session as it is stored:
+// not ready for payment, the reasons first among its messages.
+func (h *Handler) renderRefused(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
+	s *checkout.Session, why []Message,
+) {
+	payload, ok := h.renderSession(w, r, t, s)
+	if !ok {
+		return
 	}
-	err := h.store.Save(r.Context(), s)
-	if err != nil {
-		h.log.WarnContext(r.Context(), "acp: shown total not stored",
-			slog.String("session", s.ID), slog.String("error", err.Error()))
+	payload.Status = "not_ready_for_payment"
+	payload.Messages = append(slices.Clone(why), payload.Messages...)
+	if body, ok := h.encode(w, r, s, payload); ok {
+		writeBody(w, http.StatusOK, body)
 	}
-	return err
 }
 
-// renderBody encodes the session, or answers why it cannot and reports
-// false.
+// renderBody is renderSession, encoded.
 func (h *Handler) renderBody(
 	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
 	s *checkout.Session,
 ) ([]byte, bool) {
+	payload, ok := h.renderSession(w, r, t, s)
+	if !ok {
+		return nil, false
+	}
+	return h.encode(w, r, s, payload)
+}
+
+// encode encodes a rendered session, or answers that it cannot and reports
+// false.
+func (h *Handler) encode(
+	w http.ResponseWriter, r *http.Request, s *checkout.Session,
+	payload *Session,
+) ([]byte, bool) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		h.renderFailed(w, r, s, err)
+		return nil, false
+	}
+	return body, true
+}
+
+// renderSession renders the session and stores the total it shows, which
+// its order is placed at, or answers why it cannot and reports false: a
+// session publishes only what is stored. It is never stored over another
+// request that holds the lock (checkout.Store.StoreShown), whether r is a
+// GET or a request whose own lock lapsed. A session not created yet is
+// stored by its create, with the total.
+func (h *Handler) renderSession(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
+	s *checkout.Session,
+) (*Session, bool) {
 	// ACP names no language: the store's default.
 	shown := s.Shown
 	payload, err := Render(r.Context(), h.dj, t,
@@ -1773,7 +1829,8 @@ func (h *Handler) renderBody(
 		r.Method != http.MethodHead {
 		// A total that is not stored is not published: its order would
 		// be placed at the one stored before.
-		if err := h.storeShown(r, s); err != nil {
+		if err := h.store.StoreShown(
+			r.Context(), acpCaller, s); err != nil {
 			switch {
 			case errors.Is(err, checkout.ErrLocked):
 				writeInFlight(w, idemRetryAfter, msgSessionBusy)
@@ -1782,17 +1839,25 @@ func (h *Handler) renderBody(
 			case errors.Is(err, checkout.ErrNotFound):
 				h.sessionError(w, err)
 			default:
+				h.log.WarnContext(r.Context(), "acp: shown total not stored",
+					slog.String("session", s.ID),
+					slog.String("error", err.Error()))
 				writeUnavailable(w, msgRecordsUnavailable)
 			}
 			return nil, false
 		}
 	}
-	if err == nil {
-		var body []byte
-		if body, err = json.Marshal(payload); err == nil {
-			return body, true
-		}
+	if err != nil {
+		h.renderFailed(w, r, s, err)
+		return nil, false
 	}
+	return payload, true
+}
+
+// renderFailed answers a session that could not be rendered.
+func (h *Handler) renderFailed(
+	w http.ResponseWriter, r *http.Request, s *checkout.Session, err error,
+) {
 	h.log.ErrorContext(r.Context(), "acp render failed",
 		slog.String("session", s.ID), slog.String("error", err.Error()))
 	switch {
@@ -1803,8 +1868,11 @@ func (h *Handler) renderBody(
 		// the order, so it is answered as what it is, not as a session
 		// to read again until it renders.
 		h.writeCompletionPending(w, r, s)
+	case errors.Is(err, checkout.ErrCartGone):
+		// Without an order the render reads the cart, and no retry
+		// reaches it again.
+		writeCartGone(w)
 	default:
 		writeUnavailable(w, "The session cannot be rendered right now.")
 	}
-	return nil, false
 }

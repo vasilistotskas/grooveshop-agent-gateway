@@ -20,7 +20,14 @@ import (
 type CheckoutResult struct {
 	checkout *ucp.Checkout
 	failure  *ucp.ErrorResponse
+	// refusedAs is the code of the refusal the result carries, in either
+	// of the two; empty for a call that was done.
+	refusedAs string
 }
+
+// RefusedAs is the refusal's code, for the call's log line
+// (mcptool.Refusal).
+func (r CheckoutResult) RefusedAs() string { return r.refusedAs }
 
 func (r CheckoutResult) MarshalJSON() ([]byte, error) {
 	if r.failure != nil {

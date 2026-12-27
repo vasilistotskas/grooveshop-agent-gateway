@@ -231,7 +231,7 @@ func TestCreateCheckoutRefusesThePaymentBeforeTheCart(t *testing.T) {
 			h := ucpHandlers(t, dj)
 			ctx := platformCtx(t)
 
-			_, _, err := h.createCheckout(ctx, nil, CreateCheckoutIn{
+			_, out, err := h.createCheckout(ctx, nil, CreateCheckoutIn{
 				Meta: ucpMeta(t, ""),
 				Checkout: UCPCheckoutIn{
 					LineItems: []UCPLineItemReqIn{{
@@ -244,7 +244,7 @@ func TestCreateCheckoutRefusesThePaymentBeforeTheCart(t *testing.T) {
 				},
 			})
 
-			require.ErrorContains(t, err, tc.want)
+			assert.Contains(t, refusedWithout(t, out, err).Text, tc.want)
 			for _, call := range calls() {
 				assert.NotContains(t, call, "/api/v1/cart")
 			}
@@ -265,11 +265,12 @@ func TestCreateCheckoutRefusesACartIDThatIsNoUUID(t *testing.T) {
 			h := ucpHandlers(t, dj)
 			ctx := platformCtx(t)
 
-			_, _, err := h.createCheckout(ctx, nil, CreateCheckoutIn{
+			_, out, err := h.createCheckout(ctx, nil, CreateCheckoutIn{
 				Meta: ucpMeta(t, ""), CartID: id,
 			})
 
-			require.ErrorContains(t, err, "cart_id is not a cart id")
+			assert.Contains(t, refusedWithout(t, out, err).Text,
+				"cart_id is not a cart id")
 			assert.Empty(t, calls())
 		})
 	}
@@ -628,12 +629,14 @@ func TestCheckoutRefusalsCarryACode(t *testing.T) {
 
 	// Through the tools themselves, before the store is asked.
 	ctx = platformCtx(t)
-	_, _, err := h.getCheckout(ctx, nil, GetCheckoutIn{Meta: ucpMeta(t, "")})
-	assert.Equal(t, "id is required",
-		codeOf(t, err, mcptool.CodeInvalid).Hint)
-	_, _, err = h.createCheckout(ctx, nil, CreateCheckoutIn{
+	_, out, err := h.getCheckout(ctx, nil,
+		GetCheckoutIn{Meta: ucpMeta(t, "")})
+	assert.Equal(t, ucp.Message{Type: "error", Code: mcptool.CodeInvalid,
+		Severity: "unrecoverable", Text: "id is required",
+	}, refusedWithout(t, out, err))
+	_, out, err = h.createCheckout(ctx, nil, CreateCheckoutIn{
 		Meta: ucpMeta(t, "")})
-	assert.Contains(t, codeOf(t, err, mcptool.CodeInvalid).Hint,
+	assert.Contains(t, refusedWithout(t, out, err).Text,
 		"checkout.line_items is required")
 }
 
@@ -671,13 +674,13 @@ func TestUpdateCheckoutSettlesEverythingBeforeTheFirstCartWrite(
 			session:  checkout.Session{PayWayID: 7},
 			checkout: UCPCheckoutIn{LineItems: lines},
 			django:   downDjango,
-			want:     "unavailable",
+			want:     mcptool.CodeUnavailable,
 			reaches:  "GET /api/v1/pay_way",
 		},
 		"every lookup settled": {
 			checkout: UCPCheckoutIn{LineItems: lines},
 			django:   ucpDjango,
-			want:     errCheckoutChanged.Error(),
+			want:     errCheckoutChanged.Hint,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -686,7 +689,7 @@ func TestUpdateCheckoutSettlesEverythingBeforeTheFirstCartWrite(
 			ctx := platformCtx(t)
 
 			tc.session.Status = checkout.StatusReadyForComplete
-			_, _, err := h.negotiated(ctx, ucpMeta(t, ""), false,
+			_, out, err := h.negotiated(ctx, ucpMeta(t, ""), opUpdate,
 				func(tn *tenant.Tenant, neg ucp.Negotiated) (
 					*mcp.CallToolResult, CheckoutResult, error,
 				) {
@@ -694,7 +697,11 @@ func TestUpdateCheckoutSettlesEverythingBeforeTheFirstCartWrite(
 						UpdateCheckoutIn{Checkout: tc.checkout}, neg).answer()
 				})
 
-			require.ErrorContains(t, err, tc.want)
+			if tc.want == mcptool.CodeUnavailable {
+				require.ErrorContains(t, err, tc.want)
+			} else {
+				assert.Contains(t, refusedWithout(t, out, err).Text, tc.want)
+			}
 			made := calls()
 			for _, call := range made {
 				assert.NotContains(t, call, "/api/v1/cart")

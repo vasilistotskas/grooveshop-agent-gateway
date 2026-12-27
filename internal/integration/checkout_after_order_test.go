@@ -126,6 +126,28 @@ func savesKey(cmd redis.Cmder, key string) bool {
 		len(args) > 3 && args[3] == key
 }
 
+// The arguments of the script that stores a session, by their place after
+// its keys.
+const (
+	saveOver     = iota // the revision it is stored over
+	saveRevision        // its new one
+	saveSession         // the session, encoded
+)
+
+// scriptArg is a script's nth argument after its keys, nil when it has
+// none. A script names its hash and the number of its keys first.
+func scriptArg(cmd redis.Cmder, n int) any {
+	args := cmd.Args()
+	if len(args) < 3 || (cmd.Name() != "evalsha" && cmd.Name() != "eval") {
+		return nil
+	}
+	keys, _ := args[2].(int)
+	if at := 3 + keys + n; at < len(args) {
+		return args[at]
+	}
+	return nil
+}
+
 // storedMeanwhile makes another request store session id just before the
 // next save of it reaches Redis: what a request finds when it outlived
 // its lock, without a slow store to hold it there.
@@ -392,8 +414,8 @@ func TestAnUpdatePastItsLockIsNotToldToStartOver(t *testing.T) {
 			stack := startUCPGateway(t)
 			surface := surfacesByName(t, stack)[name]
 			id := surface.ready(t)
-			// The update's first cart call: reading the lines it holds.
-			held := stack.hold(t, "GET /api/v1/cart", 1)[0]
+			// The update's first cart call: setting its lines.
+			held := stack.hold(t, "PUT /api/v1/cart/item", 1)[0]
 			updated := make(chan surfaceAnswer, 1)
 			go func() { updated <- surface.updateLines(ctx, id) }()
 			await(t, held, "the update")
@@ -430,11 +452,36 @@ func TestAnUpdatePastItsLockIsNotToldToStartOver(t *testing.T) {
 		require.Equal(t, "completed", surfaces["ucp"].complete(
 			ctx, other, uuid.NewString(), nil))
 
-		assert.Equal(t, "400 not_found",
-			surfaces["acp"].updateLines(ctx, ids["acp"]).refusal)
+		acpGone := surfaces["acp"].updateLines(ctx, ids["acp"])
+		assert.Equal(t, "404 not_found", acpGone.refusal)
+		assert.Contains(t, string(acpGone.errorBody), "an order may exist")
+		// A complete says the same, and sends no order.
+		orders := stack.faults.orderCreates.Load()
+		acpGone = surfaces["acp"].answer(ctx, ids["acp"], uuid.NewString(), nil)
+		assert.Equal(t, "404 not_found", acpGone.refusal)
+		assert.Contains(t, string(acpGone.errorBody), "an order may exist")
+		done := ucpRefusal(t, surfaces["ucp"].answer(
+			ctx, ids["ucp"], uuid.NewString(), nil).refusal)
+		assert.Equal(t, "not_found", done.Code)
+		assert.Equal(t, "unrecoverable", done.Severity)
+		assert.Contains(t, done.Text, "the checkout's cart no longer exists")
+		assert.Equal(t, orders, stack.faults.orderCreates.Load())
+
+		// So does one that sends an unanswered order again, which the store
+		// has none of: it is not admitted a second time.
+		for name, id := range ids {
+			stack.become(t, id, func(s *checkout.Session) {
+				s.Status, s.Unconfirmed = checkout.StatusCompleteInProgress, true
+			})
+			resumed := surfaces[name].answer(ctx, id, uuid.NewString(), nil)
+			assert.Contains(t, resumed.refusal, "not_found", name)
+			assert.Contains(t, resumed.refusal+string(resumed.errorBody),
+				"an order may exist", name)
+		}
+		assert.Equal(t, orders+2, stack.faults.orderCreates.Load())
+
 		gone := surfaces["ucp"].updateLines(ctx, ids["ucp"]).refusal
 		assert.Contains(t, gone, "the checkout's cart no longer exists")
-		assert.Contains(t, gone, "The checkout was not updated")
 	})
 }
 

@@ -35,6 +35,8 @@ func cartCalls(ctx context.Context, c *Client) map[string]error {
 	_, errs["AddCartItem"] = c.AddCartItem(ctx, host, "el", named, 1, 1, nil)
 	_, errs["UpdateCartItem"] = c.UpdateCartItem(ctx, host, "el", named, 410, 2)
 	errs["RemoveCartItem"] = c.RemoveCartItem(ctx, host, "el", named, 410)
+	errs["ReplaceCartLines"] = c.ReplaceCartLines(ctx, host, "el", named,
+		[]CartLine{{Product: 1, Quantity: 1}}, nil)
 	_, errs["ApplyCoupon"] = c.ApplyCoupon(ctx, host, "el", named, "SAVE10")
 	_, errs["RemoveCoupon"] = c.RemoveCoupon(ctx, host, "el", named)
 	return errs
@@ -52,6 +54,8 @@ func cartFixtureServer(
 			case r.Method == http.MethodDelete &&
 				strings.HasPrefix(r.URL.Path, "/api/v1/cart/item/"):
 				w.WriteHeader(http.StatusNoContent)
+			case r.Method+" "+r.URL.Path == "PUT /api/v1/cart/item":
+				_, _ = w.Write(fixture(t, "cart_empty.json"))
 			case strings.HasPrefix(r.URL.Path, "/api/v1/cart/item"):
 				_, _ = w.Write(fixture(t, "cart_item_created.json"))
 			default:
@@ -79,7 +83,7 @@ func TestCartCallsSendTheTokenInsteadOfTheCartID(t *testing.T) {
 	for name, err := range cartCalls(ctx, newTestClient(t, srv.URL)) {
 		require.NoError(t, err, name)
 	}
-	assert.Equal(t, int32(6), calls.Load())
+	assert.Equal(t, int32(7), calls.Load())
 	assert.False(t, tok.Refused())
 }
 

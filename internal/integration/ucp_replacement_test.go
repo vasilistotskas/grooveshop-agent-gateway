@@ -142,6 +142,8 @@ func TestDiscountsWithoutTheExtensionAreIgnored(t *testing.T) {
 		assert.NotContains(t, out, "discounts", "%v", codes)
 		assert.NotContains(t, out["ucp"].(map[string]any)["capabilities"],
 			"dev.ucp.shopping.discount")
+		// The update's lines, and no code.
+		writes++
 		assert.Equal(t, writes, stack.faults.cartWrites.Load(), "%v", codes)
 		assert.Equal(t, []string{"SAVE10"},
 			stack.storedSession(t, id).DiscountCodes, "%v", codes)

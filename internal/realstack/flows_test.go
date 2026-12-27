@@ -87,6 +87,18 @@ func errorText(t *testing.T, res *mcp.CallToolResult) string {
 	return res.Content[0].(*mcp.TextContent).Text
 }
 
+// ucpRefusal is why a UCP tool refused a call: the first message of its
+// result, as sent. A refusal is a result there, never a tool error.
+func ucpRefusal(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	messages, _ := structured(t, res)["messages"].([]any)
+	require.NotEmpty(t, messages, "the call was not refused")
+	require.Equal(t, "error", messages[0].(map[string]any)["type"])
+	raw, err := json.Marshal(messages[0])
+	require.NoError(t, err)
+	return string(raw)
+}
+
 func structured(t *testing.T, res *mcp.CallToolResult) map[string]any {
 	t.Helper()
 	if res.IsError {
@@ -378,7 +390,7 @@ func TestUCPReadFailureNamesThePlacedOrder(t *testing.T) {
 			context.WithoutCancel(t.Context())))
 	})
 
-	text := errorText(t, call(t, s, "get_checkout", map[string]any{
+	text := ucpRefusal(t, call(t, s, "get_checkout", map[string]any{
 		"meta": meta(""), "id": checkoutID,
 	}))
 	assert.Contains(t, text, "order "+orderID+" is placed")

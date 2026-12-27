@@ -531,11 +531,15 @@ func TestBuildCheckoutMatchesCheckoutSchema(t *testing.T) {
 				CapabilitiesIncompatible("https://shop.example.test/cart"))))
 		})
 
-	t.Run("a checkout not found is a valid error_response",
+	t.Run("a refusal without a checkout is a valid error_response",
 		func(t *testing.T) {
 			errSchema := compileUCP(t, "common/types/error_response.json")
 			require.NoError(t, errSchema.Validate(roundTrip(t,
-				CheckoutNotFound(checkoutCaps, "no checkout"))))
+				Refused(checkoutCaps, []Message{{
+					Type: "error", Code: "item_unavailable",
+					Path: "$.line_items", Severity: "unrecoverable",
+					Text: "Product 7 is not sold.",
+				}}))))
 		})
 
 	t.Run("coupon cart emits a negative discount totals line",

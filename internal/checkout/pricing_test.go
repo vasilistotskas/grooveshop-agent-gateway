@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -466,4 +467,31 @@ func TestComputePricingRefusedData(t *testing.T) {
 			readySession())
 		require.Error(t, err, "never shown under the store's currency")
 	})
+}
+
+// A quote Django refuses because it no longer serves the cart is the
+// cart's own sentinel, which a surface answers by; an outage is not.
+func TestComputePricingNamesAGoneCart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		gone   bool
+	}{
+		"cart_not_found": {http.StatusNotFound,
+			`{"detail":"Cart not found","code":"cart_not_found"}`, true},
+		"refused": {http.StatusForbidden, `{"detail":"No."}`, true},
+		"outage":  {http.StatusBadGateway, `{"detail":"down"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mux, _ := quoteMux(t, func(django.QuoteRequest) (int, string) {
+				return tc.status, tc.body
+			})
+
+			_, err := ComputePricing(t.Context(), serveDjango(t, mux),
+				pricingTenant(), readySession())
+
+			require.Error(t, err)
+			assert.Equal(t, tc.gone, errors.Is(err, ErrCartGone))
+		})
+	}
 }

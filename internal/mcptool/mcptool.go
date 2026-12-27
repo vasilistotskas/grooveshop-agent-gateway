@@ -196,6 +196,12 @@ var errPanicked = &ToolError{Code: CodeUnavailable,
 	Hint: "the tool failed unexpectedly; retry once, then try again " +
 		"later"}
 
+// Refusal is a tool result that can carry a refusal in itself, where a
+// protocol answers one with a result and not with a tool error (UCP's
+// checkout tools). RefusedAs is the refusal's code, empty for a call that
+// was done: Add records it as a ToolError's code is recorded.
+type Refusal interface{ RefusedAs() string }
+
 // Recorder is where a server records its tool calls: Server is one of
 // the Server values, Metrics the registry gateway_tool_calls_total is
 // counted on (nil counts nothing).
@@ -207,8 +213,8 @@ type Recorder struct {
 
 // Add registers a tool on srv. Each call that reaches the handler logs
 // one info line, "tool call", with KeyServer (server), the tool, the
-// outcome (OutcomeOK, the ToolError's code, OutcomeError or
-// OutcomePanic) and duration_ms; the logger's context handler adds the
+// outcome (OutcomeOK, the ToolError's or the Refusal's code, OutcomeError
+// or OutcomePanic) and duration_ms; the logger's context handler adds the
 // request id and the store. The arguments and the result are never
 // logged: they carry customer data. The call is also counted on
 // gateway_tool_calls_total by server, tool and outcome, a store's own
@@ -267,6 +273,10 @@ func Add[In, Out any](
 				if len(te.Problems) > 0 {
 					attrs = append(attrs, problemsAttr(te.Problems))
 				}
+			}
+		default:
+			if r, ok := any(out).(Refusal); ok && r.RefusedAs() != "" {
+				outcome = r.RefusedAs()
 			}
 		}
 		rec.Log.LogAttrs(ctx, slog.LevelInfo, "tool call", append([]slog.Attr{

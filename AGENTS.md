@@ -154,8 +154,10 @@ one for an area before changing it, and always from elsewhere.
 - **A tool's failure is a `CallToolResult{IsError: true}` with actionable
   text**, a `mcptool.ToolError` rendered as JSON; never a
   `*jsonrpc.Error` for a business condition (UCP discovery is the one
-  exception). The codes, the cart and checkout refusals and each
-  server's `upstreamErr`: `.claude/rules/mcp-tools.md`.
+  exception). The UCP checkout tools answer a refusal with a result, as
+  their spec has it (`.claude/rules/ucp.md`, "A refusal is a result").
+  The codes, the cart and checkout refusals and each server's
+  `upstreamErr`: `.claude/rules/mcp-tools.md`.
 - **ACP errors are the spec's**, every one checked against the vendored
   `Error` schema, those answered before the handler included:
   `.claude/rules/acp.md`.

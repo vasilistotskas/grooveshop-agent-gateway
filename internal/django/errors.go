@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
@@ -132,6 +133,61 @@ func (e *CouponRejectedError) Error() string {
 }
 
 func (e *CouponRejectedError) Unwrap() error { return ErrValidation }
+
+// CartLineLimitError refuses a cart more different products than the store
+// lets one hold: Limit is how many, Detail the store's own sentence. The
+// cart is as it was. It unwraps to ErrValidation.
+type CartLineLimitError struct {
+	Limit  int
+	Detail string
+}
+
+func (e *CartLineLimitError) Error() string {
+	return fmt.Sprintf("django: a cart holds at most %d products: %s",
+		e.Limit, e.Detail)
+}
+
+func (e *CartLineLimitError) Unwrap() error { return ErrValidation }
+
+// RefusedLine is a line of a cart's list the store refused: Code says why
+// (CodeInsufficientStock and the codes beside it), Detail says it in the
+// store's words, in the request's language.
+type RefusedLine struct {
+	CartLine
+
+	Code   string
+	Detail string
+}
+
+// CartLinesRefusedError refuses the whole list ReplaceCartLines sent, and
+// names every line that was refused, in the list's order. The cart is as
+// it was. It unwraps to ErrValidation.
+type CartLinesRefusedError struct {
+	Lines []RefusedLine
+}
+
+func (e *CartLinesRefusedError) Error() string {
+	lines := make([]string, 0, len(e.Lines))
+	for _, l := range e.Lines {
+		lines = append(lines, fmt.Sprintf("product %d (%s): %s",
+			l.Product, l.Code, l.Detail))
+	}
+	return "django: cart lines refused: " + strings.Join(lines, "; ")
+}
+
+func (e *CartLinesRefusedError) Unwrap() error { return ErrValidation }
+
+// CartGone reports whether err says that Django no longer serves the cart a
+// call on a cart named: it served another (ErrCartUnreachable), answered
+// cart_not_found, or refused it (403). An outage is none of these. On a
+// call that is not a cart's a 403 means something else.
+func CartGone(err error) bool {
+	apiErr, _ := errors.AsType[*APIError](err)
+	return errors.Is(err, ErrCartUnreachable) ||
+		errors.Is(err, ErrForbidden) ||
+		(apiErr != nil && errors.Is(err, ErrNotFound) &&
+			apiErr.Code == CodeCartNotFound)
+}
 
 func (e *APIError) Unwrap() error {
 	switch {

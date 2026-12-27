@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/media"
@@ -102,7 +103,7 @@ const featureOff = "the store does not offer this right now; tell the " +
 // shopperCartUnreachable in the chat, which serves no create_cart, and
 // mcpCartGone on /mcp. Any other 404 is a feature gate's (featureOff).
 func (h *handlers) cartGoneErr(err error) error {
-	gone := isCartGone(err)
+	gone := django.CartGone(err)
 	switch {
 	case gone && h.surface == chatSurface:
 		return shopperCartErr()
@@ -110,17 +111,6 @@ func (h *handlers) cartGoneErr(err error) error {
 		return upstreamErr(err, mcpCartGone)
 	}
 	return upstreamErr(err, featureOff)
-}
-
-// isCartGone reports whether Django answered a call on a cart with a cart
-// it no longer serves for that id: it served another (ErrCartUnreachable),
-// answered cart_not_found, or refused it (403). An outage is none of these.
-func isCartGone(err error) bool {
-	apiErr, _ := errors.AsType[*django.APIError](err)
-	return errors.Is(err, django.ErrCartUnreachable) ||
-		errors.Is(err, django.ErrForbidden) ||
-		(apiErr != nil && errors.Is(err, django.ErrNotFound) &&
-			apiErr.Code == django.CodeCartNotFound)
 }
 
 // shopperCartErr is the chat's answer for the shopper's cart the store
@@ -144,6 +134,15 @@ func upstreamErr(err error, notFound string) error {
 			e.Detail = apiErr.Detail
 		}
 		return e
+	}
+	if limit, ok := errors.AsType[*django.CartLineLimitError](err); ok {
+		return &mcptool.ToolError{Code: django.CodeCartLineLimit,
+			Detail: limit.Detail, Hint: checkout.CartLineLimitRemedy(limit)}
+	}
+	if errors.As(err, new(*django.CartLinesRefusedError)) {
+		// One refusal a line, each with a place in the checkout: refusalOf
+		// says them.
+		return err
 	}
 	switch {
 	// Checked first: it is ErrCartUnreachable too, whose not-found

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -15,14 +16,38 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
 
-// toolError decodes a UCP tool's refusal as the gateway's ToolError, the
-// shape every failure an agent acts on by its kind takes.
-func toolError(t *testing.T, refusal string) mcptool.ToolError {
+// ucpRefusal is what a UCP tool says of a refused call: the one message of
+// the spec's error response, or the message a refused update or cancel
+// puts first in the checkout it answers (carriedRefusal).
+func ucpRefusal(t *testing.T, refusal string) ucp.Message {
 	t.Helper()
-	var te mcptool.ToolError
-	require.NoError(t, json.Unmarshal([]byte(refusal), &te),
-		"not a ToolError: %s", refusal)
-	return te
+	var said struct {
+		ucp.Message
+		Messages []ucp.Message `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(refusal), &said),
+		"no UCP refusal: %s", refusal)
+	if said.Messages == nil {
+		require.NotEmpty(t, said.Code, "no UCP refusal: %s", refusal)
+		return said.Message
+	}
+	require.Len(t, said.Messages, 1, "%s", refusal)
+	return said.Messages[0]
+}
+
+// refusedCall is ucpRefusal of a tool's result.
+func refusedCall(t *testing.T, res *mcp.CallToolResult) ucp.Message {
+	t.Helper()
+	require.False(t, res.IsError, "a refusal is a result: %v", res.Content)
+	var out struct {
+		Messages []ucp.Message `json:"messages"`
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.NotEmpty(t, out.Messages, "%s", raw)
+	require.Equal(t, "error", out.Messages[0].Type, "%s", raw)
+	return out.Messages[0]
 }
 
 // A checkout id no session is stored for, and a checkout another request
@@ -70,9 +95,9 @@ func TestUCPCheckoutAnswersCarryACode(t *testing.T) {
 			"complete": surface.answer(ctx, id, uuid.NewString(), nil),
 			"cancel":   surface.abandon(ctx, id),
 		} {
-			te := toolError(t, answer.refusal)
-			assert.Equal(t, mcptool.CodeConflict, te.Code, what)
-			assert.Contains(t, te.Hint, "this call did nothing", what)
+			m := ucpRefusal(t, answer.refusal)
+			assert.Equal(t, mcptool.CodeConflict, m.Code, what)
+			assert.Contains(t, m.Text, "this call did nothing", what)
 		}
 		assert.Equal(t, before, stack.storedBytes(t, id))
 		// A read takes no lock.
@@ -83,11 +108,11 @@ func TestUCPCheckoutAnswersCarryACode(t *testing.T) {
 		id := surface.ready(t)
 		stack.faults.stockShort.Store(true)
 		t.Cleanup(func() { stack.faults.stockShort.Store(false) })
-		te := toolError(t,
+		m := ucpRefusal(t,
 			surface.answer(ctx, id, uuid.NewString(), nil).refusal)
-		assert.Equal(t, mcptool.CodeOutOfStock, te.Code)
-		assert.Contains(t, te.Hint, "not enough stock")
-		assert.Contains(t, te.Hint, "Ζυμαρικά")
+		assert.Equal(t, mcptool.CodeOutOfStock, m.Code)
+		assert.Contains(t, m.Text, "not enough stock")
+		assert.Contains(t, m.Text, "Ζυμαρικά")
 	})
 
 	t.Run("a checkout that placed its order", func(t *testing.T) {
@@ -98,9 +123,9 @@ func TestUCPCheckoutAnswersCarryACode(t *testing.T) {
 			"update": surface.update(ctx, id),
 			"cancel": surface.abandon(ctx, id),
 		} {
-			te := toolError(t, answer.refusal)
-			assert.Equal(t, mcptool.CodeCheckoutClosed, te.Code, what)
-			assert.Contains(t, te.Hint, "already placed order", what)
+			m := ucpRefusal(t, answer.refusal)
+			assert.Equal(t, mcptool.CodeCheckoutClosed, m.Code, what)
+			assert.Contains(t, m.Text, "already placed order", what)
 		}
 	})
 
@@ -111,9 +136,9 @@ func TestUCPCheckoutAnswersCarryACode(t *testing.T) {
 			"update":   surface.update(ctx, id),
 			"complete": surface.answer(ctx, id, uuid.NewString(), nil),
 		} {
-			te := toolError(t, answer.refusal)
-			assert.Equal(t, mcptool.CodeCheckoutClosed, te.Code, what)
-			assert.Contains(t, te.Hint, "is canceled and cannot be", what)
+			m := ucpRefusal(t, answer.refusal)
+			assert.Equal(t, mcptool.CodeCheckoutClosed, m.Code, what)
+			assert.Contains(t, m.Text, "is canceled and cannot be", what)
 		}
 	})
 }

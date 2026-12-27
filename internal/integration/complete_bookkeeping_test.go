@@ -79,8 +79,10 @@ type completionSurface struct {
 type surfaceAnswer struct {
 	// status is the checkout status it rendered, "" when it refused.
 	status string
-	// refusal is why it refused: ACP's "<http status> <code>", UCP's
-	// error text, or its error response as sent.
+	// refusal is why it refused: ACP's "<http status> <code>"; UCP's
+	// error response as sent, its tool error's text, or, in a checkout
+	// it answered a refused call with, that checkout's refusal
+	// (carriedRefusal).
 	refusal string
 	// retryAfter is ACP's Retry-After header.
 	retryAfter string
@@ -179,7 +181,33 @@ func mcpAnswer(
 			a.text = text.Text
 		}
 	}
+	if refusal := carriedRefusal(out, a.text); refusal != "" {
+		return surfaceAnswer{refusal: refusal, products: a.products,
+			text: a.text}
+	}
 	return a
+}
+
+// carriedRefusal is the refusal a UCP checkout answers a refused update or
+// cancel with: its first message, as sent, which the answer's text says
+// too. Empty for a checkout that carries none: the text beside one that
+// was rendered for its own sake is a sentence about the checkout.
+func carriedRefusal(out map[string]any, text string) string {
+	messages, _ := out["messages"].([]any)
+	if len(messages) == 0 {
+		return ""
+	}
+	first, _ := messages[0].(map[string]any)
+	said, _ := first["content"].(string)
+	if first["type"] != "error" || said == "" ||
+		!strings.HasSuffix(text, said) || strings.HasPrefix(text, "Checkout ") {
+		return ""
+	}
+	raw, err := json.Marshal(first)
+	if err != nil {
+		return err.Error()
+	}
+	return string(raw)
 }
 
 // rendered is the answer of a call that rendered the checkout.

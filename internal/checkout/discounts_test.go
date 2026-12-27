@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -183,6 +184,22 @@ func TestApplyDiscountCodes(t *testing.T) {
 			assert.Equal(t, "discount_code_expired",
 				s.RejectedDiscounts[0].Reason)
 			assert.Equal(t, "EXTRA", s.RejectedDiscounts[1].Code)
+		})
+
+	t.Run("a code no coupon can have is one that does not exist",
+		func(t *testing.T) {
+			up := &couponUpstream{applyStatus: http.StatusBadRequest,
+				applyBody: `{"code": ["Too long."], "fields": {"code": ` +
+					`[{"message": "Too long.", "code": "max_length"}]}}`}
+			dj := up.client(t)
+			s := NewSession("public", tn.Domain, "acp", sessionCartID)
+			long := strings.Repeat("X", 41)
+
+			require.NoError(t, ApplyDiscountCodes(t.Context(), dj, tn, s,
+				[]string{long}))
+			assert.Equal(t, []DiscountRejection{{Code: long,
+				Reason: DiscountCodeInvalid, Message: "Too long.",
+			}}, s.RejectedDiscounts)
 		})
 
 	t.Run("upstream failure surfaces as an error", func(t *testing.T) {

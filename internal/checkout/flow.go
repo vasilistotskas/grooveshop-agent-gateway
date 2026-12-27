@@ -26,6 +26,14 @@ var ErrChoiceRefused = fmt.Errorf(
 var ErrTotalNotShown = fmt.Errorf(
 	"%w: it has shown no total yet", ErrNotReady)
 
+// ErrCartGone marks a session whose cart Django no longer serves: an order
+// emptied it or a sign-in merged it, so the shopper may have checked it out
+// on the store's own site. This checkout placed no order, and another may
+// exist. Only a call on the cart says so (ComputePricing's quote, the order
+// call): a render reads other things too, and what refuses one of those is
+// not the cart.
+var ErrCartGone = errors.New("checkout: the session's cart is gone")
+
 // ErrPaymentMethodUnsupported marks a pay way the agentic surface cannot
 // finish: any online pay way other than Viva hosted authorization (Stripe
 // included), or one whose settlement is unknown.
@@ -575,6 +583,13 @@ func (f *Flow) place(
 			s.DestinationRefused = &Refusal{
 				Code: refused.Code, Detail: refused.Message}
 			s.Recompute()
+		}
+		// The cart went after the session was admitted, or while its order
+		// went unanswered (Resume admits nothing). By its code alone: a 403
+		// here is not the cart's (django.CartGone).
+		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
+			apiErr.Code == django.CodeCartNotFound {
+			err = fmt.Errorf("%w: %w", ErrCartGone, err)
 		}
 		return NothingPlaced, err
 	}

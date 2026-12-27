@@ -127,8 +127,28 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     of one product are one cart line of their sum
     (`checkout.MergeLines`, which refuses a quantity below 1 or a sum
     past UCP's maximum as `checkout.ErrInvalidQuantity`: 400 `invalid`
-    at `$.line_items` on ACP). A line sync that fails partway still
-    leaves what it wrote.
+    at `$.line_items` on ACP). The lines are set in
+    one call, whole or not at all (`.claude/rules/checkout.md`).
+  - **What the store refuses of a create is the spec's `Error`; of an
+    update, the session** (`internal/acp/refusal.go`). The schema has
+    `MessageError`, "not Error", used "when you can return a valid
+    CheckoutSession and the problem is conversational". So a refused
+    update answers 200 with the session as it is stored,
+    `not_ready_for_payment`, the reasons first among its messages, each
+    `recoverable` (`refusedBy`, `Handler.renderRefused`); its key keeps
+    that answer, and the last message says so. A refused line is named
+    with its reason: `out_of_stock`, `not_found`, `quantity_exceeded` or
+    `invalid`, and a list longer than a cart may be `maximum_exceeded`,
+    because a `MessageError`'s codes are a closed list. On a create the
+    same lines are one 400 at `$.line_items` that names each, under their
+    code when they share one, else `invalid`, and the full cart is
+    `cart_line_limit`. An item id that is no product's is `not_found`,
+    before the store is asked. An outage and a throttle stay an `Error` on
+    both. A session whose cart Django no longer serves is 404 `not_found`,
+    as one that is not held: it says that an order may exist
+    (`msgCartGone`). A discount code the store refuses, one longer than any
+    code included, never fails an update: the session lists it
+    (`discounts.rejected`, `checkout.ApplyDiscountCodes`).
   - A create is rendered before it is saved: a create that failed (a
     5xx) leaves no session and no record, and one refused (a 4xx)
     leaves no session and its refusal as the key's answer. A

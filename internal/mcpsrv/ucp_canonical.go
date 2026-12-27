@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
@@ -413,8 +412,8 @@ func (c *UCPCheckoutIn) lines() ([]checkout.Line, error) {
 	}
 	out := make([]checkout.Line, 0, len(c.LineItems))
 	for i, li := range c.LineItems {
-		id, err := strconv.ParseInt(li.Item.ID, 10, 64)
-		if err != nil {
+		id, ok := checkout.ProductID(li.Item.ID)
+		if !ok {
 			return nil, invalidInput(
 				"checkout.line_items[%d].item.id %q is not a product id",
 				i, li.Item.ID)

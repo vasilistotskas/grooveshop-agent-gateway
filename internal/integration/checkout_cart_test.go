@@ -542,6 +542,9 @@ func (p platform) create(
 	if !ok {
 		return createAnswer{refusal: "no structured checkout: " + text}
 	}
+	if envelope, _ := out["ucp"].(map[string]any); envelope["status"] == "error" {
+		return createAnswer{refusal: text}
+	}
 	id, _ := out["id"].(string)
 	return createAnswer{id: id, text: text}
 }
@@ -759,8 +762,7 @@ func TestCreateCheckoutOnACartInACheckout(t *testing.T) {
 				"meta": p.meta(uuid.NewString()), "id": old,
 				"checkout": map[string]any{"payment": codPayment()},
 			})
-			require.True(t, res.IsError)
-			assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+			assert.Contains(t, refusedCall(t, res).Text,
 				"is canceled and cannot be completed")
 			assert.Equal(t, orders, stack.faults.orderCreates.Load())
 		})
@@ -1121,8 +1123,7 @@ func TestACreateTheStoreDidNotAnswerLeavesNoCheckout(t *testing.T) {
 	var armed atomic.Bool
 	stack.rdb.AddHook(redisReply(func(cmd redis.Cmder) error {
 		args := cmd.Args()
-		if (cmd.Name() != "evalsha" && cmd.Name() != "eval") ||
-			len(args) < 6 || args[5] != "" {
+		if scriptArg(cmd, saveOver) != "" {
 			return nil
 		}
 		record, ok := args[4].(string)
@@ -1368,9 +1369,9 @@ func TestACreateWritesItsCartOnlyOnceItHoldsIt(t *testing.T) {
 			stored := stack.storedBytes(t, holder)
 			sessions := stack.sessionCount(t)
 			writes := stack.faults.cartWrites.Load()
-			release, err := store.Lock(ctx, "demostore", holder)
+			lock, err := store.Lock(ctx, "demostore", holder)
 			require.NoError(t, err)
-			defer release()
+			defer lock.Release()
 
 			a := p.create(ctx, cart, codes)
 

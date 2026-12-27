@@ -107,6 +107,13 @@ func readLegal(
 		case errors.Is(err, django.ErrNotFound):
 			texts = append(texts, ShownText{Slug: slug})
 			continue
+		case errors.Is(err, django.ErrForbidden),
+			errors.Is(err, django.ErrUnauthorized):
+			// The page is public, so this is the store's fault and not the
+			// caller's: its kind goes no further, or a surface would answer
+			// it as something the caller may not see.
+			return nil, fmt.Errorf("checkout: legal page %s is refused: %s",
+				slug, err.Error())
 		case err != nil:
 			return nil, fmt.Errorf("checkout: legal page %s: %w", slug, err)
 		case page.ContentHashes == nil:

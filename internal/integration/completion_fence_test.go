@@ -144,7 +144,7 @@ func assertLostUpdate(t *testing.T, surface string, a surfaceAnswer) {
 	assertLost(t, surface, a)
 	if surface == "ucp" {
 		assert.Contains(t, a.refusal, "The checkout was not updated")
-		assert.Contains(t, a.refusal, "may already be in the cart")
+		assert.Contains(t, a.refusal, "its cart may already hold the line items")
 	}
 }
 

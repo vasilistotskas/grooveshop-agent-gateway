@@ -40,10 +40,9 @@ func (stack ucpStack) beforeScriptOn(t *testing.T, key string, act func()) {
 	t.Cleanup(func() { armed.Store(false) })
 }
 
-// An update's cart LINE write after another complete's order: the line
-// went with the cart (Django answers a change 404), or the order took
-// the stock (400). Neither says the cart is unreachable, and each used
-// to be answered as the cart's refusal, "start a new one" included.
+// An update's lines written after another complete's order: the cart went
+// with it (Django sets the lines of a new one), or the order took the stock
+// (400). The answer is the other call's order, never the cart's refusal.
 func TestAnUpdateWhoseLineWriteMeetsAnotherCompletesOrder(t *testing.T) {
 	cases := []struct {
 		name string
@@ -54,7 +53,7 @@ func TestAnUpdateWhoseLineWriteMeetsAnotherCompletesOrder(t *testing.T) {
 		// does once that order exists.
 		refuse func(*checkoutFaults)
 	}{
-		{"the line went with the order", false,
+		{"the cart went with the order", false,
 			func(f *checkoutFaults) { f.cartDeletedOnOrder.Store(true) }},
 		{"the order took the stock", true,
 			func(f *checkoutFaults) { f.lineShort.Store(true) }},
@@ -71,8 +70,8 @@ func TestAnUpdateWhoseLineWriteMeetsAnotherCompletesOrder(t *testing.T) {
 					status = surfaces[name].keepingStatus
 				}
 				id := ready(t)
-				// The update has read the cart and changes its line.
-				held := stack.hold(t, "PUT /api/v1/cart/item/410", 1)[0]
+				// The update sets the cart's lines.
+				held := stack.hold(t, "PUT /api/v1/cart/item", 1)[0]
 				updated := make(chan surfaceAnswer, 1)
 				go func() { updated <- surfaces[name].updateLines(ctx, id) }()
 				await(t, held, "the update's line write")
@@ -369,10 +368,10 @@ func TestAnOrderItsSessionNeverSavedIsStillKnown(t *testing.T) {
 			require.Equal(t, "500 order_placed", first.refusal)
 			require.Contains(t, string(first.errorBody), fixtureOrderUUID)
 		} else {
-			te := toolError(t, first.refusal)
-			require.Equal(t, mcptool.CodeOrderPlaced, te.Code)
-			require.Contains(t, te.Hint, "the order was placed")
-			require.Contains(t, te.Hint, fixtureOrderUUID)
+			m := ucpRefusal(t, first.refusal)
+			require.Equal(t, mcptool.CodeOrderPlaced, m.Code)
+			require.Contains(t, m.Text, "the order was placed")
+			require.Contains(t, m.Text, fixtureOrderUUID)
 		}
 		stored := stack.storedSession(t, id)
 		require.Equal(t, checkout.StatusCompleteInProgress, stored.Status)
@@ -395,10 +394,10 @@ func TestAnOrderItsSessionNeverSavedIsStillKnown(t *testing.T) {
 			"complete": surfaces["ucp"].answer(ctx, id, uuid.NewString(), nil),
 			"cancel":   surfaces["ucp"].abandon(ctx, id),
 		} {
-			te := toolError(t, answer.refusal)
-			assert.Equal(t, mcptool.CodeOrderPlaced, te.Code, what)
-			assert.Contains(t, te.Hint, "the order was placed", what)
-			assert.Contains(t, te.Hint, fixtureOrderUUID, what)
+			m := ucpRefusal(t, answer.refusal)
+			assert.Equal(t, mcptool.CodeOrderPlaced, m.Code, what)
+			assert.Contains(t, m.Text, "the order was placed", what)
+			assert.Contains(t, m.Text, fixtureOrderUUID, what)
 		}
 		// A read that renders says it too.
 		read := surfaces["ucp"].read(ctx, id)

@@ -338,6 +338,8 @@ func TestCompleteErrorMapsEverySentinel(t *testing.T) {
 	want := map[string]answer{
 		"checkout.ErrNotFound": {
 			checkout.ErrNotFound, http.StatusNotFound, "not_found"},
+		"checkout.ErrCartGone": {
+			checkout.ErrCartGone, http.StatusNotFound, "not_found"},
 		"checkout.ErrLocked": {
 			checkout.ErrLocked, http.StatusConflict, "idempotency_in_flight"},
 		"checkout.ErrUnavailable": {

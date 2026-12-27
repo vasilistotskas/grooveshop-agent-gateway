@@ -551,6 +551,17 @@
         ],
         "type": "object"
       },
+      "Cart": {
+        "properties": {
+          "uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid"
+        ],
+        "type": "object"
+      },
       "CartDetail": {
         "properties": {
           "appliedCoupons": {
@@ -1106,6 +1117,39 @@
         },
         "required": [
           "quantity"
+        ],
+        "type": "object"
+      },
+      "CartListLineRequest": {
+        "properties": {
+          "product": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "CartListRequest": {
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/OrderAttributionInputRequest"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CartListLineRequest"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -5780,6 +5824,31 @@
           }
         },
         "summary": "django.Client.AddCartItem"
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CartListRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cart"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "django.Client.ReplaceCartLines"
       }
     },
     "/api/v1/cart/item/{id}": {

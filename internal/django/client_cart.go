@@ -1,10 +1,15 @@
 package django
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -83,6 +88,23 @@ type cartItemCreate struct {
 	Attribution *Attribution `json:"attribution,omitempty"`
 }
 
+// CartLine is one line of the list a cart is to hold.
+type CartLine struct {
+	Product  int64 `json:"product" contract:"format=int64"`
+	Quantity int   `json:"quantity"`
+}
+
+type cartList struct {
+	Items       []CartLine   `json:"items"`
+	Attribution *Attribution `json:"attribution,omitempty"`
+}
+
+// cartServed is what a call that sets a cart reads of its answer: which
+// cart Django set.
+type cartServed struct {
+	UUID string `json:"uuid"`
+}
+
 type cartItemUpdate struct {
 	Quantity int `json:"quantity"`
 }
@@ -123,6 +145,7 @@ func (c *Client) GetCart(
 // AddCartItem adds a product (or increments its line) on the cart.
 // Django records attribution as the cart's source on the add that takes
 // it from no lines to some, and ignores it on later adds; nil sends none.
+// A product the full cart has no room for is a *CartLineLimitError.
 func (c *Client) AddCartItem(
 	ctx context.Context, host, lang, cartID string, productID int64, qty int,
 	attribution *Attribution,
@@ -144,12 +167,107 @@ func (c *Client) AddCartItem(
 		out:      &out,
 	})
 	if err != nil {
-		return nil, cartRefusal(ctx, err)
+		return nil, cartLineLimit(cartRefusal(ctx, err))
 	}
 	if err := servedNamed(named, out.CartID); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ReplaceCartLines makes lines the whole list of the cart, or changes
+// nothing: a product the cart holds that is not in lines goes, and one in
+// both keeps its line and gets the quantity of lines. A refusal is a
+// *CartLinesRefusedError naming every refused line, or a
+// *CartLineLimitError for a list longer than a cart may be. Django records
+// attribution as the cart's source when the list fills an empty cart, and
+// ignores it on a cart that holds lines.
+//
+// ErrNotFound does not say the list was not written: a sign-in or a
+// payment can take the cart between the write and its answer.
+func (c *Client) ReplaceCartLines(
+	ctx context.Context, host, lang, cartID string, lines []CartLine,
+	attribution *Attribution,
+) error {
+	headers, named, err := c.cartTarget(ctx, cartID)
+	if err != nil {
+		return err
+	}
+	var out cartServed
+	err = c.send(ctx, http.MethodPut, request{
+		path:     "/cart/item",
+		host:     host,
+		language: lang,
+		headers:  headers,
+		body:     cartList{Items: lines, Attribution: attribution},
+		out:      &out,
+	})
+	if err != nil {
+		return cartLinesRefused(
+			cartLineLimit(cartRefusal(ctx, err)), lines)
+	}
+	return servedNamed(named, out.UUID)
+}
+
+// cartLineLimit reads Django's cart_line_limit into a *CartLineLimitError,
+// and gives any other error back. One without its limit is not the answer
+// Django documents, so it is a decode error, as any such body is.
+func cartLineLimit(err error) error {
+	apiErr, ok := errors.AsType[*APIError](err)
+	if !ok || apiErr.Code != CodeCartLineLimit {
+		return err
+	}
+	var body struct {
+		Limit int `json:"limit"`
+	}
+	if err := json.Unmarshal(apiErr.Body, &body); err != nil {
+		return fmt.Errorf("django: decode %s: %w", CodeCartLineLimit, err)
+	}
+	if body.Limit < 1 {
+		return fmt.Errorf("django: decode %s: limit is %d",
+			CodeCartLineLimit, body.Limit)
+	}
+	return &CartLineLimitError{Limit: body.Limit, Detail: apiErr.Detail}
+}
+
+// cartLinesRefused reads Django's refusal of lines into a
+// *CartLinesRefusedError, and gives any other error back. Django names a
+// refused line by its place in the list, under `items`, and says why on
+// its product or its quantity ("/items/1/quantity"). A body that names
+// anything else is not such a refusal.
+func cartLinesRefused(err error, lines []CartLine) error {
+	apiErr, ok := errors.AsType[*APIError](err)
+	if !ok || !errors.Is(err, ErrValidation) {
+		return err
+	}
+	type placed struct {
+		at   int
+		line RefusedLine
+	}
+	var refused []placed
+	for _, f := range apiErr.FieldErrors() {
+		rest, _ := strings.CutPrefix(f.Path, "/items/")
+		place, _, _ := strings.Cut(rest, "/")
+		at, convErr := strconv.Atoi(place)
+		if convErr != nil || at < 0 || at >= len(lines) {
+			return err
+		}
+		refused = append(refused, placed{at, RefusedLine{
+			CartLine: lines[at], Code: f.Code, Detail: f.Message,
+		}})
+	}
+	if len(refused) == 0 {
+		return err
+	}
+	// The places are the body's keys, whose order is not the list's.
+	slices.SortStableFunc(refused, func(a, b placed) int {
+		return cmp.Compare(a.at, b.at)
+	})
+	out := &CartLinesRefusedError{}
+	for _, r := range refused {
+		out.Lines = append(out.Lines, r.line)
+	}
+	return out
 }
 
 func (c *Client) UpdateCartItem(
@@ -197,7 +315,9 @@ func (c *Client) RemoveCartItem(
 // ApplyCoupon attaches a discount code to the cart (the store keeps one
 // coupon per cart — a new code replaces the previous one) and returns the
 // updated cart. A refusal surfaces as *CouponRejectedError carrying the
-// machine-readable reason.
+// machine-readable reason. A code no coupon can have (longer than Django
+// stores one) is refused by its form, before any coupon is looked up: a
+// code that does not exist, like any other.
 func (c *Client) ApplyCoupon(
 	ctx context.Context, host, lang, cartID, code string,
 ) (*Cart, error) {
@@ -217,9 +337,19 @@ func (c *Client) ApplyCoupon(
 	if err != nil {
 		err = cartRefusal(ctx, err)
 		apiErr, ok := errors.AsType[*APIError](err)
-		if ok && errors.Is(err, ErrValidation) && apiErr.Reason != "" {
+		if !ok || !errors.Is(err, ErrValidation) {
+			return nil, err
+		}
+		if apiErr.Reason != "" {
 			return nil, &CouponRejectedError{
 				Reason: apiErr.Reason, Detail: apiErr.Detail,
+			}
+		}
+		for _, f := range apiErr.FieldErrors() {
+			if f.Path == "/code" {
+				return nil, &CouponRejectedError{
+					Reason: ReasonCouponInvalid, Detail: f.Message,
+				}
 			}
 		}
 		return nil, err

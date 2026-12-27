@@ -280,7 +280,7 @@ func TestAnUnconfirmedOrderIsAnsweredAsOne(t *testing.T) {
 		}
 		for what, answer := range calls(surfaces["ucp"]) {
 			assert.Equal(t, mcptool.CodeOrderOutcomeUnknown,
-				toolError(t, answer.refusal).Code, what)
+				ucpRefusal(t, answer.refusal).Code, what)
 			assert.Contains(t, answer.refusal, "has not confirmed", what)
 			assert.Contains(t, answer.refusal,
 				"complete_checkout on this checkout again", what)
@@ -317,9 +317,9 @@ func TestAnUnconfirmedOrderIsAnsweredAsOne(t *testing.T) {
 						answer.refusal, what)
 					continue
 				}
-				te := toolError(t, answer.refusal)
-				assert.Equal(t, mcptool.CodeConflict, te.Code, what)
-				assert.Contains(t, te.Hint, "in progress or unconfirmed",
+				m := ucpRefusal(t, answer.refusal)
+				assert.Equal(t, mcptool.CodeConflict, m.Code, what)
+				assert.Contains(t, m.Text, "in progress or unconfirmed",
 					what)
 			}
 		}

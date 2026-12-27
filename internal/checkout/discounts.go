@@ -21,7 +21,7 @@ type DiscountRejection struct {
 // Spec vocabulary for rejected discount codes (ACP discount extension,
 // schema.discount.json 2026-01-27).
 const (
-	DiscountCodeInvalid               = "discount_code_invalid"
+	DiscountCodeInvalid               = django.ReasonCouponInvalid
 	DiscountCodeCombinationDisallowed = "discount_code_combination_disallowed"
 )
 

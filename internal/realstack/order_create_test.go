@@ -5,6 +5,7 @@ package realstack
 import (
 	"fmt"
 	"maps"
+	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -123,13 +124,13 @@ with schema_context("demostore"):
     item.save(update_fields=["quantity"])
 `, cart))
 
-	text := errorText(t, completeOnDelivery(t, s, id))
+	text := ucpRefusal(t, completeOnDelivery(t, s, id))
 
 	assert.Contains(t, text, `"code":"cart_changed"`)
 	assertOrdersFromCart(t, cart, 0)
 	// A retry under another key sends the cart the checkout stored, and
 	// is refused again.
-	assert.Contains(t, errorText(t, completeOnDelivery(t, s, id)),
+	assert.Contains(t, ucpRefusal(t, completeOnDelivery(t, s, id)),
 		`"code":"cart_changed"`)
 
 	read := structured(t, call(t, s, "get_checkout", map[string]any{
@@ -170,12 +171,12 @@ with schema_context("demostore"):
     text.save(update_fields=["body"])
 `, edited))
 
-	refused := errorText(t, completeOnDelivery(t, s, id))
+	refused := ucpRefusal(t, completeOnDelivery(t, s, id))
 
 	assert.Contains(t, refused, `"code":"legal_document_changed"`)
 	assertOrdersFromCart(t, cart, 0)
 	// The versions Django refused are not sent again.
-	again := errorText(t, completeOnDelivery(t, s, id))
+	again := ucpRefusal(t, completeOnDelivery(t, s, id))
 	assert.Contains(t, again, `"code":"missing"`)
 	assert.Contains(t, again, "has not linked the store's terms of use")
 	assertOrdersFromCart(t, cart, 0)
@@ -258,7 +259,7 @@ func TestUCPPickupOrdersGoToThePoint(t *testing.T) {
 		address: "Σταδίου 10",
 		payment: map[string]any{"pay_way_id": onlinePayWay(t, s)},
 		placed: func(t *testing.T, res *mcp.CallToolResult) {
-			assert.Contains(t, errorText(t, res),
+			assert.Contains(t, ucpRefusal(t, res),
 				"its payment link could not be created")
 		},
 	}} {
@@ -299,4 +300,63 @@ func TestUCPPickupOrdersGoToThePoint(t *testing.T) {
 			assertPickupOrder(t, id, tc.carrier, tc.address)
 		})
 	}
+}
+
+// Django takes a cart's list whole or not at all, and names each line it
+// refuses by its place. The gateway tells the platform each product and
+// why, and the checkout keeps the lines it had.
+func TestARefusedListNamesItsProductsAndChangesNothing(t *testing.T) {
+	const unknown = "4611686018427387904"
+	s := connect(t, "")
+	product := productID(t, s)
+	line := func(id string, quantity int) map[string]any {
+		return map[string]any{
+			"item": map[string]any{"id": id}, "quantity": quantity,
+		}
+	}
+	created := structured(t, call(t, s, "create_checkout", map[string]any{
+		"meta":     meta(""),
+		"checkout": map[string]any{"line_items": []any{line(product, 1)}},
+	}))
+
+	refused := structured(t, call(t, s, "update_checkout", map[string]any{
+		"meta": meta(""), "id": created["id"],
+		"checkout": map[string]any{"line_items": []any{
+			line(unknown, 1), line(product, 1000000),
+		}},
+	}))
+
+	assert.Equal(t, created["line_items"], refused["line_items"])
+	said := map[string]any{}
+	for _, m := range refused["messages"].([]any)[:2] {
+		message := m.(map[string]any)
+		said[message["code"].(string)] = message["path"]
+	}
+	assert.Equal(t, map[string]any{
+		"item_unavailable":   "$.line_items",
+		"quantity_too_large": "$.line_items[0]",
+	}, said)
+}
+
+// A cart holds a limited number of different products (Django's
+// CART_MAX_LINES). A longer list is refused by its length, with the limit
+// the platform is told: the one member of that answer nothing else checks
+// against a real Django.
+func TestAListLongerThanACartNamesTheStoresLimit(t *testing.T) {
+	const limit = 100
+	s := connect(t, "")
+	lines := make([]any, 0, limit+1)
+	for id := 1; id <= limit+1; id++ {
+		lines = append(lines, map[string]any{
+			"item": map[string]any{"id": strconv.Itoa(id)}, "quantity": 1,
+		})
+	}
+
+	refused := ucpRefusal(t, call(t, s, "create_checkout", map[string]any{
+		"meta": meta(""), "checkout": map[string]any{"line_items": lines},
+	}))
+
+	assert.Contains(t, refused, `"code":"cart_line_limit"`)
+	assert.Contains(t, refused, fmt.Sprintf(
+		"A cart holds at most %d different products", limit))
 }

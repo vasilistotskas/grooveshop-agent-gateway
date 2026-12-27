@@ -181,6 +181,7 @@ func fakeDjangoMux(t *testing.T) http.Handler {
 	})
 	route("POST /api/v1/cart/item", "cart_item_created.json")
 	route("PUT /api/v1/cart/item/410", "cart_item_created.json")
+	route("PUT /api/v1/cart/item", "cart_with_items.json")
 	mux.HandleFunc("DELETE /api/v1/cart/item/410",
 		func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
