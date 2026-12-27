@@ -4,6 +4,8 @@ package integration
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -23,6 +25,13 @@ import (
 // Where the gateway keeps a checkout session and its lock.
 func sessionRedisKey(id string) string { return "ag:demostore:cs:v10:" + id }
 func lockRedisKey(id string) string    { return sessionRedisKey(id) + ":lock" }
+
+// idemRecord is where an idempotency key's record is: scope is the caller,
+// the operation and the checkout.
+func idemRecord(scope, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "ag:demostore:idem:v4:" + scope + ":" + hex.EncodeToString(sum[:])
+}
 
 // gate is one request the fake Django holds: reached closes when the
 // request arrives, and the fake answers it once open is called.
@@ -370,7 +379,7 @@ func TestACPRequestPastItsClaimLeavesTheKeyToItsHolder(t *testing.T) {
 		func(t *testing.T) {
 			id := acpReady(t, base)
 			key := uuid.NewString()
-			claim := "ag:demostore:idem:v4:acp:update:" + id + ":" + key
+			claim := idemRecord("acp:update:"+id, key)
 			gates := stack.hold(t, "GET /api/v1/pay_way", 2)
 			update := func() surfaceAnswer {
 				return acpAnswer(ctx, base+"/"+id, key, otherBuyer())
@@ -408,7 +417,7 @@ func TestACPRequestPastItsClaimLeavesTheKeyToItsHolder(t *testing.T) {
 	t.Run("succeeding, it does not record over the holder's response",
 		func(t *testing.T) {
 			key := uuid.NewString()
-			claim := "ag:demostore:idem:v4:acp:create:" + key
+			claim := idemRecord("acp:create", key)
 			body := map[string]any{
 				"line_items":   []map[string]any{{"id": "1", "quantity": 2}},
 				"currency":     "EUR",

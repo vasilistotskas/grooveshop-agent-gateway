@@ -67,7 +67,7 @@ func NewMetrics() *Metrics {
 		RoomRefusals: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_room_refusals_total",
 			Help: "Calls refused because the callers of a pool (guests, " +
-				"customers, chat) hold as much of Redis as they may.",
+				"customers, chat, answers) hold as much of Redis as they may.",
 		}, []string{"pool"}),
 		FeedFailures: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "gateway_feed_generation_failures_total",

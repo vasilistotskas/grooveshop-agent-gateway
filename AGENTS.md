@@ -130,7 +130,7 @@ config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
 | `internal/httpsig` | RFC 9421 message signatures with RFC 9530 `Content-Digest` | `ucp.md` |
 | `internal/checkout` | Checkout sessions, their completion and the cart each holds | `checkout.md` |
-| `internal/room` | The limit on what callers leave in Redis (checkouts, chat conversations): pools, shares, the ledger script | `checkout.md`, `chat-sse-contract.md` |
+| `internal/room` | The limit on what callers leave in Redis (checkouts, the answers idempotency keys keep, chat conversations): pools, shares, the ledger script | `checkout.md`, `chat-sse-contract.md` |
 | `internal/feeds` | Product feeds, cached in Redis | `feeds.md` |
 | `internal/identity` | The bearer verification both MCP servers share | `identity.md` |
 | `internal/mcptool` | What the tools of all three MCP servers answer with, and `Add` | `mcp-tools.md` |

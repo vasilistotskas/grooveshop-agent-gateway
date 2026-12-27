@@ -12,6 +12,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
 
@@ -40,9 +41,9 @@ func (r CheckoutResult) MarshalJSON() ([]byte, error) {
 	case r.kept != nil:
 		return r.kept, nil
 	case r.failure != nil:
-		return json.Marshal(r.failure)
+		return text.JSON(r.failure)
 	}
-	return json.Marshal(r.checkout)
+	return text.JSON(r.checkout)
 }
 
 // OrderResult is the OpenRPC order_result: the order, or an

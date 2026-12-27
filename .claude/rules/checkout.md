@@ -170,10 +170,15 @@ Loads when working on a checkout session on either surface, its completion, its 
     caller (surface, signing platform), the operation and, unless a
     platform signed, the session.
   - **What the keys keep for a caller has a limit.** An answer that
-    placed no order is counted in the caller's room
-    (`HeldKey.Keep`, `internal/room`), and one checkout's keys keep
-    `mostKept` of them. Past either a refused complete is `throttled`, its
-    key freed and nothing shown (`notKept`). A kept answer is never
+    placed no order is counted in the caller's room among the answers
+    (`HeldKey.Keep`, `room.Answers`): a pool of its own, because answers
+    are kept a day and an open checkout half an hour, so in one pool they
+    would hold up new checkouts. One checkout's keys keep `mostKept`
+    answers to calls that changed nothing (`HeldKey.KeepUnchanged`). Past
+    either a refused complete is `throttled`, its key freed and nothing
+    shown (`notKept`); a cancel is done, and its key freed. A text of the
+    request with no length of its own is quoted in an answer with
+    `mcpsrv.quoted`. A kept answer is never
     dropped to make room: its call would run again. An answer that placed
     an order takes no room and waits for none, and neither does ACP's.
   - **A call that could still run never shows an open checkout it was
@@ -202,10 +207,9 @@ Loads when working on a checkout session on either surface, its completion, its 
     finds it; afterwards its id is only "no session" (above). A
     session only marked in progress keeps an open one's half hour, and so
     does one canceled without an order, counted from the cancel: UCP leaves
-    it to the business how long a canceled checkout is read, so a
-    `cancel_checkout` sent again is answered with the canceled checkout for
-    that half hour and as a missing one after it (a cancel's key keeps no
-    answer of its own, where the spec asks for 24 hours). The
+    it to the business how long a canceled checkout is read. The same
+    cancel sent again is answered by its key for 24 hours, whether or not
+    the checkout is still held. The
     in-progress mark is written before Django is asked, and the save after the
     answer can fail: a session Django refused the order of must not
     read "an order may exist" for a day because Redis failed twice

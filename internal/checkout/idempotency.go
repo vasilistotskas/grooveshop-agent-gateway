@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // The idempotency keys of both surfaces: one record and one rule. A call
@@ -47,8 +48,8 @@ const (
 const RefusalKept = " This idempotency key keeps this answer for 24 " +
 	"hours: send a new attempt with a new key."
 
-// mostKept is how many answers the keys of one checkout keep that placed no
-// order: far more attempts than a buyer's corrections take.
+// mostKept is how many answers the keys of one checkout keep to calls that
+// changed nothing: far more attempts than a buyer's corrections take.
 const mostKept = 20
 
 // KeyedCall is a state-changing call and the key it came with. A key is scoped
@@ -77,8 +78,9 @@ func (c KeyedCall) LogValue() slog.Value {
 		slog.String("session", c.Session))
 }
 
-// redisKey is where the call's record is. The key itself comes last, and
-// what precedes it is of a fixed form, so no two calls share one.
+// redisKey is where the call's record is. The key itself comes last, hashed:
+// a platform makes it, of up to 255 characters, and the room a record takes is
+// counted for a name of one length.
 func (c KeyedCall) redisKey() string {
 	caller := c.Caller.Protocol
 	if c.Caller.Platform != "" {
@@ -88,7 +90,7 @@ func (c KeyedCall) redisKey() string {
 	if c.Session != "" && c.Caller.Platform == "" {
 		scope += ":" + c.Session
 	}
-	return c.family() + caller + ":" + scope + ":" + c.Key
+	return c.family() + caller + ":" + scope + ":" + hashed([]byte(c.Key))
 }
 
 func (c KeyedCall) family() string {
@@ -197,9 +199,8 @@ type HeldKey struct {
 
 // Keep records the call's answer against its key, and is nil when the key holds
 // it. The answer takes room in Redis from account: it is a *room.FullError when
-// that has none, or when the checkout's keys keep mostKept such answers
-// already, and the key keeps what it held. The zero Account is for an answer
-// that placed an order, which waits for no room, and for the store's own
+// that has none, and the key keeps what it held. The zero Account is for an
+// answer that placed an order, which waits for no room, and for the store's own
 // platform. ErrClaimLapsed: another call has the key. On any other error the
 // key may or may not hold it.
 //
@@ -208,20 +209,32 @@ type HeldKey struct {
 func (k *HeldKey) Keep(
 	ctx context.Context, answer any, account room.Account,
 ) error {
-	raw, err := json.Marshal(answer)
+	return k.keep(ctx, answer, account, counted{})
+}
+
+// KeepUnchanged is Keep for the answer to a call that changed nothing, of which
+// a checkout can be sent any number. It is a *room.FullError also when the
+// checkout's keys keep mostKept of them already.
+func (k *HeldKey) KeepUnchanged(
+	ctx context.Context, answer any, account room.Account,
+) error {
+	return k.keep(ctx, answer, account, counted{
+		tally: k.call.family() + "kept:" + k.call.Session, most: mostKept,
+	})
+}
+
+func (k *HeldKey) keep(
+	ctx context.Context, answer any, account room.Account, in counted,
+) error {
+	raw, err := text.JSON(answer)
 	if err != nil {
 		return fmt.Errorf("checkout: encode answer: %w", err)
 	}
-	var in counted
 	if account != (room.Account{}) {
-		in = counted{
-			ledgers: account.Keys(k.call.Schema),
-			limits:  k.st.room.Limits(),
-			tally:   k.call.family() + "kept:" + k.call.Session,
-			most:    mostKept,
-		}
+		in.ledgers = account.Keys(k.call.Schema)
+		in.limits = k.st.room.Limits()
 	}
-	value, err := json.Marshal(keyRecord{
+	value, err := text.JSON(keyRecord{
 		Request: k.call.Fingerprint, Answer: raw, Account: account,
 	})
 	if err != nil {

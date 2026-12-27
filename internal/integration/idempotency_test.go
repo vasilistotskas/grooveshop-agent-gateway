@@ -20,6 +20,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/acp"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
 
 // keyScripts gives act each script on an idempotency key from now on,
@@ -672,19 +673,47 @@ func TestIdempotency(t *testing.T) {
 		assert.Equal(t, "completed", s.read(ctx, id).status)
 	})
 
+	row("30 a cancel once its checkout is gone",
+		func(t *testing.T, s completionSurface) {
+			id, key := s.ready(t), uuid.NewString()
+			first := cancel(t, s, id, key)
+			require.Equal(t, "canceled", first.status, first.refusal)
+			stack.lapse(t, sessionRedisKey(id))
+
+			assert.Equal(t, first, cancel(t, s, id, key))
+			assert.Contains(t, s.read(t.Context(), id).refusal, "not_found")
+			ttl, err := stack.rdb.TTL(t.Context(),
+				idemRecord(s.name+":cancel:"+id, key)).Result()
+			require.NoError(t, err)
+			assert.InDelta(t, (24 * time.Hour).Seconds(), ttl.Seconds(), 60)
+		})
+
+	// refusedOften has the checkout's keys keep as many refusals as they may,
+	// and returns the first with its key.
+	refusedOften := func(
+		t *testing.T, s completionSurface, id string,
+	) (string, surfaceAnswer) {
+		t.Helper()
+		off := setFault(t, &faults.stockShort)
+		defer off()
+		firstKey := uuid.NewString()
+		first := s.answer(t.Context(), id, firstKey, nil)
+		require.Contains(t, first.refusal, "out_of_stock")
+		for range 19 {
+			require.Contains(t, s.answer(t.Context(), id, uuid.NewString(),
+				nil).refusal, "out_of_stock")
+		}
+		return firstKey, first
+	}
+
 	t.Run("27 a checkout refused too often", func(t *testing.T) {
 		ctx := t.Context()
 		s := surfaces["ucp"]
-		id, firstKey := s.ready(t), uuid.NewString()
+		id, key := s.ready(t), uuid.NewString()
 		placed := faults.ordersPlaced.Load()
-		off := setFault(t, &faults.stockShort)
-		first := s.answer(ctx, id, firstKey, nil)
-		for range 19 {
-			require.Contains(t, s.answer(ctx, id, uuid.NewString(), nil).refusal,
-				"out_of_stock")
-		}
-		before, key := stack.storedSession(t, id).Shown, uuid.NewString()
-		setFault(t, &faults.codFee)
+		firstKey, first := refusedOften(t, s, id)
+		before := stack.storedSession(t, id).Shown
+		off := setFault(t, &faults.codFee)
 
 		refused := s.answer(ctx, id, key, nil)
 
@@ -695,49 +724,131 @@ func TestIdempotency(t *testing.T) {
 		assert.Equal(t, first, s.answer(ctx, id, firstKey, nil),
 			"no kept answer is dropped")
 		off()
-		faults.codFee.Store(false)
 		completes(t, s, id, key, placed)
 	})
+
+	// The cancel's answer is kept beside them, whichever call gives it: the
+	// one that canceled, or its retry when that one could not answer.
+	for name, unanswered := range map[string]bool{
+		"31 a cancel after too many refusals":                 false,
+		"31 a cancel after too many refusals, answered later": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := surfaces["ucp"]
+			id, key := s.ready(t), uuid.NewString()
+			refusedOften(t, s, id)
+			if unanswered {
+				off := setFault(t, &faults.quoteDown)
+				require.Contains(t, cancel(t, s, id, key).refusal, "unavailable")
+				off()
+			}
+			first := cancel(t, s, id, key)
+			require.Equal(t, "canceled", first.status, first.refusal)
+			stack.lapse(t, sessionRedisKey(id))
+
+			assert.Equal(t, first, cancel(t, s, id, key))
+			n, err := stack.rdb.Exists(t.Context(), "").Result()
+			require.NoError(t, err)
+			assert.Zero(t, n, "a cancel is not counted among them")
+		})
+	}
 }
 
-// Rows 28 and 29: what a caller's keys keep takes the room of its checkouts. A
-// refusal there is no room for is throttled and shows nothing; an order waits
-// for none, and its answer takes none.
+// Rows 28, 29 and 32: what a caller's keys keep has a room of its own, apart
+// from its checkouts'. With none left a refusal is throttled and shows nothing,
+// a cancel is done and its key is free, an order waits for none and its answer
+// takes none, and a new checkout is stored.
 func TestIdempotencyWithoutRoom(t *testing.T) {
 	ctx := t.Context()
 	stack := startUCPGatewayWith(t,
 		func(h http.Handler) http.Handler { return h }, 60_000)
 	s := surfacesByName(t, stack)["ucp"]
-	const account = "ag:room:guests:127.0.0.1"
+	const checkouts, answers = "ag:room:guests:127.0.0.1",
+		"ag:room:answers:127.0.0.1"
+	p := newPlatform(t, stack)
+	cancel := func(id, key string) surfaceAnswer {
+		return mcpAnswer(ctx, p.session, "cancel_checkout",
+			map[string]any{"meta": p.meta(key), "id": id})
+	}
+	exists := func(key string) int64 {
+		n, err := stack.rdb.Exists(ctx, key).Result()
+		require.NoError(t, err)
+		return n
+	}
 	id := s.ready(t)
-	open := ledger(t, stack.rdb, account)
+	open := ledger(t, stack.rdb, checkouts)
 	off := setFault(t, &stack.faults.stockShort)
-	kept := 0
+	var held, used int64
 	var key string
 	for {
-		key = uuid.NewString()
+		key = strings.Repeat("k", 219) + uuid.NewString()
 		a := s.answer(ctx, id, key, nil)
 		if strings.Contains(a.refusal, `"code":"throttled"`) {
 			break
 		}
 		require.Contains(t, a.refusal, "out_of_stock")
-		raw, err := stack.rdb.Get(ctx, s.keyName(id, key)).Result()
+		record := s.keyName(id, key)
+		raw, err := stack.rdb.Get(ctx, record).Result()
 		require.NoError(t, err)
-		open += int64(len(raw)) + 384
-		assert.Equal(t, open, ledger(t, stack.rdb, account))
-		kept++
-		require.Less(t, kept, 10, "the room was never full")
+		held += int64(len(raw)) + 384
+		assert.Equal(t, held, ledger(t, stack.rdb, answers))
+		n, err := stack.rdb.MemoryUsage(ctx, record).Result()
+		require.NoError(t, err)
+		used += n
+		require.Less(t, held, int64(20_000), "the room was never full")
 	}
-	require.NotZero(t, kept)
-	n, err := stack.rdb.Exists(ctx, s.keyName(id, key)).Result()
-	require.NoError(t, err)
-	assert.Zero(t, n, "its key is free")
+	require.NotZero(t, held)
+	assert.InEpsilon(t, held, used, 0.15, "counted as what Redis uses")
+	assert.Equal(t, open, ledger(t, stack.rdb, checkouts),
+		"the answers take none of the checkouts' room")
+	assert.Zero(t, exists(s.keyName(id, key)), "its key is free")
 	off()
+
+	other, cancelKey := s.ready(t), uuid.NewString()
+	first := cancel(other, cancelKey)
+	assert.Equal(t, "canceled", first.status, first.refusal)
+	assert.Zero(t, exists(idemRecord("ucp:cancel:"+other, cancelKey)))
+	assert.Equal(t, first, cancel(other, cancelKey))
+	stack.lapse(t, sessionRedisKey(other))
+	assert.Contains(t, cancel(other, cancelKey).refusal, "not_found")
 
 	placed := s.answer(ctx, id, key, nil)
 
 	assert.Equal(t, "completed", placed.status, placed.refusal)
 	assert.Equal(t, placed, s.answer(ctx, id, key, nil))
-	assert.Less(t, ledger(t, stack.rdb, account), open,
-		"the order gave its checkout's room back, and took none")
+	assert.EqualValues(t, 1, exists(s.keyName(id, key)),
+		"the order's answer is kept")
+	assert.Equal(t, held, ledger(t, stack.rdb, answers), "and takes none")
+	assert.Less(t, ledger(t, stack.rdb, checkouts), 2*open,
+		"the order gave its checkout's room back")
+}
+
+// A kept refusal quotes little of an id the request sent, however long.
+func TestAKeptRefusalQuotesLittleOfTheRequest(t *testing.T) {
+	ctx := t.Context()
+	stack := startUCPGateway(t)
+	p := newPlatform(t, stack)
+	s := surfacesByName(t, stack)["ucp"]
+	long := strings.Repeat("&", 100_000)
+	for name, instrument := range map[string]map[string]any{
+		"a handler":            {"handler_id": long, "type": "cash"},
+		"an instrument's type": {"handler_id": ucp.HandlerID, "type": long},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, key := s.ready(t), uuid.NewString()
+			res := callTool(t, p.session, "complete_checkout", map[string]any{
+				"meta": p.meta(key), "id": id,
+				"checkout": map[string]any{"payment": map[string]any{
+					"instruments": []any{instrument}}},
+			})
+			said := structured(t, res)["messages"].([]any)[0].(map[string]any)
+			assert.Contains(t, said["content"],
+				`"`+strings.Repeat("&", 100)+`…"`)
+			raw, err := stack.rdb.Get(ctx, s.keyName(id, key)).Result()
+			require.NoError(t, err)
+			assert.Less(t, len(raw), 6_000)
+			assert.Equal(t, 200, strings.Count(raw, "&"),
+				"once in the text, once in the message")
+		})
+	}
 }

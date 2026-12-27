@@ -272,8 +272,8 @@ func (c *UCPCheckoutIn) delivery(
 		case typ != ucp.FulfillmentMethodType &&
 			typ != ucp.PickupMethodType:
 			return nil, invalidInput("checkout.fulfillment.methods[%d]."+
-				"type %q is not offered: this store delivers by %q or %q",
-				i, typ, ucp.FulfillmentMethodType, ucp.PickupMethodType)
+				"type %s is not offered: this store delivers by %q or %q",
+				i, quoted(typ), ucp.FulfillmentMethodType, ucp.PickupMethodType)
 		case twice:
 			return nil, invalidInput("checkout.fulfillment.methods[%d]: "+
 				"this store delivers a cart one way, by one %q method",
@@ -331,8 +331,9 @@ func (c *UCPCheckoutIn) delivery(
 			id = ucp.DestinationID
 		}
 		if selected != "" && selected != id {
-			return nil, invalidInput("%s.selected_destination_id %q is "+
-				"not the destination written (%q)", at, selected, id)
+			return nil, invalidInput("%s.selected_destination_id %s is "+
+				"not the destination written (%s)", at, quoted(selected),
+				quoted(id))
 		}
 		f.Street = d[0].StreetAddress
 		f.AddressLine2 = d[0].ExtendedAddress
@@ -346,9 +347,9 @@ func (c *UCPCheckoutIn) delivery(
 		f.Kind, f.ProviderCode, f.RegionID = "", "", ""
 		out.region = held.RegionID
 	case selected != "":
-		return nil, invalidInput("%s.selected_destination_id %q names no "+
+		return nil, invalidInput("%s.selected_destination_id %s names no "+
 			"destination of this checkout: write the address in %s."+
-			"destinations", at, selected, at)
+			"destinations", at, quoted(selected), at)
 	}
 	switch g := m.Groups; {
 	case len(g) > 1:
@@ -374,10 +375,10 @@ func pickupDelivery(
 	}
 	l, err := ucp.ParsePickupLocation(*m.SelectedDestinationID)
 	if err != nil {
-		return f, invalidInput("%s.selected_destination_id %q is not a "+
+		return f, invalidInput("%s.selected_destination_id %s is not a "+
 			"pickup point of this store: select one of the pickup "+
 			"method's destinations, or a destinationId from "+
-			"find_pickup_points", at, *m.SelectedDestinationID)
+			"find_pickup_points", at, quoted(*m.SelectedDestinationID))
 	}
 	f.ProviderCode, f.CountryCode = l.Provider, strings.ToUpper(l.Country)
 	switch l.Provider {
@@ -408,12 +409,12 @@ func methodType(i int, m UCPFulfillmentMethodIn) (string, error) {
 	case m.ID == "":
 		return m.Type, nil
 	case !known:
-		return "", invalidInput("checkout.fulfillment.methods[%d].id %q "+
+		return "", invalidInput("checkout.fulfillment.methods[%d].id %s "+
 			"names no method of this checkout: its methods are %q and %q",
-			i, m.ID, ucp.FulfillmentMethodID, ucp.PickupMethodID)
+			i, quoted(m.ID), ucp.FulfillmentMethodID, ucp.PickupMethodID)
 	case m.Type != "" && m.Type != named:
 		return "", invalidInput("checkout.fulfillment.methods[%d]: id %q "+
-			"is the %q method, not %q", i, m.ID, named, m.Type)
+			"is the %q method, not %s", i, m.ID, named, quoted(m.Type))
 	default:
 		return named, nil
 	}
@@ -430,16 +431,16 @@ func (c *UCPCheckoutIn) lines() ([]checkout.Line, error) {
 		id, ok := checkout.ProductID(li.Item.ID)
 		if !ok {
 			return nil, invalidInput(
-				"checkout.line_items[%d].item.id %q is not a product id",
-				i, li.Item.ID)
+				"checkout.line_items[%d].item.id %s is not a product id",
+				i, quoted(li.Item.ID))
 		}
 		if u := li.Item.QuantityUnit; u != nil && u.Unit != ucp.UnitEach {
 			return nil, invalidInput(
-				"checkout.line_items[%d].item.quantity_unit %q is not this "+
+				"checkout.line_items[%d].item.quantity_unit %s is not this "+
 					"item's sale basis: the store sells it per item (%s). "+
 					"Send the quantity as a count of items, and omit "+
-					"quantity_unit or send %s", i, u.Unit, ucp.UnitEach,
-				ucp.UnitEach)
+					"quantity_unit or send %s", i, quoted(u.Unit),
+				ucp.UnitEach, ucp.UnitEach)
 		}
 		out = append(out,
 			checkout.Line{ProductID: id, Quantity: li.Quantity})
@@ -477,8 +478,8 @@ func resolvePayWay(
 	}
 	if chosen.HandlerID != "" && chosen.HandlerID != ucp.HandlerID {
 		return 0, invalidInput(
-			"unknown payment handler_id %q; this store advertises %q",
-			chosen.HandlerID, ucp.HandlerID)
+			"unknown payment handler_id %s; this store advertises %q",
+			quoted(chosen.HandlerID), ucp.HandlerID)
 	}
 
 	pws, err := checkout.PayWaysFor(ctx, dj, t, f)
@@ -489,8 +490,8 @@ func resolvePayWay(
 		return id, nil
 	}
 	return 0, &mcptool.ToolError{Code: mcptool.CodeUnsupported,
-		Hint: fmt.Sprintf("payment instrument type %q is not available "+
-			"for this checkout", chosen.Type)}
+		Hint: fmt.Sprintf("payment instrument type %s is not available "+
+			"for this checkout", quoted(chosen.Type))}
 }
 
 // instrumentPayWay is the method among pws that settles an instrument

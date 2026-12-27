@@ -42,8 +42,9 @@ const (
 // KEYS[3] on are the ledgers of the Account the value carries, with the limit
 // of each from ARGV[5] on. The value is then stored only while they have room
 // for it (else 2) and while KEYS[2], which counts such values, is under
-// ARGV[4] (else 3): nothing is written, and the ms until it fits follow. A
-// value that takes the place of this claim's earlier one is the same one.
+// ARGV[4] (else 3): nothing is written, and the ms until it fits follow. An
+// empty KEYS[2] counts none. A value that takes the place of this claim's
+// earlier one is the same one.
 var settleScript = redis.NewScript(room.Lua + `
 local held = redis.call('GET', KEYS[1])
 if held == ARGV[2] then
@@ -63,7 +64,8 @@ end
 local had, from, has = 0, 0, room_cost(ARGV[2])
 if held and string.sub(held, 1, 1) == '{' then
   had, from = room_had(held), room_slot(KEYS[1])
-elseif tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[4]) then
+elseif KEYS[2] ~= '' and
+    tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[4]) then
   return {3, redis.call('PTTL', KEYS[2])}
 end
 if has > had then
@@ -74,7 +76,7 @@ if has > had then
 end
 redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 room_move(accounts, from, had, room_slot(KEYS[1]), has)
-if had == 0 then
+if had == 0 and KEYS[2] ~= '' then
   redis.call('INCR', KEYS[2])
   redis.call('PEXPIRE', KEYS[2], ARGV[3], 'NX')
 end
@@ -140,7 +142,8 @@ type counted struct {
 	// value that is not counted.
 	ledgers []string
 	limits  []any
-	// tally counts the values settled like it, of which there may be most.
+	// tally counts the values settled like it, of which there may be most:
+	// empty for a value there may be any number of.
 	tally string
 	most  int
 }

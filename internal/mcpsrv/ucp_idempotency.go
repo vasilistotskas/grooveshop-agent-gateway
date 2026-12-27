@@ -10,7 +10,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // keptAnswer is what a complete's or a cancel's key keeps
@@ -110,26 +112,33 @@ func (h *handlers) settleKey(
 	}
 }
 
-// keep keeps an answer against the call's key, in its caller's room unless the
-// call placed an order.
+// keep keeps an answer against the call's key, in its caller's room among the
+// answers unless the call placed an order. One that changed nothing is one of
+// the few such a checkout's keys keep.
 func (h *handlers) keep(
 	ctx context.Context, c *call, res *mcp.CallToolResult, out CheckoutResult,
 ) error {
-	result, err := json.Marshal(out)
+	result, err := text.JSON(out)
 	if err != nil {
 		return err
 	}
 	answer := keptAnswer{Result: result, RefusedAs: out.refusedAs}
 	if res != nil && len(res.Content) > 0 {
-		if text, ok := res.Content[0].(*mcp.TextContent); ok {
-			answer.Text = text.Text
+		if said, ok := res.Content[0].(*mcp.TextContent); ok {
+			answer.Text = said.Text
 		}
 	}
-	account := accountOf(ctx)
-	if c.placed {
-		account = room.Account{}
+	account := room.Account{
+		Pool: room.Answers, Caller: httpmw.ClientFrom(ctx),
 	}
-	err = c.key.Keep(ctx, answer, account)
+	switch {
+	case c.placed:
+		err = c.key.Keep(ctx, answer, room.Account{})
+	case c.canceled:
+		err = c.key.Keep(ctx, answer, account)
+	default:
+		err = c.key.KeepUnchanged(ctx, answer, account)
+	}
 	if err != nil && !errors.As(err, new(*room.FullError)) {
 		h.logUnsettled(ctx, c, err)
 	}

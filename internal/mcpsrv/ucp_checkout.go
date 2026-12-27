@@ -94,6 +94,8 @@ type call struct {
 	mark  string
 	// placed: an order exists by this call's doing.
 	placed bool
+	// canceled: the checkout is canceled by this call's doing.
+	canceled bool
 	// settled: the key holds the call's answer, or cannot (refusedToPlace).
 	settled bool
 }
@@ -2006,6 +2008,7 @@ func (h *handlers) cancelClosed(
 	ctx context.Context, c *call, s *checkout.Session,
 ) toolResult {
 	if s.Status == checkout.StatusCanceled && s.AppliedBy == c.mark {
+		c.canceled = true
 		return func() (*mcp.CallToolResult, CheckoutResult, error) {
 			return h.checkoutResult(ctx, c.t, s, c.neg)
 		}
@@ -2027,6 +2030,7 @@ func (h *handlers) cancelSession(
 	if err := h.cancel(ctx, s); err != nil {
 		return refusedBy(saveFailed(err))
 	}
+	c.canceled = true
 	return afterSave(func() (*mcp.CallToolResult, CheckoutResult, error) {
 		return h.checkoutResult(ctx, c.t, s, c.neg)
 	})

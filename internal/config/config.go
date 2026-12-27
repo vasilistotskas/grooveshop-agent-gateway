@@ -152,8 +152,8 @@ type Config struct {
 	RateLimitPerMin int
 	RateLimitBurst  int
 	// RedisRoomBytes is how much of the gateway's Redis each kind of value
-	// callers cause (room.Pool: guests' checkouts, customers', the chat) may
-	// hold. The pools, the feeds and the orders share its maxmemory
+	// callers cause (room.Pool: guests' checkouts, customers', the chat, the answers
+	// idempotency keys keep) may hold. The pools, the feeds and the orders share its maxmemory
 	// (docs/redis-room.md).
 	RedisRoomBytes int
 

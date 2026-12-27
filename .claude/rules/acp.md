@@ -106,8 +106,8 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     asks for a retry, a complete's 200 must carry the order). 502
     `order_outcome_unknown` is not kept: the same key sent again
     resumes the completion, which never orders twice.
-  - Keys are `ag:{schema}:idem:v4:acp:create:{key}` and
-    `…:acp:{update|complete|cancel}:{session}:{key}`
+  - Keys are `ag:{schema}:idem:v4:acp:create:{hash of the key}` and
+    `…:acp:{update|complete|cancel}:{session}:{hash of the key}`
     (`checkout.KeyedCall`, versioned by `keyVersion` with the record and
     the fingerprint: a record an older release wrote is a miss, and its
     key runs as after expiry). So the buyer data a request carried and

@@ -272,14 +272,15 @@ func (h *handlers) refusedToPlace(
 }
 
 // notKept answers a complete that placed no order and whose refusal there is no
-// room to keep: its caller's room in Redis is taken, or the checkout's keys keep
-// as many refusals as they may.
+// room to keep: the room among the answers is taken, or the checkout's keys keep
+// as many as they may.
 func notKept(full *room.FullError) error {
 	return &mcptool.ToolError{Code: mcptool.CodeThrottled,
 		RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
 		Hint: "no order was placed, and too many completes were refused for " +
-			"this checkout or this caller to take another now; read it with " +
-			"get_checkout, settle what it says, wait, then complete"}
+			"this checkout, this caller, this store or the server as a " +
+			"whole to take another now; read it with get_checkout, settle " +
+			"what it says, wait, then complete"}
 }
 
 // withRefusal answers a refused update, complete or cancel with the checkout

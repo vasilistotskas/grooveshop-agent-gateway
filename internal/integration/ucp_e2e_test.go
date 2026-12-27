@@ -188,6 +188,12 @@ func verifyWebhook(t *testing.T, hook receivedWebhook, jwk map[string]string) {
 
 // checkoutFaults injects upstream failures into the checkout fake.
 type checkoutFaults struct {
+	// openedAt is when the fake store opened. Its orders' payment times are
+	// counted from it, so an order read twice has the same ones, as Django's.
+	openedAt time.Time
+	// decidedLater has the store decide its orders a minute later than it
+	// said before.
+	decidedLater atomic.Bool
 	// paymentLink makes Viva's payment-session creation fail: the order
 	// exists, its payment link does not. paymentLinks counts the links
 	// asked for.
@@ -446,6 +452,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 	inner := fakeDjangoMux(t)
 	carts := &fakeCarts{made: map[string]bool{}}
 	faults.carts = carts
+	faults.openedAt = time.Now().UTC()
 	outer.HandleFunc("GET /api/v1/agent/internal/order/{uuid}",
 		func(w http.ResponseWriter, r *http.Request) {
 			if faults.orderRead.Load() {
@@ -478,14 +485,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 			}
 			if online {
 				order["status"], order["paymentStatus"] = "PENDING", "PENDING"
-				now := time.Now().UTC()
-				hold := now.Add(30 * time.Minute)
-				if faults.holdPassed.Load() {
-					hold = now.Add(-time.Minute)
-				}
-				order["paymentHoldExpiresAt"] = hold.Format(time.RFC3339)
-				order["paymentDecidedBy"] = now.Add(
-					50 * time.Minute).Format(time.RFC3339)
+				faults.putPaymentTimes(order)
 				if faults.paymentProcessing.Load() {
 					order["paymentStatus"] = "PROCESSING"
 				}
@@ -1087,6 +1087,21 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 	})
 }
 
+// putPaymentTimes gives an order that awaits its payment the end of its hold,
+// which is ahead unless holdPassed, and when the store will have decided it.
+func (f *checkoutFaults) putPaymentTimes(order map[string]any) {
+	hold := 30 * time.Minute
+	if f.holdPassed.Load() {
+		hold = -time.Minute
+	}
+	decided := 50 * time.Minute
+	if f.decidedLater.Load() {
+		decided += time.Minute
+	}
+	order["paymentHoldExpiresAt"] = f.openedAt.Add(hold).Format(time.RFC3339)
+	order["paymentDecidedBy"] = f.openedAt.Add(decided).Format(time.RFC3339)
+}
+
 // fakeOrder is an order the fake placed: whether it is paid online, and
 // when it was created.
 type fakeOrder struct {
@@ -1118,16 +1133,9 @@ func servePlacedOrder(
 	order["agentCheckout"] = checkoutID
 	order["createdAt"] = placed.at.Format(time.RFC3339Nano)
 	if placed.online {
-		now := time.Now().UTC()
-		hold := now.Add(30 * time.Minute)
-		if faults.holdPassed.Load() {
-			hold = now.Add(-time.Minute)
-		}
 		order["isOnlinePayment"] = true
 		order["status"], order["paymentStatus"] = "PENDING", "PENDING"
-		order["paymentHoldExpiresAt"] = hold.Format(time.RFC3339)
-		order["paymentDecidedBy"] = now.Add(
-			50 * time.Minute).Format(time.RFC3339)
+		faults.putPaymentTimes(order)
 		if faults.paymentProcessing.Load() {
 			order["paymentStatus"] = django.PaymentStatusProcessing
 			order["paymentDecidedBy"] = nil
@@ -2206,7 +2214,7 @@ func TestUCPEndToEnd(t *testing.T) {
 
 			stack.faults.paymentLink.Store(false)
 			// A read stores what it read from the order while the link is
-			// being minted: the order's decision has moved a second on.
+			// being minted: the store now decides the order later.
 			var read atomic.Bool
 			var readAnswer atomic.Pointer[mcp.CallToolResult]
 			var readStored atomic.Pointer[string]
@@ -2216,7 +2224,7 @@ func TestUCPEndToEnd(t *testing.T) {
 					!read.CompareAndSwap(false, true) {
 					return
 				}
-				time.Sleep(1100 * time.Millisecond)
+				setFault(t, &stack.faults.decidedLater)
 				res, err := session.CallTool(t.Context(),
 					&mcp.CallToolParams{Name: "get_checkout",
 						Arguments: map[string]any{

@@ -292,7 +292,7 @@ func completionSurfaces(t *testing.T, stack ucpStack) []completionSurface {
 			return acpAnswer(ctx, base+"/"+id, "", nil)
 		},
 		keyName: func(id, key string) string {
-			return "ag:demostore:idem:v4:acp:complete:" + id + ":" + key
+			return idemRecord("acp:complete:"+id, key)
 		},
 		cancel: func(t *testing.T, id string) {
 			t.Helper()
@@ -414,7 +414,7 @@ func completionSurfaces(t *testing.T, stack ucpStack) []completionSurface {
 				map[string]any{"meta": meta(""), "id": id})
 		},
 		keyName: func(id, key string) string {
-			return "ag:demostore:idem:v4:ucp:complete:" + id + ":" + key
+			return idemRecord("ucp:complete:"+id, key)
 		},
 		cancel: func(t *testing.T, id string) {
 			t.Helper()

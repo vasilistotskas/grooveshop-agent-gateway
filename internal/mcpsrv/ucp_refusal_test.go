@@ -370,6 +370,19 @@ func TestAddToCartSaysACartIsFull(t *testing.T) {
 	}
 }
 
+// A result is spelled as its texts are, so a key keeps no more than was said.
+func TestACheckoutResultIsNotEscapedForAPage(t *testing.T) {
+	said := []ucp.Message{{Type: "error", Text: "<a&b>"}}
+	for name, out := range map[string]CheckoutResult{
+		"a checkout":        {checkout: &ucp.Checkout{Messages: said}},
+		"an error response": {failure: &ucp.ErrorResponse{Messages: said}},
+	} {
+		raw, err := out.MarshalJSON()
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), "<a&b>", name)
+	}
+}
+
 // A keyed call's key keeps every refusal that is final for it, and is freed
 // by one that asks for the same call again (docs/idempotency.md). A kept one
 // tells the platform to send a new attempt with a new key, unless none can

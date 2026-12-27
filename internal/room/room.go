@@ -29,6 +29,10 @@ const (
 	Customers Pool = "customers"
 	// Chat holds the conversations of the stores' chat.
 	Chat Pool = "chat"
+	// Answers holds what the idempotency keys of guests and customers keep. It
+	// is kept a day and an open checkout half an hour, so in one pool with the
+	// checkouts a day's answers would hold up new ones.
+	Answers Pool = "answers"
 )
 
 // Account is whose room a value takes. A counted value is a JSON object that
@@ -163,7 +167,7 @@ type Ledger struct {
 // from the start, at zero, or the first ones would be no increase.
 func New(rdb *redis.Client, bytes int64, metrics *obs.Metrics) *Ledger {
 	if metrics != nil {
-		for _, pool := range []Pool{Guests, Customers, Chat} {
+		for _, pool := range []Pool{Guests, Customers, Chat, Answers} {
 			metrics.RoomRefusals.WithLabelValues(string(pool))
 		}
 	}

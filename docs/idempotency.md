@@ -27,8 +27,8 @@ ACP 2026-04-17, the idempotency RFC: "Same key + identical body → server MUST 
 3. An answer that asks for **the same call again** (an outage, a throttle, a conflict, an outcome the store has not confirmed) frees the key. The same call again runs.
 4. A new attempt after a final refusal takes a new key. The refusal says so. After a lost answer the platform sends the same key, or reads the checkout first.
 5. A complete that was refused shows the checkout, with the total now, only once its key keeps a refusal. The next order is placed at the total last shown, so a call that could still run again must never be the one that showed it.
-
-6. What a key keeps for a caller has a limit: an answer that placed no order takes the caller's room in Redis ([redis-room.md](redis-room.md)), and one checkout's keys keep 20 of them. Past either a refusal is `throttled` and its key is free. No kept answer is dropped to make room: its call would run again.
+6. What the keys keep for a caller has a limit. An answer that placed no order takes the caller's room among the kept answers ([redis-room.md](redis-room.md)), a room apart from the checkouts'. One checkout's keys keep at most 20 answers to calls that changed nothing. Past either a refused complete is `throttled` and its key is free. No kept answer is dropped to make room: its call would run again.
+7. A kept answer quotes at most 100 characters of a text of the request that has no length of its own (an id, a handler, an instrument's type).
 
 Each surface owns one mapping from its own answers to "final" or "again": `keptAgainstKey` (ACP, by status) and `nextAfter` (UCP, by the refusal).
 
@@ -67,6 +67,9 @@ Each surface owns one mapping from its own answers to "final" or "again": `keptA
 | 27 | A guest's or customer's checkout whose keys keep 20 refusals already; one more, with a new key | `throttled` with `retryAfterSeconds`; no order, and no total is shown | No limit: the store's own platform | freed; the 20 stay |
 | 28 | A caller, store or pool with no room in Redis (redis-room.md); a complete that is refused | `throttled` with `retryAfterSeconds`; no order, and no total is shown | No limit | freed |
 | 29 | As 28; a complete that places its order | The order: it waits for no room, and its answer takes none | The same | kept |
+| 30 | A cancel; again with `K` once the checkout is held no more (half an hour later), up to 24 hours | The same canceled checkout, though a read of its id is `not_found` | The same, the read 404 | kept |
+| 31 | A cancel of a checkout whose keys keep 20 refusals | The canceled checkout, and its key keeps the answer: a checkout is canceled once | No limit | kept |
+| 32 | As 28; a cancel | The canceled checkout: it waits for no room. Again: the canceled checkout while it is held, `not_found` after | No limit: as 30 | freed |
 
 Each row's test is named after its number: `TestIdempotency/<number>…` in `internal/integration/idempotency_test.go`. The rules of one surface alone (ACP's create, an ACP replay's headers) are in `acp_idempotency_test.go`, and which refusals UCP keeps in `TestWhichRefusalsAKeyKeeps`.
 
@@ -76,11 +79,11 @@ Each row's test is named after its number: `TestIdempotency/<number>…` in `int
 - **`order_placed` for a checkout that was not saved is kept** (row 12), though it is a 5xx on ACP: the order exists, and the stored checkout may not say so.
 - **A complete's refusal that its key does not keep shows no open checkout** on UCP (rows 5 and 8): it is the spec's error response. Rule 5 is why.
 - **UCP keeps nothing for a checkout that is not held** (row 21). The answer cannot change, and any caller reaches `/mcp`, so ids nobody holds must not fill Redis. ACP's callers carry the store's token.
-
 - **A new key after a lost answer is the platform's fault** (row 25). The refusal it lost showed the new total, which is what the next order is placed at. The specification forbids the new key ("The Platform **MUST NOT** use a new idempotency key for that retry"), and advises to read the checkout first. The gateway cannot tell a lost answer from one that was read.
-- **A replay tells what the call was answered, not the checkout's state** (row 26): a platform sends a buyer to a payment page from `get_checkout`.
+- **A replay tells what the call was answered, not the checkout's state** (rows 26 and 30): a platform sends a buyer to a payment page from `get_checkout`. A cancel's answer names the `expires_at` the canceled checkout had.
+- **A cancel is done though there is no room to keep its answer** (row 32). Refusing it would hold up a shopper for a record: run again, the cancel changes nothing, and the answer of a checkout that is gone says that it may have been canceled.
 - **An unsigned caller's key is scoped to the checkout too** (row 17). UCP scopes a key "Per-client, per-operation type". A signed platform is a client. Unsigned callers cannot be told apart, so one's key must not meet another's.
 
 ## The record
 
-`ag:{schema}:idem:v4:{caller}:{operation}[:{checkout}]:{key}`, where the caller is `acp`, `ucp`, or `ucp@` and the hash of the platform that signed the call. The checkout is left out for a signed platform and for a create. While its call runs it holds `inflight:<token>`, for as long as the call can take when the store answers each request just inside its timeout. Then it holds `{"request": <fingerprint>, "answer": <the answer>}` for 24 hours, with the `account` whose room it takes, if any. `ag:{schema}:idem:v4:kept:{checkout}` counts the refusals one checkout's keys keep. The version moves when the record's shape, the fingerprint or the rule changes, so a record of another release is a miss, never misread. A kept answer renders the buyer's contact and address, as the checkout itself does.
+`ag:{schema}:idem:v4:{caller}:{operation}[:{checkout}]:{key}`, where the key is the hash of the platform's (so a record's name has one length, which the room counts) and the caller is `acp`, `ucp`, or `ucp@` and the hash of the platform that signed the call. The checkout is left out for a signed platform and for a create. While its call runs it holds `inflight:<token>`, for as long as the call can take when the store answers each request just inside its timeout. Then it holds `{"request": <fingerprint>, "answer": <the answer>}` for 24 hours, with the `account` whose room it takes, if any. `ag:{schema}:idem:v4:kept:{checkout}` counts the answers one checkout's keys keep to calls that changed nothing. The version moves when the record's shape, the fingerprint or the rule changes, so a record of another release is a miss, never misread. A kept answer renders the buyer's contact and address, as the checkout itself does.

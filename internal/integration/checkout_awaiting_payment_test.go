@@ -51,8 +51,7 @@ func TestACheckoutAwaitingItsPaymentFollowsItsOrder(t *testing.T) {
 		func(t *testing.T) {
 			id := awaitingPayment(t, ucpSurface)
 			before := stack.storedSession(t, id).ExpiresAt
-			// The fake's decision moves with the clock, by the second.
-			time.Sleep(1100 * time.Millisecond)
+			setFault(t, &stack.faults.decidedLater)
 			var down atomic.Bool
 			down.Store(true)
 			stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {
