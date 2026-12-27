@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -60,7 +62,7 @@ func TestTheChatsConversationsHaveALimit(t *testing.T) {
 	// Continued from another address, it still takes the room of the visitor
 	// who started it.
 	require.Equal(t, http.StatusOK, turn(other, id).StatusCode)
-	raw, err := rdb.Get(t.Context(), "ag:demostore:chat:"+id).Result()
+	raw, err := rdb.Get(t.Context(), chatRedisKey(id)).Result()
 	require.NoError(t, err)
 	for _, key := range []string{"ag:room:chat:" + visitor,
 		"ag:demostore:room:chat", "ag:room:chat"} {
@@ -77,8 +79,12 @@ func TestTheChatsConversationsHaveALimit(t *testing.T) {
 	assert.InDelta(t, time.Hour.Seconds(), wait, 360,
 		"until the conversation ends")
 	assert.Equal(t, calls, fake.calls.Load(), "the model is not asked")
-	spent, err := rdb.Get(t.Context(), "ag:demostore:chat:quota:visitor:"+
-		visitor+":"+time.Now().UTC().Format("20060102")).Int()
+	// Whichever day it is by now: a turn is counted on the day it ran.
+	days, err := rdb.Keys(t.Context(),
+		"ag:demostore:chat:quota:visitor:"+visitor+":*").Result()
+	require.NoError(t, err)
+	require.Len(t, days, 1)
+	spent, err := rdb.Get(t.Context(), days[0]).Int()
 	require.NoError(t, err)
 	assert.Equal(t, 1, spent, "a refused turn is not spent")
 	assert.Equal(t, http.StatusOK, turn(other, "").StatusCode)
@@ -107,7 +113,7 @@ func TestAConversationIsStoredAsLongAsItsMessages(t *testing.T) {
 				map[string]any{"message": tc.sent})
 			id, _ := events[len(events)-1].data["conversationId"].(string)
 			require.NotEmpty(t, id)
-			raw, err := rdb.Get(t.Context(), "ag:demostore:chat:"+id).Result()
+			raw, err := rdb.Get(t.Context(), chatRedisKey(id)).Result()
 			require.NoError(t, err)
 
 			var stored struct{ Turns []struct{ Text string } }
@@ -117,4 +123,90 @@ func TestAConversationIsStoredAsLongAsItsMessages(t *testing.T) {
 				strings.Count(tc.stored, "\n")+400, `a new line is "\n"`)
 		})
 	}
+}
+
+// Turns that run at the same moment never share the same room: of two whose
+// messages do not fit together, one is refused, and what the other reserved is
+// given back when it ends.
+func TestTurnsAtTheSameMomentDoNotShareRoom(t *testing.T) {
+	const visitor = "198.51.100.1"
+	reached, open := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(open) })
+	t.Cleanup(letGo)
+	reach := sync.OnceFunc(func() { close(reached) })
+	fake := &fakeChatAPI{answer: func(w http.ResponseWriter, _ *http.Request) {
+		reach()
+		<-open
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(textTurnSSE("Ορίστε.")))
+	}}
+	gw, rdb := newChatGateway(t, fake, fakeDjangoMux(t), quietLogger(),
+		func(cfg *config.Config) { cfg.RedisRoomBytes = 36_000 })
+	raw, err := json.Marshal(map[string]any{
+		"message": strings.Repeat("ώ", 1700)}) // 3,400 bytes, of a share of 6,000
+	require.NoError(t, err)
+	turn := func() (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, gw.URL+"/chat",
+			bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("X-Forwarded-For", visitor)
+		return http.DefaultClient.Do(req)
+	}
+	ended := make(chan string, 1)
+	go func() {
+		resp, err := turn()
+		if err != nil {
+			ended <- err.Error()
+			return
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		ended <- string(body)
+	}()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first turn never reached the model")
+	}
+
+	time.AfterFunc(5*time.Second, letGo) // a second turn let in would wait too
+	second, err := turn()
+	letGo()
+	require.NoError(t, err)
+	require.NoError(t, second.Body.Close())
+
+	assert.Equal(t, http.StatusTooManyRequests, second.StatusCode)
+	assert.Contains(t, <-ended, "event: done")
+	keys, err := rdb.Keys(t.Context(), chatRedisKey("*")).Result()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	stored, err := rdb.StrLen(t.Context(), keys[0]).Result()
+	require.NoError(t, err)
+	assert.Equal(t, stored+384, ledger(t, rdb, "ag:room:chat:"+visitor))
+}
+
+// A conversation a release before the accounts stored is not this one's: its
+// id starts a fresh one, as an ended one's does.
+func TestAConversationUnderTheOldKeyIsNotContinued(t *testing.T) {
+	fake := &fakeChatAPI{answer: func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(textTurnSSE("Ορίστε.")))
+	}}
+	gw, rdb := newChatGateway(t, fake, fakeDjangoMux(t), quietLogger())
+	id := uuid.NewString()
+	const old = `{"turns":[{"role":"user","text":"γεια"}]}`
+	require.NoError(t, rdb.Set(t.Context(), "ag:demostore:chat:"+id, old,
+		time.Hour).Err())
+
+	events := postChatAs(t, gw.URL, http.Header{},
+		map[string]any{"message": "κι άλλο", "conversationId": id})
+
+	next, _ := events[len(events)-1].data["conversationId"].(string)
+	require.NotEmpty(t, next)
+	assert.NotEqual(t, id, next)
+	kept, err := rdb.Get(t.Context(), "ag:demostore:chat:"+id).Result()
+	require.NoError(t, err)
+	assert.JSONEq(t, old, kept)
 }

@@ -81,8 +81,12 @@ var ErrSessionNotSaved = errors.New(
 // beforeTheView reports whether Django refused a request before its view
 // ran: DRF throttles, authenticates and checks permissions first
 // (APIView.initial), so a 429, 401 or 403 to an order creation never
-// reached the lookup that answers a repeat with the checkout's order.
+// reached the lookup that answers a repeat with the checkout's order. Neither
+// did an order this client did not send, for a text longer than it takes.
 func beforeTheView(err error) bool {
+	if _, unsent := errors.AsType[*django.OverlongError](err); unsent {
+		return true
+	}
 	return errors.Is(err, django.ErrThrottled) ||
 		errors.Is(err, django.ErrUnauthorized) ||
 		errors.Is(err, django.ErrForbidden)

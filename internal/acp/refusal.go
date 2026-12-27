@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -57,25 +58,44 @@ var submittedAt = map[string]string{
 // checkSubmitted refuses a submission with a text longer than the store
 // takes (*django.OverlongError), before anything is looked up or stored for
 // it. The session holds what was submitted; discounts are its codes, if any.
-func checkSubmitted(s *checkout.Session, discounts *DiscountsIn) error {
+// contact says where the buyer's texts were taken from (applyBuyer).
+func checkSubmitted(
+	s *checkout.Session, contact map[string]string, discounts *DiscountsIn,
+) error {
+	var err error
 	if discounts != nil {
-		if err := checkout.CheckDiscountCodes(discounts.Codes); err != nil {
-			return err
-		}
+		err = checkout.CheckDiscountCodes(discounts.Codes)
 	}
-	return s.CheckLengths()
+	if err == nil {
+		err = s.CheckLengths()
+	}
+	long, ok := errors.AsType[*django.OverlongError](err)
+	if !ok {
+		return err
+	}
+	return &overlongError{long: long, contact: contact}
 }
 
-// overlongParam and overlongText place and say an *django.OverlongError: the
-// first part that is too long, and all of them.
-func overlongParam(e *django.OverlongError) string {
-	return submittedAt[e.Parts[0].Field]
+// overlongError is a *django.OverlongError of a submission, which names each
+// part where the request holds it.
+type overlongError struct {
+	long    *django.OverlongError
+	contact map[string]string
 }
 
-func overlongText(e *django.OverlongError) string {
-	texts := make([]string, 0, len(e.Parts))
-	for _, o := range e.Parts {
-		texts = append(texts, o.Text(submittedAt[o.Field]))
+func (e *overlongError) Error() string { return e.long.Error() }
+func (e *overlongError) Unwrap() error { return e.long }
+
+// at is where the request holds o.
+func (e *overlongError) at(o django.Overlong) string {
+	return cmp.Or(e.contact[o.Field], submittedAt[o.Field])
+}
+
+// text says every part that is too long.
+func (e *overlongError) text() string {
+	texts := make([]string, 0, len(e.long.Parts))
+	for _, o := range e.long.Parts {
+		texts = append(texts, o.Text(e.at(o)))
 	}
 	return strings.Join(texts, " ")
 }
@@ -143,10 +163,10 @@ func refusalMessages(err error) []Message {
 		return []Message{message("not_found", paramLineItems,
 			unknown.Error()+".")}
 	}
-	if long, ok := errors.AsType[*django.OverlongError](err); ok {
-		out := make([]Message, 0, len(long.Parts))
-		for _, o := range long.Parts {
-			at := submittedAt[o.Field]
+	if e, ok := errors.AsType[*overlongError](err); ok {
+		out := make([]Message, 0, len(e.long.Parts))
+		for _, o := range e.long.Parts {
+			at := e.at(o)
 			out = append(out, message("invalid", at, o.Text(at)))
 		}
 		return out

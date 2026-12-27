@@ -279,15 +279,13 @@ const (
 	saveStored
 	saveCartHeld
 	saveLocked
-	saveNoRoom
 )
 
 // saveScript stores the session ARGV[3], whose id is ARGV[5] and whose
 // revision is ARGV[2], in KEYS[1] for ARGV[4] ms while the stored
 // session's revision is still ARGV[1], and returns 1. No stored session
 // counts as revision "", which only a session never stored has.
-// Otherwise it writes nothing and returns 0. It answers with a list: that
-// number, and what the answer 4 adds.
+// Otherwise it writes nothing and returns 0.
 //
 // KEYS[2] names the session that holds the session's cart, and lives as
 // long as that session. A create (ARGV[1] is "") takes it with the
@@ -305,9 +303,8 @@ const (
 // not stop the write.
 //
 // KEYS[4] on are the ledgers of the session's Account, and ARGV[8] is "1"
-// while the session is to be counted in them. With ARGV[9] on, the limit of
-// each, the session is stored only while they have room for what it grows
-// by: else nothing is written, and the answer is 4 and the ms until it fits.
+// while the session is to be counted in them. No save is refused for room:
+// Store.Reserve judged what a caller submitted.
 //
 // A lifetime of 0 or less is a placed session whose day has passed: it
 // is deleted, under the same check, and its cart's record with it.
@@ -332,26 +329,26 @@ if stored then
   end
 end
 if revision == ARGV[2] then
-  return {1}
+  return 1
 end
 if ended and not stored then
   if holder == ARGV[5] then
     redis.call('DEL', KEYS[2])
   end
-  return {1}
+  return 1
 end
 if revision ~= ARGV[1] then
-  return {0}
+  return 0
 end
 if ARGV[7] ~= '' then
   local lock = redis.call('GET', KEYS[3])
   if lock and lock ~= ARGV[7] then
-    return {3}
+    return 3
   end
 end
 local create = ARGV[1] == ''
 if create and holder and holder ~= ARGV[5] and holder ~= ARGV[6] then
-  return {2}
+  return 2
 end
 if ended then
   redis.call('DEL', KEYS[1])
@@ -359,19 +356,9 @@ if ended then
     redis.call('DEL', KEYS[2])
   end
   room_move(accounts, from, had, 0, 0)
-  return {1}
+  return 1
 end
 local has = ARGV[8] == '1' and room_cost(ARGV[3]) or 0
-if ARGV[9] and has > had then
-  local limits = {}
-  for i = 9, #ARGV do
-    limits[i - 8] = tonumber(ARGV[i])
-  end
-  local wait = room_wait(accounts, limits, has - had)
-  if wait > 0 then
-    return {4, wait}
-  end
-end
 redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
 room_move(accounts, from, had, room_slot(KEYS[1]), has)
 if create or not holder then
@@ -379,7 +366,7 @@ if create or not holder then
 elseif holder == ARGV[5] then
   redis.call('PEXPIRE', KEYS[2], ARGV[4])
 end
-return {1}
+return 1
 `)
 
 // CartHolder is who held a cart when HolderOf read it. The zero value
@@ -463,8 +450,8 @@ func (st *Store) HolderOf(
 // a cart has one live checkout. seen is what the caller read for the
 // cart (HolderOf), the zero value for a cart just made. The cart is
 // taken only while it is as seen and free (CartHolder.Free); a cart
-// another checkout holds, or took since, is ErrCartHeld, and one its Account
-// has no room for a *room.FullError; nothing is written.
+// another checkout holds, or took since, is ErrCartHeld, and nothing is
+// written.
 func (st *Store) Create(
 	ctx context.Context, s *Session, seen CartHolder,
 ) error {
@@ -472,7 +459,7 @@ func (st *Store) Create(
 		return ErrCartHeld
 	}
 	return st.store(ctx, s, save{
-		write: newWrite(), holder: seen.record, judged: true,
+		write: newWrite(), holder: seen.record,
 	})
 }
 
@@ -497,29 +484,38 @@ func (st *Store) Save(ctx context.Context, s *Session) error {
 	return st.put(ctx, s, s.Revision, newWrite())
 }
 
-// Room is nil while s, as it is now, could be stored, else a *room.FullError.
-// A surface asks before what it does elsewhere for a submission (a cart made
-// or written in Django); Create and SaveSubmitted then decide it as they
-// store.
-func (st *Store) Room(ctx context.Context, s *Session) error {
-	raw, err := text.JSON(s)
+// Reserve keeps room for s as it is to be stored, for a caller's submission,
+// until the release it returns is called; without room it is a
+// *room.FullError. A surface reserves before what it does elsewhere for the
+// submission (a cart made or written in Django, another checkout canceled), so
+// no later step is refused for room. An account of none always has room.
+func (st *Store) Reserve(
+	ctx context.Context, s *Session,
+) (release func(), err error) {
+	next := *s
+	// What the first save adds, which has its length already.
+	next.Revision = uuid.Nil.String()
+	if next.CartID == "" {
+		next.CartID = uuid.Nil.String()
+	}
+	raw, err := text.JSON(&next)
 	if err != nil {
-		return fmt.Errorf("checkout: encode: %w", err)
+		return nil, fmt.Errorf("checkout: encode: %w", err)
 	}
-	err = st.room.Ask(ctx, s.Account, s.Schema, sessionKey(s.Schema, s.ID), raw)
-	if err != nil && !errors.As(err, new(*room.FullError)) {
-		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	reserved, err := st.room.Reserve(ctx, s.Account, s.Schema,
+		sessionKey(s.Schema, s.ID), raw, st.lockTTL)
+	if err != nil {
+		if errors.As(err, new(*room.FullError)) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	return err
-}
-
-// SaveSubmitted is Save for what a caller submitted, which can make the
-// session longer: it is stored only while the session's Account has room, else
-// it is a *room.FullError and nothing is written.
-func (st *Store) SaveSubmitted(ctx context.Context, s *Session) error {
-	return st.store(ctx, s, save{
-		over: s.Revision, write: newWrite(), judged: true,
-	})
+	return func() {
+		// Best effort: expiry covers a release that fails.
+		ctx, cancel := st.Settling(ctx)
+		defer cancel()
+		_ = reserved.Release(ctx)
+	}, nil
 }
 
 // put stores s as w, while stored is the revision Redis holds.
@@ -553,8 +549,6 @@ type save struct {
 	// marker, when not "", is the session lock's as the caller took it:
 	// another's is ErrLocked.
 	marker string
-	// judged: only while the session's Account has room.
-	judged bool
 }
 
 func (st *Store) store(ctx context.Context, s *Session, how save) error {
@@ -583,21 +577,16 @@ func (st *Store) store(ctx context.Context, s *Session, how save) error {
 	}
 	args := []any{how.over, next.Revision, raw, ttl, s.ID, how.holder,
 		how.marker, counted}
-	if how.judged && counted == "1" {
-		args = append(args, st.room.Limits()...)
-	}
-	answer, err := saveScript.Run(ctx, st.rdb, keys, args...).Int64Slice()
+	answer, err := saveScript.Run(ctx, st.rdb, keys, args...).Int()
 	if err != nil {
 		return fmt.Errorf("%w: save: %w", ErrUnavailable, err)
 	}
-	switch answer[0] {
+	switch answer {
 	case saveStored:
 	case saveCartHeld:
 		return ErrCartHeld
 	case saveLocked:
 		return ErrLocked
-	case saveNoRoom:
-		return st.room.Refusal(s.Account, answer[1])
 	default:
 		return ErrSessionChanged
 	}
