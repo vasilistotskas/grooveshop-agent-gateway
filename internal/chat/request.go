@@ -71,10 +71,15 @@ func (a *chatAttribution) toDjango() *django.Attribution {
 	}
 }
 
-// writtenRune drops, for strings.Map, a control character that no one writes in
-// a message: every one but a new line and a tab. JSON spells such a character
-// with six bytes, so the conversation would be longer than its messages.
+// writtenRune is, for strings.Map, a character of a message as it is kept.
+// Unicode's line and paragraph separators are new lines, and a control
+// character that no one writes, every one but a new line and a tab, is dropped.
+// Go's JSON spells each of these with six bytes, so the conversation would be
+// longer than its messages.
 func writtenRune(r rune) rune {
+	if r == '\u2028' || r == '\u2029' {
+		return '\n'
+	}
 	if unicode.IsControl(r) && r != '\n' && r != '\t' {
 		return -1
 	}

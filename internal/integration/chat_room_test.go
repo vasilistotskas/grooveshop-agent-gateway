@@ -98,6 +98,9 @@ func TestAConversationIsStoredAsLongAsItsMessages(t *testing.T) {
 		"control characters": {
 			"μία\nσειρά\tκαι" + strings.Repeat("\x01\r", 900) + " άλλη",
 			"μία\nσειρά\tκαι άλλη"},
+		"line separators": {
+			"μία" + strings.Repeat("\u2028\u2029", 900) + "άλλη",
+			"μία" + strings.Repeat("\n", 1800) + "άλλη"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			events := postChatAs(t, gw.URL, http.Header{},
@@ -110,7 +113,8 @@ func TestAConversationIsStoredAsLongAsItsMessages(t *testing.T) {
 			var stored struct{ Turns []struct{ Text string } }
 			require.NoError(t, json.Unmarshal([]byte(raw), &stored))
 			assert.Equal(t, tc.stored, stored.Turns[0].Text)
-			assert.Less(t, len(raw), len(tc.stored)+400)
+			assert.Less(t, len(raw), len(tc.stored)+
+				strings.Count(tc.stored, "\n")+400, `a new line is "\n"`)
 		})
 	}
 }
