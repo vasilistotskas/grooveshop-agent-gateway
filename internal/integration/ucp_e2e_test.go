@@ -199,8 +199,8 @@ type checkoutFaults struct {
 	// asked for.
 	paymentLink  atomic.Bool
 	paymentLinks atomic.Int32
-	// orderPaid makes an online order answered to a repeated creation
-	// read as paid.
+	// orderPaid makes an online order read as paid, in a read of it and in
+	// the answer to a repeated creation.
 	orderPaid atomic.Bool
 	// orderCreate makes order creation answer 502 — an outcome the
 	// gateway cannot know.
@@ -495,6 +495,11 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					order["paymentDecidedBy"] = nil
 				}
 				order["paymentAwaitsReview"] = faults.orderAwaitsReview.Load()
+				if faults.orderPaid.Load() {
+					order["paymentStatus"] = django.PaymentStatusCompleted
+					order["paymentHoldExpiresAt"] = nil
+					order["paymentDecidedBy"] = nil
+				}
 			}
 			if canceled {
 				order["status"] = "CANCELED"
@@ -730,6 +735,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					w.WriteHeader(status)
 					_, _ = w.Write([]byte(body))
 				}
+				empties := false
 				whole := r.Method == http.MethodPut &&
 					r.URL.Path == "/api/v1/cart/item"
 				if whole {
@@ -738,7 +744,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					r.Body = io.NopCloser(bytes.NewReader(raw))
 					var list struct{ Items []any }
 					assert.NoError(t, json.Unmarshal(raw, &list))
-					faults.cartEmpty.Store(len(list.Items) == 0)
+					empties = len(list.Items) == 0
 				}
 				switch {
 				// The cart went with its order: Django sets the list of
@@ -781,6 +787,10 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 						`{"non_field_errors": [{"message": "`+msg+
 						`", "code": "insufficient_stock"}]}}`)
 				default:
+					// Only a list the store takes changes the cart.
+					if whole {
+						faults.cartEmpty.Store(empties)
+					}
 					inner.ServeHTTP(w, r)
 				}
 			})

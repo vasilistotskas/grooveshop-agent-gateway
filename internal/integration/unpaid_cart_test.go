@@ -45,6 +45,8 @@ func TestAnUnpaidCartRefusalIsAnsweredAsWhatItIs(t *testing.T) {
 
 				assert.Empty(t, a.status, "answered as placed")
 				assertUnpaidRefusal(t, surface.name, a)
+				assert.Equal(t, surface.name == "ucp", len(a.products) > 0,
+					"UCP shows the checkout")
 				assert.Equal(t, bookkeeping{
 					Session: checkout.StatusReadyForComplete,
 					Key:     keySpent,

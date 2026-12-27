@@ -92,6 +92,26 @@ func TestAnOrderAcceptsTheLegalTextsItsCheckoutLinked(t *testing.T) {
 	}
 }
 
+// A UCP refusal for edited terms links the texts in force, and stores them. The
+// same call is refused again; a new one, with no read between, places the order
+// under them.
+func TestAUCPRefusalLinksTheTextsInForce(t *testing.T) {
+	stack := startUCPGateway(t)
+	surface := surfacesByName(t, stack)["ucp"]
+	ctx := t.Context()
+	id, key := surface.ready(t), uuid.NewString()
+	setFault(t, &stack.faults.termsEdited)
+	refused := surface.answer(ctx, id, key, nil)
+	require.Contains(t, refused.refusal, "legal_document_changed")
+	require.NotEmpty(t, refused.products)
+
+	assert.Equal(t, refused, surface.answer(ctx, id, key, nil))
+	assert.Equal(t, "completed",
+		surface.complete(ctx, id, uuid.NewString(), nil))
+	assert.Equal(t, legalDocumentsOf(editedTermsHash),
+		stack.faults.legalSent.Load())
+}
+
 // A read after the store edited its terms, which the buyer may never
 // have been shown (an agent's background read), does not move the
 // versions the order accepts: it sends those the checkout linked first,
@@ -156,6 +176,7 @@ func TestALegalTextTheStoreHasNoneOfPlacesNoOrder(t *testing.T) {
 						"legal_document_unavailable")
 					assert.Contains(t, answer.refusal,
 						"Do not complete again")
+					assert.NotEmpty(t, answer.products, "in the checkout")
 				case "acp":
 					assert.Equal(t, "400 legal_document_unavailable",
 						answer.refusal)

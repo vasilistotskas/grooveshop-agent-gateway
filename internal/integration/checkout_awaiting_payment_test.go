@@ -79,6 +79,18 @@ func TestACheckoutAwaitingItsPaymentFollowsItsOrder(t *testing.T) {
 			stack.storedSession(t, id).Status, "stored as it read")
 	})
 
+	// Its payment event reached a pod that does not read this release's
+	// sessions, or was lost: the read asks Django itself.
+	t.Run("a read finds its order paid", func(t *testing.T) {
+		id := awaitingPayment(t, ucpSurface)
+		stack.faults.orderPaid.Store(true)
+		t.Cleanup(func() { stack.faults.orderPaid.Store(false) })
+
+		assert.Equal(t, "completed", ucpSurface.read(ctx, id).status)
+		assert.Equal(t, checkout.StatusCompleted,
+			stack.storedSession(t, id).Status, "stored as it read")
+	})
+
 	t.Run("an event cancels it with its order", func(t *testing.T) {
 		id := awaitingPayment(t, ucpSurface)
 

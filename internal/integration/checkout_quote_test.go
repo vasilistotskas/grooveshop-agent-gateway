@@ -219,6 +219,8 @@ func TestACartChangedAtTheSameTotalIsNotOrdered(t *testing.T) {
 			switch surface.name {
 			case "ucp":
 				assert.Contains(t, refused.refusal, "cart_changed")
+				assert.Equal(t, []string{"2"}, refused.products,
+					"the refusal shows the cart as it is now")
 			case "acp":
 				assert.Equal(t, "400 cart_changed", refused.refusal)
 			}

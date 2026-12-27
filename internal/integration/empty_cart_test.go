@@ -84,6 +84,26 @@ func TestAnACPUpdateThatEmptiesTheCartIsNotReady(t *testing.T) {
 	assert.True(t, stack.faults.cartEmpty.Load(), "the store took the list")
 }
 
+// Lines the store refuses leave the cart as it was: still empty.
+func TestARefusedUpdateOfAnEmptyCartLeavesItEmpty(t *testing.T) {
+	stack := startUCPGateway(t)
+	base := stack.gw.URL + "/acp/checkout_sessions"
+	id := acpReady(t, base)
+	update := func(items []any) surfaceAnswer {
+		return acpAnswer(t.Context(), base+"/"+id, uuid.NewString(),
+			map[string]any{"line_items": items})
+	}
+	require.Empty(t, update([]any{}).products)
+	setFault(t, &stack.faults.lineShort)
+
+	refused := update([]any{map[string]any{"id": "1", "quantity": 3}})
+
+	assert.Equal(t, "not_ready_for_payment", refused.status, refused.refusal)
+	assert.Contains(t, refused.text, "out_of_stock")
+	assert.Empty(t, refused.products)
+	assert.Contains(t, refused.text, "holds no items")
+}
+
 // A UCP checkout started on an empty cart needs its lines beside the rest:
 // its text says so too.
 func TestACheckoutStartedOnAnEmptyCartSaysItNeedsItems(t *testing.T) {
