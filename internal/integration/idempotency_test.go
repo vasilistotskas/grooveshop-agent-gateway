@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,6 +40,15 @@ func (stack ucpStack) keyScripts(
 		return act(seen.Add(1))
 	}))
 	t.Cleanup(func() { ended.Store(true) })
+}
+
+// keepsAnswer reports whether cmd puts an answer in the idempotency key record.
+func keepsAnswer(cmd redis.Cmder, record string) bool {
+	return savesKey(cmd, record) && slices.ContainsFunc(cmd.Args(),
+		func(arg any) bool {
+			value, _ := arg.(string)
+			return strings.HasPrefix(value, `{"request":`)
+		})
 }
 
 // setFault turns a fault on until the test ends, and returns what turns it
@@ -167,9 +177,7 @@ func TestIdempotency(t *testing.T) {
 				return nil
 			})
 			first := s.answer(ctx, id, key, nil)
-			// The claim, the answer; UCP's before and after it is shown.
-			assert.EqualValues(t, map[string]int{"acp": 2, "ucp": 3}[s.name],
-				scripts.Load(), "each answer is kept once")
+			assert.EqualValues(t, 2, scripts.Load(), "a claim and an answer")
 			shown := fixtureShownTotal.Amount
 			if s.name == "ucp" {
 				shown += 450
@@ -181,94 +189,29 @@ func TestIdempotency(t *testing.T) {
 			assert.Equal(t, creates+1, faults.orderCreates.Load())
 		})
 
-	row("5 the refusal could not be recorded",
-		func(t *testing.T, s completionSurface) {
+	// Redis did not confirm the write that keeps the refusal. A UCP call that
+	// does not know what its key keeps shows and stores no total, and says so;
+	// ACP's refusal shows none.
+	unconfirmed := map[string]string{
+		"acp": "400 total_changed", "ucp": `"code":"unavailable"`,
+	}
+	for name, made := range map[string]bool{
+		"5 the refusal could not be kept":          false,
+		"5 the refusal is kept and its reply lost": true,
+	} {
+		row(name, func(t *testing.T, s completionSurface) {
 			ctx := t.Context()
 			id, key := s.ready(t), uuid.NewString()
+			record := s.keyName(id, key)
 			placed := faults.ordersPlaced.Load()
 			before := stack.storedSession(t, id).Shown
 			setFault(t, &faults.codFee)
 			var down atomic.Bool
 			down.Store(true)
-			stack.keyScripts(t, s.keyName(id, key), func(n int32) error {
-				if n > 1 && down.Load() {
-					return errRedisDown
-				}
-				return nil
-			})
-
-			first := s.answer(ctx, id, key, nil)
-
-			assert.Contains(t, first.refusal, "total_changed")
-			assert.Empty(t, first.products, "no checkout is shown")
-			assert.Equal(t, before, stack.storedSession(t, id).Shown)
-			down.Store(false)
-			assert.Contains(t, s.answer(ctx, id, key, nil).refusal,
-				inTheWay[s.name])
-
-			// Its claim over, the call runs at the total shown before.
-			stack.lapse(t, s.keyName(id, key))
-			assert.Contains(t, s.answer(ctx, id, key, nil).refusal,
-				"total_changed")
-			assert.Equal(t, placed, faults.ordersPlaced.Load())
-		})
-
-	// fenceEnds lets a fenced key's time run out.
-	fenceEnds := func(t *testing.T, record string) {
-		t.Helper()
-		raw, err := stack.rdb.Get(t.Context(), record).Result()
-		require.NoError(t, err)
-		var held map[string]any
-		require.NoError(t, json.Unmarshal([]byte(raw), &held))
-		require.NotEmpty(t, held["openUntil"], "the key is not fenced")
-		held["openUntil"] = time.Now().Add(-time.Second)
-		ended, err := json.Marshal(held)
-		require.NoError(t, err)
-		require.NoError(t, stack.rdb.Set(t.Context(), record, ended,
-			redis.KeepTTL).Err())
-	}
-
-	row("35 again while the refusal is rendered",
-		func(t *testing.T, s completionSurface) {
-			ctx := t.Context()
-			id, key := s.ready(t), uuid.NewString()
-			creates := faults.orderCreates.Load()
-			setFault(t, &faults.codFee)
-			last := map[string]int32{"acp": 2, "ucp": 3}[s.name]
-			var between surfaceAnswer
-			stack.keyScripts(t, s.keyName(id, key), func(n int32) error {
-				if n == last {
-					between = s.answer(ctx, id, key, nil)
-				}
-				return nil
-			})
-
-			first := s.answer(ctx, id, key, nil)
-
-			assert.Contains(t, first.refusal, "total_changed")
-			assert.Contains(t, between.refusal, inTheWay[s.name])
-			assert.Equal(t, first, s.answer(ctx, id, key, nil))
-			assert.Equal(t, creates+1, faults.orderCreates.Load())
-		})
-
-	// Redis did not confirm the write that puts the shown checkout in the
-	// fence's place: whether it was made or not, the call is told to ask again,
-	// and is then told one thing for good.
-	for name, made := range map[string]bool{
-		"36 the shown checkout is kept and its reply lost": true,
-		"36 the shown checkout could not be kept":          false,
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			s := surfaces["ucp"]
-			id, key := s.ready(t), uuid.NewString()
-			record := s.keyName(id, key)
-			setFault(t, &faults.codFee)
-			var scripts atomic.Int32
 			stack.rdb.AddHook(redisAround(func(
 				cmd redis.Cmder, run func() error,
 			) error {
-				if !savesKey(cmd, record) || scripts.Add(1) != 3 {
+				if !down.Load() || !keepsAnswer(cmd, record) {
 					return run()
 				}
 				if made {
@@ -282,53 +225,152 @@ func TestIdempotency(t *testing.T) {
 
 			first := s.answer(ctx, id, key, nil)
 
-			assert.Contains(t, first.refusal, `"code":"unavailable"`)
-			assert.Contains(t, first.refusal, "no order was placed")
-			assert.Contains(t, first.refusal, "with the same")
-			assert.Empty(t, first.products)
-			creates := faults.orderCreates.Load()
+			down.Store(false)
+			assert.Contains(t, first.refusal, unconfirmed[s.name])
+			assert.Empty(t, first.products, "no checkout is shown")
+			assert.Equal(t, before, stack.storedSession(t, id).Shown)
 			if !made {
 				assert.Contains(t, s.answer(ctx, id, key, nil).refusal,
 					inTheWay[s.name])
-				fenceEnds(t, record)
+				// Its claim over, the call runs at the total shown before.
+				stack.lapse(t, record)
 			}
 			settled := s.answer(ctx, id, key, nil)
 			assert.Contains(t, settled.refusal, "total_changed")
-			assert.Equal(t, made, len(settled.products) > 0)
 			assert.Equal(t, settled, s.answer(ctx, id, key, nil))
-			assert.Equal(t, creates, faults.orderCreates.Load())
+			assert.Equal(t, placed, faults.ordersPlaced.Load())
 		})
 	}
 
-	t.Run("37 the refused checkout could not be rendered",
+	row("35 again while the refusal is rendered",
+		func(t *testing.T, s completionSurface) {
+			ctx := t.Context()
+			id, key := s.ready(t), uuid.NewString()
+			record := s.keyName(id, key)
+			creates := faults.orderCreates.Load()
+			setFault(t, &faults.codFee)
+			var between atomic.Pointer[surfaceAnswer]
+			stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {
+				if keepsAnswer(cmd, record) && between.Load() == nil {
+					a := s.answer(ctx, id, key, nil)
+					between.Store(&a)
+				}
+				return nil
+			}))
+
+			first := s.answer(ctx, id, key, nil)
+
+			assert.Contains(t, first.refusal, "total_changed")
+			require.NotNil(t, between.Load())
+			assert.Contains(t, between.Load().refusal, inTheWay[s.name])
+			assert.Equal(t, first, s.answer(ctx, id, key, nil))
+			assert.Equal(t, creates+1, faults.orderCreates.Load())
+		})
+
+	for name, tc := range map[string]struct {
+		fault            *atomic.Bool
+		refused, anewFor string
+	}{
+		"36 and 37 a new total cannot be rendered": {
+			&faults.codFee, "total_changed", "total_changed"},
+		"36 and 37 new terms cannot be rendered": {
+			&faults.termsEdited, "legal_document_changed", "missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			s := surfaces["ucp"]
+			id, key := s.ready(t), uuid.NewString()
+			placed := faults.ordersPlaced.Load()
+			setFault(t, tc.fault)
+			off := func() { faults.quoteDown.Store(false) }
+			t.Cleanup(off)
+			ordered := func(r *http.Request) {
+				if r.Method+" "+r.URL.Path == "POST /api/v1/order" {
+					faults.quoteDown.Store(true)
+				}
+			}
+			faults.before.Store(&ordered)
+			t.Cleanup(func() { faults.before.Store(nil) })
+
+			first := s.answer(ctx, id, key, nil)
+
+			faults.before.Store(nil)
+			off()
+			assert.Contains(t, first.refusal, tc.refused)
+			assert.Contains(t, first.refusal,
+				"Read the checkout with get_checkout")
+			assert.Empty(t, first.products)
+			assert.Equal(t, first, s.answer(ctx, id, key, nil))
+			assert.Contains(t, s.answer(ctx, id, uuid.NewString(), nil).refusal,
+				tc.anewFor)
+			assert.Equal(t, placed, faults.ordersPlaced.Load())
+		})
+	}
+
+	t.Run("38 what the refusal shows could not be stored",
 		func(t *testing.T) {
 			ctx := t.Context()
 			s := surfaces["ucp"]
 			id, key := s.ready(t), uuid.NewString()
+			record := s.keyName(id, key)
+			placed := faults.ordersPlaced.Load()
 			before := stack.storedSession(t, id).Shown
 			setFault(t, &faults.codFee)
-			stack.keyScripts(t, s.keyName(id, key), func(n int32) error {
-				if n == 2 {
-					faults.quoteDown.Store(true)
+			var kept, up atomic.Bool
+			stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {
+				if keepsAnswer(cmd, record) {
+					kept.Store(true)
+				}
+				if kept.Load() && !up.Load() &&
+					savesKey(cmd, sessionRedisKey(id)) {
+					return errRedisDown
 				}
 				return nil
-			})
-			t.Cleanup(func() { faults.quoteDown.Store(false) })
+			}))
 
 			first := s.answer(ctx, id, key, nil)
 
-			faults.quoteDown.Store(false)
+			up.Store(true)
 			assert.Contains(t, first.refusal, "total_changed")
-			assert.Contains(t, first.refusal,
-				"Read the checkout with get_checkout")
-			assert.Empty(t, first.products)
-			assert.Equal(t, before.Total, stack.storedSession(t, id).Shown.Total)
-			creates := faults.orderCreates.Load()
-			assert.Contains(t, s.answer(ctx, id, key, nil).refusal,
-				inTheWay[s.name])
-			fenceEnds(t, s.keyName(id, key))
+			assert.NotEmpty(t, first.products)
+			assert.Equal(t, before, stack.storedSession(t, id).Shown)
 			assert.Equal(t, first, s.answer(ctx, id, key, nil))
-			assert.Equal(t, creates, faults.orderCreates.Load())
+			assert.Contains(t, s.answer(ctx, id, uuid.NewString(), nil).refusal,
+				"total_changed")
+			assert.Equal(t, placed, faults.ordersPlaced.Load())
+			completes(t, s, id, uuid.NewString(), placed)
+		})
+
+	// The first call's claim and lock are over as it comes to keep its refusal,
+	// and the same call, sent again, has placed the order.
+	row("39 a refusal that comes after its claim",
+		func(t *testing.T, s completionSurface) {
+			ctx := t.Context()
+			id, key := s.ready(t), uuid.NewString()
+			record := s.keyName(id, key)
+			placed := faults.ordersPlaced.Load()
+			off := setFault(t, &faults.codFee)
+			var second atomic.Pointer[surfaceAnswer]
+			var late atomic.Bool
+			stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {
+				if keepsAnswer(cmd, record) && late.CompareAndSwap(false, true) {
+					stack.lapse(t, record)
+					stack.lapse(t, lockRedisKey(id))
+					off()
+					a := s.answer(ctx, id, key, nil)
+					second.Store(&a)
+				}
+				return nil
+			}))
+
+			first := s.answer(ctx, id, key, nil)
+
+			assert.Contains(t, first.refusal, unconfirmed[s.name])
+			assert.Empty(t, first.products)
+			require.NotNil(t, second.Load())
+			assert.Equal(t, "completed", second.Load().status)
+			assert.Equal(t, *second.Load(), s.answer(ctx, id, key, nil))
+			assert.Equal(t, placed+1, faults.ordersPlaced.Load())
 		})
 
 	for name, tc := range map[string]struct {
@@ -1007,29 +1049,51 @@ func TestIdempotencyWithoutRoom(t *testing.T) {
 		"the order gave its checkout's room back")
 }
 
-// A refusal whose checkout there is no room to show is given without it, and the
-// key keeps that.
-func TestARefusalIsKeptWithoutTheCheckoutThatDoesNotFit(t *testing.T) {
-	ctx := t.Context()
-	stack := startUCPGatewayWith(t,
-		func(h http.Handler) http.Handler { return h }, 60_000)
-	s := surfacesByName(t, stack)["ucp"]
-	id, key := s.ready(t), uuid.NewString()
-	// The caller may hold 10,000 bytes: the refusal alone fits what is left.
-	const slot = 5 * 60 * 1000
-	require.NoError(t, stack.rdb.HSet(ctx, "ag:room:answers:127.0.0.1",
-		time.Now().Add(time.Hour).UnixMilli()/slot, 8_000).Err())
-	setFault(t, &stack.faults.codFee)
+// Row 37: a refusal whose checkout there is no room to keep shows and stores
+// nothing, so a new complete with no read between is refused again: nothing is
+// ordered at a total, or under terms, that no answer showed.
+func TestARefusalWithoutRoomForItsCheckoutStoresNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fault func(*checkoutFaults) *atomic.Bool
+		anew  string
+	}{
+		"a new total": {func(f *checkoutFaults) *atomic.Bool {
+			return &f.codFee
+		}, "total_changed"},
+		"new terms": {func(f *checkoutFaults) *atomic.Bool {
+			return &f.termsEdited
+		}, "missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			stack := startUCPGatewayWith(t,
+				func(h http.Handler) http.Handler { return h }, 60_000)
+			s := surfacesByName(t, stack)["ucp"]
+			id := s.ready(t)
+			total := stack.storedSession(t, id).Shown.Total
+			// The caller may hold 10,000 bytes: the refusal alone would fit
+			// what is left, its checkout does not.
+			const slot = 5 * 60 * 1000
+			const room = "ag:room:answers:127.0.0.1"
+			require.NoError(t, stack.rdb.HSet(ctx, room,
+				time.Now().Add(time.Hour).UnixMilli()/slot, 8_000).Err())
+			setFault(t, tc.fault(stack.faults))
 
-	first := s.answer(ctx, id, key, nil)
+			for range 2 {
+				refused := s.answer(ctx, id, uuid.NewString(), nil)
+				assert.Contains(t, refused.refusal, `"code":"throttled"`)
+				assert.Equal(t, total, stack.storedSession(t, id).Shown.Total)
+			}
+			require.NoError(t, stack.rdb.Del(ctx, room).Err())
+			anew := s.answer(ctx, id, uuid.NewString(), nil)
 
-	assert.Contains(t, first.refusal, "total_changed")
-	assert.Contains(t, first.refusal, "Read the checkout with get_checkout")
-	assert.Empty(t, first.products)
-	raw, err := stack.rdb.Get(ctx, s.keyName(id, key)).Result()
-	require.NoError(t, err)
-	assert.Contains(t, raw, "total_changed")
-	assert.NotContains(t, raw, "line_items")
+			assert.Contains(t, anew.refusal, tc.anew)
+			assert.NotEmpty(t, anew.products)
+			assert.Zero(t, stack.faults.ordersPlaced.Load())
+			assert.Equal(t, "completed",
+				s.answer(ctx, id, uuid.NewString(), nil).status)
+		})
+	}
 }
 
 // A kept refusal quotes little of an id the request sent, however long.

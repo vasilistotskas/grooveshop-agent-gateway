@@ -141,9 +141,6 @@ type keyRecord struct {
 	Answer  json.RawMessage `json:"answer"`
 	// Account is whose room the record takes, read by room.Lua.
 	Account room.Account `json:"account,omitzero"`
-	// OpenUntil is until when the call may keep another answer in this one's
-	// place (HeldKey.Fence); zero for the answer the call gave.
-	OpenUntil time.Time `json:"openUntil,omitzero"`
 }
 
 // KeyState is what a call finds its key to be.
@@ -187,9 +184,6 @@ func (st *Store) TakeKey(ctx context.Context, c KeyedCall) (TakenKey, error) {
 		return TakenKey{}, fmt.Errorf("%w: corrupt idempotency record: %w",
 			ErrUnavailable, err)
 	}
-	if time.Now().Before(rec.OpenUntil) {
-		return TakenKey{State: KeyBusy}, nil
-	}
 	if rec.Request != c.Fingerprint {
 		return TakenKey{State: KeyReused}, nil
 	}
@@ -215,7 +209,7 @@ type HeldKey struct {
 func (k *HeldKey) Keep(
 	ctx context.Context, answer any, account room.Account,
 ) error {
-	return k.keep(ctx, keyRecord{Account: account}, answer, counted{})
+	return k.keep(ctx, answer, account, counted{})
 }
 
 // KeepUnchanged is Keep for the answer to a call that changed nothing, of which
@@ -224,42 +218,25 @@ func (k *HeldKey) Keep(
 func (k *HeldKey) KeepUnchanged(
 	ctx context.Context, answer any, account room.Account,
 ) error {
-	return k.keep(ctx, keyRecord{Account: account}, answer, k.unchanged())
-}
-
-// Fence is KeepUnchanged for a call that has not decided its answer yet, and
-// from here on must not run again: answer is what the key is left with if the
-// call never keeps the one it gives. Until it does, or a call cannot run any
-// more, the same call sent again finds the key busy.
-func (k *HeldKey) Fence(
-	ctx context.Context, answer any, account room.Account,
-) error {
-	return k.keep(ctx, keyRecord{
-		Account: account, OpenUntil: time.Now().Add(k.st.claimTTL),
-	}, answer, k.unchanged())
-}
-
-// unchanged counts an answer among the few a checkout's keys keep to calls that
-// changed nothing.
-func (k *HeldKey) unchanged() counted {
-	return counted{
+	return k.keep(ctx, answer, account, counted{
 		tally: k.call.family() + "kept:" + k.call.Session, most: mostKept,
-	}
+	})
 }
 
 func (k *HeldKey) keep(
-	ctx context.Context, rec keyRecord, answer any, in counted,
+	ctx context.Context, answer any, account room.Account, in counted,
 ) error {
 	raw, err := text.JSON(answer)
 	if err != nil {
 		return fmt.Errorf("checkout: encode answer: %w", err)
 	}
-	if rec.Account != (room.Account{}) {
-		in.ledgers = rec.Account.Keys(k.call.Schema)
+	if account != (room.Account{}) {
+		in.ledgers = account.Keys(k.call.Schema)
 		in.limits = k.st.room.Limits()
 	}
-	rec.Request, rec.Answer = k.call.Fingerprint, raw
-	value, err := text.JSON(rec)
+	value, err := text.JSON(keyRecord{
+		Request: k.call.Fingerprint, Answer: raw, Account: account,
+	})
 	if err != nil {
 		return fmt.Errorf("checkout: encode idempotency: %w", err)
 	}
@@ -269,7 +246,7 @@ func (k *HeldKey) keep(
 	if err != nil {
 		return fmt.Errorf("checkout: keep answer: %w", err)
 	}
-	if err := k.st.room.Refusal(rec.Account, wait); err != nil {
+	if err := k.st.room.Refusal(account, wait); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotKept, err)
 	}
 	return nil

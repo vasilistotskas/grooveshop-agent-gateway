@@ -1859,7 +1859,8 @@ func (h *handlers) checkoutResult(
 // as one placed and not rendered; an open one as unavailable, or as busy
 // or changed when another call holds or stored it: a total that is not
 // stored is never published, since its order would be placed at the one
-// stored before.
+// stored before. A refused complete renders its own (refusedToPlace): its key
+// has to keep the answer before the total is stored.
 func (h *handlers) rendered(
 	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
 	neg ucp.Negotiated,

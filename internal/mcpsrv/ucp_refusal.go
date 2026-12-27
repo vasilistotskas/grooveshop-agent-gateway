@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -243,14 +244,11 @@ func refusedResult(c *call, err error) (CheckoutResult, bool) {
 }
 
 // refusedToPlace answers a complete that placed no order, for its checkout
-// now, which is open: with the checkout, once the call's key keeps the
-// refusal. Rendering the checkout stores the total it shows, so the key is
-// fenced first (checkout.HeldKey.Fence), with the error response, which shows
-// none: whatever fails after it, the same call never runs again, to order at a
-// total nobody saw. Then the key keeps the checkout. The error response is given
-// when that cannot be rendered, or takes more room than there is: the key is
-// left with it. A refusal there is no room to fence is throttled: its key is
-// free, and nothing is shown.
+// now, which is open: with the checkout, or the error response when that cannot
+// be rendered. The key keeps the answer first, and only then does the checkout
+// store the total it shows, which the next order is placed at: whatever fails
+// before, a call that runs, the same or a new one, is judged at the total last
+// shown. An answer the key does not keep is not given, and shows nothing.
 func (h *handlers) refusedToPlace(
 	ctx context.Context, c *call, now *checkout.Session, err error,
 ) (*mcp.CallToolResult, CheckoutResult, error) {
@@ -258,34 +256,41 @@ func (h *handlers) refusedToPlace(
 	if !ok || plain.again {
 		return nil, CheckoutResult{}, err
 	}
-	fenced := h.keepBy(ctx, c, nil, plain, c.key.Fence, answersOf(ctx))
-	if errors.Is(fenced, checkout.ErrNotKept) {
+	res, out := (*mcp.CallToolResult)(nil), plain
+	stored := now.Shown
+	payload, renderErr := h.deps.UCP.BuildCheckout(ctx, c.t, now,
+		c.neg.Declaration(ucp.CapabilityCheckout))
+	if renderErr == nil {
+		res, out = refusalIn(c, now, payload, err)
+	}
+	kept := h.keep(ctx, c, res, out)
+	if errors.Is(kept, checkout.ErrNotKept) {
 		return nil, CheckoutResult{}, errNotKept
 	}
 	c.settled = true
-	if fenced == nil {
-		res, shown, renderErr := h.withRefusal(ctx, c, now, err)
-		if renderErr == nil {
-			kept := h.keep(ctx, c, res, shown)
-			if kept == nil {
-				return res, shown, nil
-			}
-			if !errors.Is(kept, checkout.ErrNotKept) {
-				return nil, CheckoutResult{}, errRefusalUnsettled
-			}
+	if kept != nil {
+		return nil, CheckoutResult{}, errRefusalUnsettled
+	}
+	if renderErr == nil && now.Shown != stored {
+		if err := h.deps.Checkout.StoreShown(
+			ctx, ucpCaller(ctx), now); err != nil {
+			h.deps.Log.WarnContext(ctx, "checkout: shown total not stored",
+				slog.String("session", now.ID),
+				slog.String("error", err.Error()))
 		}
 	}
-	return nil, plain, nil
+	return res, out, nil
 }
 
-// errRefusalUnsettled answers a complete that placed no order and whose key may
-// hold the checkout it was to be shown, or only the fence: the write's reply was
-// lost. Neither is given, for the same call sent again is answered by the key.
+// errRefusalUnsettled answers a complete that placed no order and does not know
+// what its key keeps: the write's reply was lost, or the call outlived its claim
+// and the same call, sent again, has the key.
 var errRefusalUnsettled = &mcptool.ToolError{Code: mcptool.CodeUnavailable,
 	RetryAfter: mcptool.UnavailableRetryAfter,
-	Hint: "no order was placed, and the store's checkout records did not " +
-		"confirm why. Send the same complete_checkout call again shortly, " +
-		"with the same meta.idempotency-key, to be told"}
+	Hint: "this call placed no order, and the store's checkout records did " +
+		"not confirm why. Send the same complete_checkout call again " +
+		"shortly, with the same meta.idempotency-key: its answer is the " +
+		"one that counts"}
 
 // errNotKept answers a complete that placed no order and whose refusal there is
 // no room to keep (checkout.ErrNotKept). It names no wait: only another refusal
@@ -310,7 +315,16 @@ func (h *handlers) withRefusal(
 	if renderErr != nil {
 		return nil, zero, err
 	}
-	r, _ := refusalOf(err, out.checkout.LineItems, severityRecoverable)
+	res, out := refusalIn(c, s, out.checkout, err)
+	return res, out, nil
+}
+
+// refusalIn is err, a refusal, as the checkout rendered for it says it.
+func refusalIn(
+	c *call, s *checkout.Session, payload *ucp.Checkout, err error,
+) (*mcp.CallToolResult, CheckoutResult) {
+	out := CheckoutResult{checkout: payload}
+	r, _ := refusalOf(err, payload.LineItems, severityRecoverable)
 	if errors.As(err, new(*django.CartLinesRefusedError)) {
 		// Where a ToolError's hint says it (linesNotSet): at the end.
 		r.messages[len(r.messages)-1].Text += " " + checkoutUnchanged
@@ -326,5 +340,5 @@ func (h *handlers) withRefusal(
 	for _, m := range r.messages {
 		texts = append(texts, m.Text)
 	}
-	return textResult("%s", strings.Join(texts, " ")), out, nil
+	return textResult("%s", strings.Join(texts, " ")), out
 }

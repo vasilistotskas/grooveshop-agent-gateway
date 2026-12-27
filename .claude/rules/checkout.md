@@ -187,11 +187,11 @@ Loads when working on a checkout session on either surface, its completion, its 
     refused an order for.** Showing one stores its total, and the next
     order is placed at it: a platform that lost the answer and sent the
     same call again would order at a total nobody saw. So a refused UCP
-    complete fences its key first (`HeldKey.Fence`: it holds the refusal
-    without the checkout, for a call that dies, and is in use until the
-    call has kept what it gives), then shows the checkout and keeps that
-    (`refusedToPlace`). When Redis does not confirm which of the two the
-    key holds, the call gives neither: `unavailable`, and the same call
+    complete renders the checkout, keeps that answer against its key, and
+    only then stores what it shows (`refusedToPlace`): one write to the
+    key, and a failure anywhere before leaves the total last shown. When
+    Redis does not confirm the key's write, or another call has the key
+    by then, nothing is shown or stored: `unavailable`, and the same call
     again is told (`errRefusalUnsettled`). One whose key is freed shows
     no checkout.
   - go-redis sends a command again when its reply was lost, so each
