@@ -27,6 +27,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Handler serves the merchant-side Agentic Checkout REST API. Platform
@@ -649,7 +650,8 @@ func (a *heldResponse) noteKept() {
 	}
 	e.Message += msgRefusalKept
 	a.body.Reset()
-	_ = json.NewEncoder(&a.body).Encode(e)
+	raw, _ := text.JSON(e) // strings always encode
+	a.body.Write(raw)
 }
 
 // statusCode is the status sent: net/http's 200 for an answer that wrote
@@ -687,7 +689,7 @@ var errClaimLapsed = errors.New(
 func (h *Handler) storeIdem(
 	r *http.Request, claim *checkout.Claim, scope string, rec idemRecord,
 ) error {
-	raw, err := json.Marshal(rec)
+	raw, err := text.JSON(rec)
 	if err != nil {
 		return err
 	}
@@ -1811,7 +1813,7 @@ func (h *Handler) encode(
 	w http.ResponseWriter, r *http.Request, s *checkout.Session,
 	payload *Session,
 ) ([]byte, bool) {
-	body, err := json.Marshal(payload)
+	body, err := text.JSON(payload)
 	if err != nil {
 		h.renderFailed(w, r, s, err)
 		return nil, false

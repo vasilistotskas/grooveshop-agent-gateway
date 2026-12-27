@@ -8,7 +8,6 @@ package mcptool
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Problem is one validation or publish-check issue reported by a tool
@@ -62,11 +62,8 @@ type ToolError struct {
 }
 
 func (e *ToolError) Error() string {
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(e)
-	return strings.TrimSpace(b.String())
+	raw, _ := text.JSON(e) // strings and numbers always encode
+	return string(raw)
 }
 
 // The gateway's codes, for failures Django gave no code for, or whose

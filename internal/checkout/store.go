@@ -1,7 +1,6 @@
 package checkout
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 var (
@@ -54,8 +54,9 @@ const (
 	// way: the UCP order object requires `checkout_id` for
 	// reconciliation, and the store keeps sending order events (shipped,
 	// delivered) long after the session's 24h. The link must survive for
-	// as long as an agent might reasonably ask about an order. It is a
-	// few short strings per order, so retention costs almost nothing.
+	// as long as an agent might reasonably ask about an order. It holds two
+	// ids, the store's domain and two of the platform's URLs, each of a
+	// bounded length (ucp.ValidatePlatformURL), so a year of it is small.
 	orderLinkTTL = 365 * 24 * time.Hour
 
 	// lockSteps sizes the session lock, in upstream timeouts: the calls
@@ -511,9 +512,9 @@ func (st *Store) Save(ctx context.Context, s *Session) error {
 // or written in Django); Create and SaveSubmitted then decide it as they
 // store.
 func (st *Store) Room(ctx context.Context, s *Session) error {
-	raw, err := encode(s)
+	raw, err := text.JSON(s)
 	if err != nil {
-		return err
+		return fmt.Errorf("checkout: encode: %w", err)
 	}
 	err = st.room.Ask(ctx, s.Account, s.Schema, sessionKey(s.Schema, s.ID), raw)
 	if err != nil && !errors.As(err, new(*room.FullError)) {
@@ -582,9 +583,9 @@ func (st *Store) store(ctx context.Context, s *Session, how save) error {
 	// Zero or less ends a placed session whose day has passed: the
 	// script deletes it, under the same check as a write.
 	ttl := next.keptUntil(next.UpdatedAt).Sub(next.UpdatedAt).Milliseconds()
-	raw, err := encode(&next)
+	raw, err := text.JSON(&next)
 	if err != nil {
-		return err
+		return fmt.Errorf("checkout: encode: %w", err)
 	}
 	counted := "0"
 	if next.Account != (room.Account{}) {
@@ -613,18 +614,6 @@ func (st *Store) store(ctx context.Context, s *Session, how save) error {
 	s.Revision, s.UpdatedAt = next.Revision, next.UpdatedAt
 	s.ExpiresAt, s.Account = next.ExpiresAt, next.Account
 	return nil
-}
-
-// encode is a session as Redis holds it: only ever read back, so a URL's "&"
-// is not escaped for HTML to six times its size.
-func encode(s *Session) ([]byte, error) {
-	var raw bytes.Buffer
-	enc := json.NewEncoder(&raw)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(s); err != nil {
-		return nil, fmt.Errorf("checkout: encode: %w", err)
-	}
-	return bytes.TrimSuffix(raw.Bytes(), []byte("\n")), nil
 }
 
 // Current reports whether s is still the stored session: nil, or
@@ -852,7 +841,7 @@ func placedKey(schema, id string) string {
 // session, kept as long as a placed session is. Each write is attempted
 // whatever became of the other.
 func (st *Store) IndexOrder(ctx context.Context, s *Session) error {
-	link, err := json.Marshal(OrderLink{
+	link, err := text.JSON(OrderLink{
 		CheckoutID: s.ID, Domain: s.Domain, WebhookURL: s.WebhookURL,
 		Platform: s.Platform,
 	})

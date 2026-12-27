@@ -185,7 +185,7 @@ Loads when working on a checkout session on either surface, its completion, its 
     `cancel_checkout` sent again is answered with the canceled checkout for
     that half hour and as a missing one after it (a cancel's key keeps no
     answer of its own, where the spec asks for 24 hours). The
-    mark is written before Django is asked, and the save after the
+    in-progress mark is written before Django is asked, and the save after the
     answer can fail: a session Django refused the order of must not
     read "an order may exist" for a day because Redis failed twice
     (the second attempt sends the same revision, so a first that was

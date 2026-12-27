@@ -139,7 +139,7 @@ config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront
 | `internal/httpmw`, `internal/obs` | Request id, access log, rate limit, metrics, recover; slog JSON, Prometheus, health | `httpmw-obs.md` |
 | `internal/storefront` | Every link into the Nuxt storefront | `storefront-links.md` |
 | `internal/httphdr` | `If-None-Match` and `Accept-Encoding` parsing for the feeds and the Server Card | `feeds.md` |
-| `internal/text` | Rune-safe truncation. Byte-index cuts split Greek runes; use `text.Runes` / `text.Ellipsize` | |
+| `internal/text` | Rune-safe truncation (byte-index cuts split Greek runes; use `text.Runes` / `text.Ellipsize`) and `text.JSON`, the encoder of all that Redis keeps | |
 | `internal/media`, `internal/money` | Image URLs from the store's template; integer cents | |
 | `internal/integration`, `internal/realstack` | Docker-backed tests; the gateway image against a real Django | |
 | `testdata/fixtures/django/` | Recorded upstream responses for the DTO decode tests. They are hand-recorded, so they prove decoding, not that Django still sends a field: that is the consumer contract's job (below) | `django-consumer-contract.md` |
@@ -177,8 +177,10 @@ one for an area before changing it, and always from elsewhere.
   linked first.
 - **A buyer's fields have the store's lengths, and what callers leave in
   Redis has a limit** (`internal/room`): `docs/redis-room.md`. A new text of
-  a caller's gets its length before it is stored, and a new kind of value a
-  caller can cause gets an account.
+  a caller's gets its length before it is stored, judged as it is kept
+  (trimmed, resolved), and a new kind of value a caller can cause gets an
+  account. JSON for Redis is `text.JSON`, never `json.Marshal`, which spells
+  `&`, `<` and `>` six times as long.
 - **UCP** (negotiation, the canonical checkout tools' wire shapes, the
   OpenRPC `schema` URL, `get_order`, order webhooks): the conventions are in
   `.claude/rules/ucp.md`, which loads with `internal/ucp/**`. Read it before
