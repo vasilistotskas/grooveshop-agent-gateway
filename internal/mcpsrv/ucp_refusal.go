@@ -12,7 +12,9 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
@@ -246,7 +248,8 @@ func refusedResult(c *call, err error) (CheckoutResult, bool) {
 // now, which is open: with the checkout, once the call's key keeps the
 // refusal. The key keeps the error response first, which shows no total,
 // and then the checkout in its place. So whatever fails between the two, no
-// total is stored that the same call, run again, would order at.
+// total is stored that the same call, run again, would order at. A refusal there
+// is no room to keep shows none either, and is throttled: its key is free.
 func (h *handlers) refusedToPlace(
 	ctx context.Context, c *call, now *checkout.Session, err error,
 ) (*mcp.CallToolResult, CheckoutResult, error) {
@@ -254,14 +257,29 @@ func (h *handlers) refusedToPlace(
 	if !ok || plain.again {
 		return nil, CheckoutResult{}, err
 	}
-	if !h.keep(ctx, c, nil, plain) {
-		return nil, plain, nil
+	kept := h.keep(ctx, c, nil, plain)
+	if full, ok := errors.AsType[*room.FullError](kept); ok {
+		return nil, CheckoutResult{}, notKept(full)
 	}
-	res, shown, renderErr := h.withRefusal(ctx, c, now, err)
-	if renderErr == nil {
-		return res, shown, nil
+	c.settled = true
+	if kept == nil {
+		res, shown, renderErr := h.withRefusal(ctx, c, now, err)
+		if renderErr == nil && h.keep(ctx, c, res, shown) == nil {
+			return res, shown, nil
+		}
 	}
 	return nil, plain, nil
+}
+
+// notKept answers a complete that placed no order and whose refusal there is no
+// room to keep: its caller's room in Redis is taken, or the checkout's keys keep
+// as many refusals as they may.
+func notKept(full *room.FullError) error {
+	return &mcptool.ToolError{Code: mcptool.CodeThrottled,
+		RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
+		Hint: "no order was placed, and too many completes were refused for " +
+			"this checkout or this caller to take another now; read it with " +
+			"get_checkout, settle what it says, wait, then complete"}
 }
 
 // withRefusal answers a refused update, complete or cancel with the checkout

@@ -23,6 +23,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
@@ -509,14 +510,14 @@ func keptAgainstKey(orderUnsettled bool, status int) bool {
 
 // settle stores the held answer against its key, or frees the key for an
 // answer that is not kept. It returns nil when the key holds the answer or
-// was to be freed. errClaimLapsed: the claim lapsed and another request took
+// was to be freed. checkout.ErrClaimLapsed: the claim lapsed and another request took
 // the key, so nothing was written. Any other error: the answer may or may
 // not be stored.
 func (h *Handler) settle(r *http.Request, k *keyed) error {
 	status := k.rec.statusCode()
 	if !keptAgainstKey(k.orderUnsettled, status) {
 		if err := k.held.Free(r.Context()); err != nil {
-			h.logUnsettled(r, k, "free", err)
+			h.logUnsettled(r, k, err)
 		}
 		return nil
 	}
@@ -530,12 +531,9 @@ func (h *Handler) settle(r *http.Request, k *keyed) error {
 	if allow, ok := k.rec.header["Allow"]; ok && len(allow) > 0 {
 		answer.Allow = &allow[0]
 	}
-	kept, err := k.held.Keep(r.Context(), answer)
-	if err == nil && !kept {
-		err = errClaimLapsed
-	}
+	err := k.held.Keep(r.Context(), answer, room.Account{})
 	if err != nil {
-		h.logUnsettled(r, k, "keep", err)
+		h.logUnsettled(r, k, err)
 	}
 	return err
 }
@@ -599,23 +597,12 @@ func (a *heldResponse) send(w http.ResponseWriter) {
 	_, _ = w.Write(a.body.Bytes())
 }
 
-// errClaimLapsed is logged for a key its request could not record: the
-// request ran past its claim, and another request holds the key or has
-// settled it.
-var errClaimLapsed = errors.New(
-	"the claim lapsed and another request has the key")
-
 // logUnsettled reports a key left as its claim wrote it, in flight until
 // the claim lapses, which answers the platform's retry 409 until then;
 // or a key that became another request's.
-func (h *Handler) logUnsettled(
-	r *http.Request, k *keyed, action string, err error,
-) {
+func (h *Handler) logUnsettled(r *http.Request, k *keyed, err error) {
 	h.log.ErrorContext(r.Context(), "acp: idempotency key not settled",
-		slog.String("operation", k.call.Operation),
-		slog.String("session", k.call.Session),
-		slog.String("action", action),
-		slog.String("error", err.Error()))
+		slog.Any("call", k.call), slog.String("error", err.Error()))
 }
 
 // saveFailed answers a session that could not be stored: one that
@@ -841,7 +828,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil, s == nil:
 		k.rec.send(w)
-	case !errors.Is(err, errClaimLapsed):
+	case !errors.Is(err, checkout.ErrClaimLapsed):
 		// Whether the key holds this response is not known, so the
 		// session is not handed out: answered 201 without its record, a
 		// retry of the key would create a second one. It is not
@@ -1584,6 +1571,10 @@ func (h *Handler) completeError(
 	case errors.Is(err, checkout.ErrUnavailable),
 		errors.Is(err, checkout.ErrCartHeld):
 		writeUnavailable(w, msgRecordsUnavailable)
+	// ErrClaimLapsed is a key's, and is answered as claimKey answers one
+	// another request holds.
+	case errors.Is(err, checkout.ErrClaimLapsed):
+		writeInFlight(w, idemRetryAfter, msgKeyInFlight)
 	case errors.Is(err, checkout.ErrPayWayUnavailable),
 		errors.Is(err, checkout.ErrPaymentMethodUnsupported):
 		writeError(w, http.StatusBadRequest, Error{

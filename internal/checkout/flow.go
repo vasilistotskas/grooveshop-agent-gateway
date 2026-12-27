@@ -132,9 +132,9 @@ func CompletionBudget(upstreamTimeout time.Duration) time.Duration {
 // Complete has returned, each step on a context of its own from
 // Store.Settling: settle its idempotency key by its answer (HeldKey) and
 // release the session lock (Store.Lock). A UCP complete that was refused
-// keeps two answers, and renders its checkout between them, which it cannot
-// once its context has ended: it takes no more steps from there. A step
-// added there is counted here, or the shutdown window does not hold it.
+// settles its key twice, before and after it renders its checkout: a render
+// fails once the context has ended, so at most one of the two is left then. A
+// step added there is counted here, or the shutdown window does not hold it.
 const settleSteps = 2
 
 // CompletionTail is the longest an order completion keeps its request

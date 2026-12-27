@@ -25,8 +25,10 @@ ACP 2026-04-17, the idempotency RFC: "Same key + identical body → server MUST 
 1. A call takes its key before it reads the checkout or takes its lock.
 2. An answer that is **final** is kept against the key for 24 hours, a refusal included. The same call again gets the same answer, whatever has changed since.
 3. An answer that asks for **the same call again** (an outage, a throttle, a conflict, an outcome the store has not confirmed) frees the key. The same call again runs.
-4. A new attempt after a final refusal takes a new key. The refusal says so.
+4. A new attempt after a final refusal takes a new key. The refusal says so. After a lost answer the platform sends the same key, or reads the checkout first.
 5. A complete that was refused shows the checkout, with the total now, only once its key keeps a refusal. The next order is placed at the total last shown, so a call that could still run again must never be the one that showed it.
+
+6. What a key keeps for a caller has a limit: an answer that placed no order takes the caller's room in Redis ([redis-room.md](redis-room.md)), and one checkout's keys keep 20 of them. Past either a refusal is `throttled` and its key is free. No kept answer is dropped to make room: its call would run again.
 
 Each surface owns one mapping from its own answers to "final" or "again": `keptAgainstKey` (ACP, by status) and `nextAfter` (UCP, by the refusal).
 
@@ -52,7 +54,7 @@ Each surface owns one mapping from its own answers to "final" or "again": `keptA
 | 14 | Two at once, `K` and `K2` | One order; while it is placed the loser is a `conflict`, afterwards the placed checkout | The same, with 409 | the loser's: freed, afterwards kept |
 | 15 | Another payload under `K`, after an order or after a refusal | JSON-RPC error `-32000`, `idempotency_conflict`; nothing is done | 422 `idempotency_conflict` | as it was |
 | 16 | The same arguments in another member order or number spelling | The same call | The same call | kept |
-| 17 | `K` on another checkout, or on another operation of the same one | A call of its own | A call of its own | its own |
+| 17 | `K` on another operation, or on another checkout | Another operation: a call of its own. Another checkout: a signed platform's is another payload (row 15), an unsigned caller's a call of its own | A call of its own | its own |
 | 18 | `K` from another platform (another signature, or none) | A call of its own: never the first platform's answer | One platform per store | its own |
 | 19 | The keys cannot be read or written (Redis) | `unavailable`; nothing is done | 503; nothing is done | none |
 | 20 | The gateway died holding `K` | `conflict` until the claim ends, then runs against the checkout as it is | 409 until then, then the same | in flight, then free |
@@ -60,6 +62,11 @@ Each surface owns one mapping from its own answers to "final" or "again": `keptA
 | 22 | A cancel; again with `K` | The same canceled checkout, also when the first answer could not be given | The same | kept (freed by an answer that could not be given) |
 | 23 | A cancel of a canceled checkout with `K2` | `checkout_closed`, in the canceled checkout | 405 | kept |
 | 24 | More than 24 hours later | Runs as a new call | The same | expired |
+| 25 | As 4, and the platform sends `K2` without reading the checkout | The order is placed at the total the lost answer showed. The platform broke its rule (below) | Refused again: no answer has shown the new total | `K2`'s own |
+| 26 | The order awaits its payment; again, once it is paid | The first answer: `requires_escalation` with its payment page. `get_checkout` tells the state now | No such case: ACP places collect-later orders only | kept |
+| 27 | A guest's or customer's checkout whose keys keep 20 refusals already; one more, with a new key | `throttled` with `retryAfterSeconds`; no order, and no total is shown | No limit: the store's own platform | freed; the 20 stay |
+| 28 | A caller, store or pool with no room in Redis (redis-room.md); a complete that is refused | `throttled` with `retryAfterSeconds`; no order, and no total is shown | No limit | freed |
+| 29 | As 28; a complete that places its order | The order: it waits for no room, and its answer takes none | The same | kept |
 
 Each row's test is named after its number: `TestIdempotency/<number>…` in `internal/integration/idempotency_test.go`. The rules of one surface alone (ACP's create, an ACP replay's headers) are in `acp_idempotency_test.go`, and which refusals UCP keeps in `TestWhichRefusalsAKeyKeeps`.
 
@@ -70,6 +77,10 @@ Each row's test is named after its number: `TestIdempotency/<number>…` in `int
 - **A complete's refusal that its key does not keep shows no open checkout** on UCP (rows 5 and 8): it is the spec's error response. Rule 5 is why.
 - **UCP keeps nothing for a checkout that is not held** (row 21). The answer cannot change, and any caller reaches `/mcp`, so ids nobody holds must not fill Redis. ACP's callers carry the store's token.
 
+- **A new key after a lost answer is the platform's fault** (row 25). The refusal it lost showed the new total, which is what the next order is placed at. The specification forbids the new key ("The Platform **MUST NOT** use a new idempotency key for that retry"), and advises to read the checkout first. The gateway cannot tell a lost answer from one that was read.
+- **A replay tells what the call was answered, not the checkout's state** (row 26): a platform sends a buyer to a payment page from `get_checkout`.
+- **An unsigned caller's key is scoped to the checkout too** (row 17). UCP scopes a key "Per-client, per-operation type". A signed platform is a client. Unsigned callers cannot be told apart, so one's key must not meet another's.
+
 ## The record
 
-`ag:{schema}:idem:v4:{caller}:{operation}[:{checkout}]:{key}`, where the caller is `acp`, `ucp`, or `ucp@` and the hash of the platform that signed the call. While its call runs it holds `inflight:<token>`, for as long as the call can take when the store answers each request just inside its timeout. Then it holds `{"request": <fingerprint>, "answer": <the answer>}` for 24 hours. The version moves when the record's shape, the fingerprint or the rule changes, so a record of another release is a miss, never misread. A kept answer renders the buyer's contact and address, as the checkout itself does.
+`ag:{schema}:idem:v4:{caller}:{operation}[:{checkout}]:{key}`, where the caller is `acp`, `ucp`, or `ucp@` and the hash of the platform that signed the call. The checkout is left out for a signed platform and for a create. While its call runs it holds `inflight:<token>`, for as long as the call can take when the store answers each request just inside its timeout. Then it holds `{"request": <fingerprint>, "answer": <the answer>}` for 24 hours, with the `account` whose room it takes, if any. `ag:{schema}:idem:v4:kept:{checkout}` counts the refusals one checkout's keys keep. The version moves when the record's shape, the fingerprint or the rule changes, so a record of another release is a miss, never misread. A kept answer renders the buyer's contact and address, as the checkout itself does.

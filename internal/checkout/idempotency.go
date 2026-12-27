@@ -6,7 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 // The idempotency keys of both surfaces: one record and one rule. A call
@@ -44,10 +47,17 @@ const (
 const RefusalKept = " This idempotency key keeps this answer for 24 " +
 	"hours: send a new attempt with a new key."
 
-// KeyedCall is a state-changing call and the key it came with. Both
-// specifications scope a key to its caller and its operation: the same key
-// from another caller, on another operation or on another checkout is
-// another call.
+// mostKept is how many answers the keys of one checkout keep that placed no
+// order: far more attempts than a buyer's corrections take.
+const mostKept = 20
+
+// KeyedCall is a state-changing call and the key it came with. A key is scoped
+// to its caller and its operation: the same key from another caller or on
+// another operation is another call. On another checkout it is another payload
+// of a platform that signed (UCP: "Per-client, per-operation type"), whose
+// fingerprint names the checkout. ACP scopes a key to its endpoint, and
+// callers that did not sign cannot be told apart: there the checkout is part
+// of the scope.
 type KeyedCall struct {
 	Schema string
 	// Caller is the surface, and the platform whose signature the call
@@ -61,6 +71,12 @@ type KeyedCall struct {
 	Fingerprint string
 }
 
+// LogValue names the call in a log line, without its key.
+func (c KeyedCall) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("operation", c.Operation),
+		slog.String("session", c.Session))
+}
+
 // redisKey is where the call's record is. The key itself comes last, and
 // what precedes it is of a fixed form, so no two calls share one.
 func (c KeyedCall) redisKey() string {
@@ -69,11 +85,14 @@ func (c KeyedCall) redisKey() string {
 		caller += "@" + hashed([]byte(c.Caller.Platform))
 	}
 	scope := c.Operation
-	if c.Session != "" {
+	if c.Session != "" && c.Caller.Platform == "" {
 		scope += ":" + c.Session
 	}
-	return "ag:" + c.Schema + ":idem:" + keyVersion + ":" + caller + ":" +
-		scope + ":" + c.Key
+	return c.family() + caller + ":" + scope + ":" + c.Key
+}
+
+func (c KeyedCall) family() string {
+	return "ag:" + c.Schema + ":idem:" + keyVersion + ":"
 }
 
 // Mark names the call in the session it changes (Session.AppliedBy). The
@@ -118,6 +137,8 @@ func Fingerprint(raw []byte) (string, error) {
 type keyRecord struct {
 	Request string          `json:"request"`
 	Answer  json.RawMessage `json:"answer"`
+	// Account is whose room the record takes, read by room.Lua.
+	Account room.Account `json:"account,omitzero"`
 }
 
 // KeyState is what a call finds its key to be.
@@ -174,29 +195,45 @@ type HeldKey struct {
 	call  KeyedCall
 }
 
-// Keep records the call's answer against its key, and reports whether the
-// key holds it: not when the claim lapsed and another call has the key. On
-// an error it may or may not. It outlives ctx (Store.Settling): a key left
-// in flight refuses the retry until its claim lapses. An answer kept is
-// replaced by keeping another.
-func (k *HeldKey) Keep(ctx context.Context, answer any) (bool, error) {
+// Keep records the call's answer against its key, and is nil when the key holds
+// it. The answer takes room in Redis from account: it is a *room.FullError when
+// that has none, or when the checkout's keys keep mostKept such answers
+// already, and the key keeps what it held. The zero Account is for an answer
+// that placed an order, which waits for no room, and for the store's own
+// platform. ErrClaimLapsed: another call has the key. On any other error the
+// key may or may not hold it.
+//
+// It outlives ctx (Store.Settling): a key left in flight refuses the retry
+// until its claim lapses. An answer kept is replaced by keeping another.
+func (k *HeldKey) Keep(
+	ctx context.Context, answer any, account room.Account,
+) error {
 	raw, err := json.Marshal(answer)
 	if err != nil {
-		return false, fmt.Errorf("checkout: encode answer: %w", err)
+		return fmt.Errorf("checkout: encode answer: %w", err)
 	}
-	rec, err := json.Marshal(keyRecord{
-		Request: k.call.Fingerprint, Answer: raw,
+	var in counted
+	if account != (room.Account{}) {
+		in = counted{
+			ledgers: account.Keys(k.call.Schema),
+			limits:  k.st.room.Limits(),
+			tally:   k.call.family() + "kept:" + k.call.Session,
+			most:    mostKept,
+		}
+	}
+	value, err := json.Marshal(keyRecord{
+		Request: k.call.Fingerprint, Answer: raw, Account: account,
 	})
 	if err != nil {
-		return false, fmt.Errorf("checkout: encode idempotency: %w", err)
+		return fmt.Errorf("checkout: encode idempotency: %w", err)
 	}
 	ctx, cancel := k.st.Settling(ctx)
 	defer cancel()
-	kept, err := k.claim.Settle(ctx, string(rec), keptAnswerTTL)
-	if kept && err == nil {
-		k.claim.marker = string(rec)
+	wait, err := k.claim.settle(ctx, string(value), keptAnswerTTL, in)
+	if err != nil {
+		return fmt.Errorf("checkout: keep answer: %w", err)
 	}
-	return kept, err
+	return k.st.room.Refusal(account, wait)
 }
 
 // Free gives the key back for the same call to run again. It outlives ctx,
@@ -204,5 +241,8 @@ func (k *HeldKey) Keep(ctx context.Context, answer any) (bool, error) {
 func (k *HeldKey) Free(ctx context.Context) error {
 	ctx, cancel := k.st.Settling(ctx)
 	defer cancel()
-	return k.claim.Release(ctx)
+	if err := k.claim.Release(ctx); err != nil {
+		return fmt.Errorf("checkout: free key: %w", err)
+	}
+	return nil
 }

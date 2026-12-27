@@ -8,7 +8,7 @@ import (
 )
 
 // A key's record is under a versioned family, scoped to the caller, the
-// operation and the checkout: a record of another shape, written by a pod
+// operation and, for a caller that did not sign, the checkout: a record of another shape, written by a pod
 // of another release, is under another key and never read.
 func TestIdempotencyKeysAreVersionedAndScoped(t *testing.T) {
 	const id = "6f1c2a52-3d8e-4c55-9a0f-0c6a2b9e1d11"
@@ -24,7 +24,7 @@ func TestIdempotencyKeysAreVersionedAndScoped(t *testing.T) {
 			Operation: OperationComplete, Session: id},
 		"ucp:cancel:" + id + ":k": {Caller: ucp,
 			Operation: OperationCancel, Session: id},
-		"ucp@" + hashed([]byte(signer)) + ":cancel:" + id + ":k": {
+		"ucp@" + hashed([]byte(signer)) + ":cancel:k": {
 			Caller:    Caller{Protocol: ProtocolUCP, Platform: signer},
 			Operation: OperationCancel, Session: id},
 	} {

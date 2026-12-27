@@ -59,7 +59,7 @@ var inTheWay = map[string]string{
 // named after its row's number, and holds it on both surfaces.
 func TestIdempotency(t *testing.T) {
 	stack := startUCPGateway(t)
-	surfaces := completionSurfaces(t, stack)
+	surfaces := surfacesByName(t, stack)
 	base := stack.gw.URL + "/acp/checkout_sessions"
 	p := newPlatform(t, stack)
 	faults := stack.faults
@@ -160,7 +160,15 @@ func TestIdempotency(t *testing.T) {
 			id, key := s.ready(t), uuid.NewString()
 			creates := faults.orderCreates.Load()
 			setFault(t, &faults.codFee)
+			var scripts atomic.Int32
+			stack.keyScripts(t, s.keyName(id, key), func(n int32) error {
+				scripts.Store(n)
+				return nil
+			})
 			first := s.answer(ctx, id, key, nil)
+			// The claim, the answer; UCP's before and after it is shown.
+			assert.EqualValues(t, map[string]int{"acp": 2, "ucp": 3}[s.name],
+				scripts.Load(), "each answer is kept once")
 			shown := fixtureShownTotal.Amount
 			if s.name == "ucp" {
 				shown += 450
@@ -208,7 +216,7 @@ func TestIdempotency(t *testing.T) {
 	// what the key keeps names no total, and still runs nothing.
 	t.Run("5 the shown checkout could not be recorded", func(t *testing.T) {
 		ctx := t.Context()
-		s := surfacesByName(t, stack)["ucp"]
+		s := surfaces["ucp"]
 		id, key := s.ready(t), uuid.NewString()
 		setFault(t, &faults.codFee)
 		stack.keyScripts(t, s.keyName(id, key), func(n int32) error {
@@ -218,14 +226,12 @@ func TestIdempotency(t *testing.T) {
 			return nil
 		})
 		first := s.answer(ctx, id, key, nil)
-		require.NotEmpty(t, first.products, "the checkout is shown")
+		assert.Contains(t, first.refusal, "total_changed")
+		assert.Contains(t, first.refusal, "Read the checkout with get_checkout")
+		assert.Empty(t, first.products, "the key does not hold the checkout")
 		creates := faults.orderCreates.Load()
 
-		again := s.answer(ctx, id, key, nil)
-
-		assert.Contains(t, again.refusal, "total_changed")
-		assert.Contains(t, again.refusal, "Read the checkout with get_checkout")
-		assert.Empty(t, again.products)
+		assert.Equal(t, first, s.answer(ctx, id, key, nil))
 		assert.Equal(t, creates, faults.orderCreates.Load())
 	})
 
@@ -310,7 +316,7 @@ func TestIdempotency(t *testing.T) {
 		})
 
 	t.Run("10 the payment link failed", func(t *testing.T) {
-		s := surfacesByName(t, stack)["ucp"]
+		s := surfaces["ucp"]
 		id, key := s.readyKeeping(t), uuid.NewString()
 		placed := faults.ordersPlaced.Load()
 		off := setFault(t, &faults.paymentLink)
@@ -526,6 +532,17 @@ func TestIdempotency(t *testing.T) {
 		checkoutGone(t, complete("unsigned", owner.meta(key)))
 		assert.Equal(t, structured(t, first),
 			structured(t, complete("owner", owner.meta(key))))
+
+		// 17: a platform that signed is one client, and its key on another
+		// checkout is another payload.
+		_, err := sessions["owner"].CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "complete_checkout", Arguments: map[string]any{
+				"meta": owner.meta(key), "id": uuid.NewString(),
+				"checkout": map[string]any{"payment": map[string]any{}},
+			}})
+		rpcErr, ok := errors.AsType[*jsonrpc.Error](err)
+		require.True(t, ok, "want a JSON-RPC error, got %v", err)
+		assert.EqualValues(t, -32000, rpcErr.Code)
 	})
 
 	row("19 the keys cannot be read", func(t *testing.T, s completionSurface) {
@@ -617,4 +634,110 @@ func TestIdempotency(t *testing.T) {
 
 		completes(t, s, id, key, placed)
 	})
+
+	row("25 a new key after a lost answer",
+		func(t *testing.T, s completionSurface) {
+			ctx := t.Context()
+			id := s.ready(t)
+			placed := faults.ordersPlaced.Load()
+			setFault(t, &faults.codFee)
+			require.Contains(t, s.answer(ctx, id, uuid.NewString(), nil).refusal,
+				"total_changed")
+
+			next := s.answer(ctx, id, uuid.NewString(), nil)
+
+			if s.name == "acp" {
+				assert.Equal(t, "400 total_changed", next.refusal)
+				assert.Equal(t, placed, faults.ordersPlaced.Load())
+				return
+			}
+			assert.Equal(t, "completed", next.status, next.refusal)
+			assert.Equal(t, map[string]any{
+				"amount":   float64(fixtureShownTotal.Amount + 450),
+				"currency": fixtureShownTotal.Currency,
+			}, (*faults.lastOrder.Load())["expectedTotal"],
+				"the total the lost answer showed")
+		})
+
+	t.Run("26 the order was paid since", func(t *testing.T) {
+		ctx := t.Context()
+		s := surfaces["ucp"]
+		id, key := s.readyKeeping(t), uuid.NewString()
+		first := s.answer(ctx, id, key, nil)
+		require.Equal(t, "requires_escalation", first.status, first.refusal)
+		require.Equal(t, http.StatusNoContent,
+			stack.pushOrderEvent(t, "COMPLETED"))
+
+		assert.Equal(t, first, s.answer(ctx, id, key, nil))
+		assert.Equal(t, "completed", s.read(ctx, id).status)
+	})
+
+	t.Run("27 a checkout refused too often", func(t *testing.T) {
+		ctx := t.Context()
+		s := surfaces["ucp"]
+		id, firstKey := s.ready(t), uuid.NewString()
+		placed := faults.ordersPlaced.Load()
+		off := setFault(t, &faults.stockShort)
+		first := s.answer(ctx, id, firstKey, nil)
+		for range 19 {
+			require.Contains(t, s.answer(ctx, id, uuid.NewString(), nil).refusal,
+				"out_of_stock")
+		}
+		before, key := stack.storedSession(t, id).Shown, uuid.NewString()
+		setFault(t, &faults.codFee)
+
+		refused := s.answer(ctx, id, key, nil)
+
+		assert.Contains(t, refused.refusal, `"code":"throttled"`)
+		assert.Contains(t, refused.refusal, "no order was placed")
+		assert.Equal(t, keyReleased, keyState(t, s, id, key))
+		assert.Equal(t, before, stack.storedSession(t, id).Shown)
+		assert.Equal(t, first, s.answer(ctx, id, firstKey, nil),
+			"no kept answer is dropped")
+		off()
+		faults.codFee.Store(false)
+		completes(t, s, id, key, placed)
+	})
+}
+
+// Rows 28 and 29: what a caller's keys keep takes the room of its checkouts. A
+// refusal there is no room for is throttled and shows nothing; an order waits
+// for none, and its answer takes none.
+func TestIdempotencyWithoutRoom(t *testing.T) {
+	ctx := t.Context()
+	stack := startUCPGatewayWith(t,
+		func(h http.Handler) http.Handler { return h }, 60_000)
+	s := surfacesByName(t, stack)["ucp"]
+	const account = "ag:room:guests:127.0.0.1"
+	id := s.ready(t)
+	open := ledger(t, stack.rdb, account)
+	off := setFault(t, &stack.faults.stockShort)
+	kept := 0
+	var key string
+	for {
+		key = uuid.NewString()
+		a := s.answer(ctx, id, key, nil)
+		if strings.Contains(a.refusal, `"code":"throttled"`) {
+			break
+		}
+		require.Contains(t, a.refusal, "out_of_stock")
+		raw, err := stack.rdb.Get(ctx, s.keyName(id, key)).Result()
+		require.NoError(t, err)
+		open += int64(len(raw)) + 384
+		assert.Equal(t, open, ledger(t, stack.rdb, account))
+		kept++
+		require.Less(t, kept, 10, "the room was never full")
+	}
+	require.NotZero(t, kept)
+	n, err := stack.rdb.Exists(ctx, s.keyName(id, key)).Result()
+	require.NoError(t, err)
+	assert.Zero(t, n, "its key is free")
+	off()
+
+	placed := s.answer(ctx, id, key, nil)
+
+	assert.Equal(t, "completed", placed.status, placed.refusal)
+	assert.Equal(t, placed, s.answer(ctx, id, key, nil))
+	assert.Less(t, ledger(t, stack.rdb, account), open,
+		"the order gave its checkout's room back, and took none")
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 // keptAnswer is what a complete's or a cancel's key keeps
@@ -50,13 +51,13 @@ func (h *handlers) takeKey(
 	if err != nil {
 		return refusedBy(invalidInput("the arguments are not JSON")).answer
 	}
-	keyed := checkout.KeyedCall{
+	c.keyed = checkout.KeyedCall{
 		Schema: c.t.SchemaName, Caller: ucpCaller(ctx),
 		Operation: c.op.keyed, Session: c.id,
 		Key: c.meta.IdempotencyKey, Fingerprint: fingerprint,
 	}
-	c.mark = keyed.Mark()
-	taken, err := h.deps.Checkout.TakeKey(ctx, keyed)
+	c.mark = c.keyed.Mark()
+	taken, err := h.deps.Checkout.TakeKey(ctx, c.keyed)
 	var kept keptAnswer
 	if err == nil && taken.State == checkout.KeyAnswered {
 		err = json.Unmarshal(taken.Answer, &kept)
@@ -85,32 +86,38 @@ func (h *handlers) takeKey(
 	return busy
 }
 
-// settleKey keeps the call's answer against its key, or frees the key for
-// one that asks for the same call again (CheckoutResult.again) or is a
-// protocol error. The answer stands whatever becomes of the key: it says
-// what the call did.
+// settleKey keeps the call's answer against its key, or frees the key for one
+// that asks for the same call again (CheckoutResult.again), is a protocol
+// error, or that there is no room to keep. The last is no refusal to place an
+// order (refusedToPlace keeps those itself): run again, the call finds the
+// checkout as it left it. The answer stands whatever becomes of the key: it
+// says what the call did.
 func (h *handlers) settleKey(
 	ctx context.Context, c *call, res *mcp.CallToolResult,
 	out CheckoutResult, err error,
 ) {
-	if err == nil && !out.again {
-		h.keep(ctx, c, res, out)
+	if c.settled {
 		return
 	}
+	if err == nil && !out.again {
+		err := h.keep(ctx, c, res, out)
+		if !errors.As(err, new(*room.FullError)) {
+			return
+		}
+	}
 	if err := c.key.Free(ctx); err != nil {
-		h.logUnsettled(ctx, c, "free", err)
+		h.logUnsettled(ctx, c, err)
 	}
 }
 
-// keep keeps an answer against the call's key, and reports whether the key
-// holds it.
+// keep keeps an answer against the call's key, in its caller's room unless the
+// call placed an order.
 func (h *handlers) keep(
 	ctx context.Context, c *call, res *mcp.CallToolResult, out CheckoutResult,
-) bool {
+) error {
 	result, err := json.Marshal(out)
 	if err != nil {
-		h.logUnsettled(ctx, c, "keep", err)
-		return false
+		return err
 	}
 	answer := keptAnswer{Result: result, RefusedAs: out.refusedAs}
 	if res != nil && len(res.Content) > 0 {
@@ -118,22 +125,20 @@ func (h *handlers) keep(
 			answer.Text = text.Text
 		}
 	}
-	kept, err := c.key.Keep(ctx, answer)
-	if err == nil && !kept {
-		err = errors.New("the claim lapsed and another call has the key")
+	account := accountOf(ctx)
+	if c.placed {
+		account = room.Account{}
 	}
-	if err != nil {
-		h.logUnsettled(ctx, c, "keep", err)
+	err = c.key.Keep(ctx, answer, account)
+	if err != nil && !errors.As(err, new(*room.FullError)) {
+		h.logUnsettled(ctx, c, err)
 	}
-	return err == nil
+	return err
 }
 
 // logUnsettled reports a key left as its claim wrote it, in flight until
 // the claim lapses, or one that became another call's.
-func (h *handlers) logUnsettled(
-	ctx context.Context, c *call, action string, err error,
-) {
+func (h *handlers) logUnsettled(ctx context.Context, c *call, err error) {
 	h.deps.Log.ErrorContext(ctx, "ucp: idempotency key not settled",
-		slog.String("operation", c.op.keyed), slog.String("session", c.id),
-		slog.String("action", action), slog.String("error", err.Error()))
+		slog.Any("call", c.keyed), slog.String("error", err.Error()))
 }

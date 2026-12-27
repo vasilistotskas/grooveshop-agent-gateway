@@ -199,8 +199,9 @@ wins over this page.
   read** (`onSession`, `takeKey`): the same call again gets the answer the
   key keeps, the same key with other arguments is `-32000`
   `idempotency_conflict`, and one still running is answered as a busy
-  checkout. The signing platform is part of the key's scope. The rule and
-  every case: `docs/idempotency.md`. A cancel leaves its mark in the
+  checkout. The signing platform is part of the key's scope, and its key used
+  for another checkout is another payload; an unsigned caller's key is
+  scoped to the checkout. The rule and every case: `docs/idempotency.md`. A cancel leaves its mark in the
   checkout (`Session.AppliedBy`), so its own retry is not told that a
   canceled checkout cannot be canceled; another cancel is.
 - **A member of an extension that was not negotiated is ignored,

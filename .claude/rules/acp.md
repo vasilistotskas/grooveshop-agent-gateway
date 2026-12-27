@@ -157,7 +157,7 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     create that ran past its key's claim, with another create holding
     the key by then, discards its session and answers 409: one key
     answers one session. A create whose record could not be written
-    (`settle` returned an error that is not `errClaimLapsed`) does
+    (`settle` returned an error that is not `checkout.ErrClaimLapsed`) does
     not know whether the key holds its response: it answers 503 and
     hands out no session, and does not discard it, because the record
     may name it. A retry of the key replays the session if it was

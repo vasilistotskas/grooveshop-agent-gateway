@@ -88,9 +88,14 @@ type call struct {
 	// key is the idempotency key the call holds while it runs (takeKey);
 	// nil for an operation without one.
 	key *checkout.HeldKey
-	// mark names the call in the checkout it changes
-	// (checkout.KeyedCall.Mark).
-	mark string
+	// keyed is the call as its key knows it, and mark names it in the
+	// checkout it changes (checkout.KeyedCall.Mark).
+	keyed checkout.KeyedCall
+	mark  string
+	// placed: an order exists by this call's doing.
+	placed bool
+	// settled: the key holds the call's answer, or cannot (refusedToPlace).
+	settled bool
 }
 
 // negotiated runs what every canonical checkout tool opens with, then
@@ -1080,7 +1085,7 @@ func (h *handlers) completeCheckout(
 	) {
 		return h.onSession(ctx, c,
 			func(held context.Context, s *checkout.Session) sessionAnswer {
-				return h.completeSession(held, c.t, s, in, c.neg)
+				return h.completeSession(held, c, s, in)
 			},
 			func(now *checkout.Session) toolResult {
 				return h.completeClosed(ctx, c.t, now, c.neg)
@@ -1109,9 +1114,9 @@ func (h *handlers) completeClosed(
 
 // completeSession is complete_checkout once its checkout is loaded.
 func (h *handlers) completeSession(
-	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
-	in CompleteCheckoutIn, neg ucp.Negotiated,
+	ctx context.Context, c *call, s *checkout.Session, in CompleteCheckoutIn,
 ) sessionAnswer {
+	t, neg := c.t, c.neg
 	render := func() (*mcp.CallToolResult, CheckoutResult, error) {
 		return h.checkoutResult(ctx, t, s, neg)
 	}
@@ -1130,6 +1135,7 @@ func (h *handlers) completeSession(
 		if err != nil {
 			return refusedBy(paymentLinkErr(s))
 		}
+		c.placed = true
 		err = h.deps.Checkout.Save(ctx, s)
 		if errors.Is(err, checkout.ErrSessionChanged) {
 			err = h.keepLink(ctx, t, s)
@@ -1147,7 +1153,7 @@ func (h *handlers) completeSession(
 	// one call through.
 	if h.deps.Flow.Resumable(s) {
 		placement, err := h.deps.Flow.Resume(ctx, t, s)
-		return h.placed(ctx, s, placement, err, render)
+		return h.placed(ctx, c, s, placement, err, render)
 	}
 	if closed := h.completeClosed(ctx, t, s, neg); closed != nil {
 		return fromSnapshot(closed)
@@ -1199,13 +1205,13 @@ func (h *handlers) completeSession(
 	}
 
 	placement, err := h.deps.Flow.Complete(ctx, t, s)
-	return h.placed(ctx, s, placement, err, render)
+	return h.placed(ctx, c, s, placement, err, render)
 }
 
 // placed answers a completion by what Flow.Complete or Flow.Resume did.
 func (h *handlers) placed(
-	ctx context.Context, s *checkout.Session, placement checkout.Placement,
-	err error, render toolResult,
+	ctx context.Context, c *call, s *checkout.Session,
+	placement checkout.Placement, err error, render toolResult,
 ) sessionAnswer {
 	if placement == checkout.NothingPlaced {
 		// Refused before the order was sent, or by Django for the order
@@ -1214,6 +1220,7 @@ func (h *handlers) placed(
 	}
 	// Past the in-progress save, which only the stored checkout's own
 	// call passes: what follows is this call's own outcome.
+	c.placed = true
 	return afterSave(func() (*mcp.CallToolResult, CheckoutResult, error) {
 		if err != nil {
 			return nil, CheckoutResult{}, completeErr(s, err)

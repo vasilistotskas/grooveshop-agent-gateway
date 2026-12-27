@@ -167,7 +167,15 @@ Loads when working on a checkout session on either surface, its completion, its 
     `mcpsrv.nextAfter`). `docs/idempotency.md` is the table of cases,
     each held by a test: change it first, then the code. A key is
     taken before the session is read or locked, and is scoped to the
-    caller (surface, signing platform), the operation and the session.
+    caller (surface, signing platform), the operation and, unless a
+    platform signed, the session.
+  - **What the keys keep for a caller has a limit.** An answer that
+    placed no order is counted in the caller's room
+    (`HeldKey.Keep`, `internal/room`), and one checkout's keys keep
+    `mostKept` of them. Past either a refused complete is `throttled`, its
+    key freed and nothing shown (`notKept`). A kept answer is never
+    dropped to make room: its call would run again. An answer that placed
+    an order takes no room and waits for none, and neither does ACP's.
   - **A call that could still run never shows an open checkout it was
     refused an order for.** Showing one stores its total, and the next
     order is placed at it: a platform that lost the answer and sent the

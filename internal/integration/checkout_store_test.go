@@ -422,12 +422,10 @@ func TestACommandSentTwiceIsAnsweredAsDone(t *testing.T) {
 			"ag:demostore:idem:test:settle-twice")
 		require.NoError(t, err)
 		require.NotNil(t, claim)
-		var recorded bool
 		twice.during(t, func() {
-			recorded, err = claim.Settle(ctx, "record", time.Minute)
+			err = claim.Settle(ctx, "record", time.Minute)
 		})
 		require.NoError(t, err)
-		assert.True(t, recorded)
 	})
 }
 
@@ -492,9 +490,7 @@ func TestClaim(t *testing.T) {
 		assert.False(t, claimed, "a second request claimed a held key")
 		assert.Empty(t, settled)
 
-		recorded, err := claim.Settle(ctx, "record", time.Hour)
-		require.NoError(t, err)
-		assert.True(t, recorded)
+		require.NoError(t, claim.Settle(ctx, "record", time.Hour))
 		claimed, settled = held(t, key)
 		assert.False(t, claimed)
 		assert.Equal(t, "record", settled)
@@ -522,20 +518,16 @@ func TestClaim(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, holder)
 
-			recorded, err := lapsed.Settle(ctx, "lapsed", time.Hour)
-			require.NoError(t, err)
-			assert.False(t, recorded)
+			require.ErrorIs(t, lapsed.Settle(ctx, "lapsed", time.Hour),
+				checkout.ErrClaimLapsed)
 			claimed, settled := held(t, key)
 			assert.False(t, claimed)
 			assert.Empty(t, settled, "the holder's claim was written over")
 
 			// Nor its record, once the holder settled.
-			recorded, err = holder.Settle(ctx, "holder", time.Hour)
-			require.NoError(t, err)
-			require.True(t, recorded)
-			recorded, err = lapsed.Settle(ctx, "lapsed", time.Hour)
-			require.NoError(t, err)
-			assert.False(t, recorded)
+			require.NoError(t, holder.Settle(ctx, "holder", time.Hour))
+			require.ErrorIs(t, lapsed.Settle(ctx, "lapsed", time.Hour),
+				checkout.ErrClaimLapsed)
 			require.NoError(t, lapsed.Release(ctx))
 			_, settled = held(t, key)
 			assert.Equal(t, "holder", settled)
@@ -565,9 +557,7 @@ func TestClaim(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, rdb.Del(ctx, key).Err())
 
-		recorded, err := lapsed.Settle(ctx, "late", time.Hour)
-		require.NoError(t, err)
-		assert.True(t, recorded)
+		require.NoError(t, lapsed.Settle(ctx, "late", time.Hour))
 		_, settled := held(t, key)
 		assert.Equal(t, "late", settled)
 	})
