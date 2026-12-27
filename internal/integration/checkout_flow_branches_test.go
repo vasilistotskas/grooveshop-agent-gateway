@@ -76,7 +76,7 @@ func startBranchFlow(t *testing.T, hosted bool) (flowStack, *branchDjango) {
 	rdb := startRedis(t)
 	dj := django.New(djangoSrv.URL+"/api/v1", "api.example.test",
 		internalSecret, 5*time.Second, quietLogger(), nil)
-	store := checkout.NewStore(rdb, 5*time.Second, testRoom)
+	store := checkout.NewStore(rdb, 5*time.Second, testLedger(rdb))
 	return flowStack{
 		flow: checkout.NewFlow(dj, store, storefront.NewSite("el"),
 			testOrderRetry, quietLogger()),

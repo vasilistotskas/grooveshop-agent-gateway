@@ -7,11 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 // testRoom is the room of the stores the tests make, as in production
-// (CHECKOUT_ROOM_BYTES).
-const testRoom = 24 << 20
+// (REDIS_ROOM_BYTES).
+const testRoom = 20 << 20
 
 // Sessions live under a versioned key, and their locks beside them: a
 // pod that still writes sessions unconditionally keeps its own, under
@@ -90,7 +92,7 @@ func TestAnIDNoSessionCanHaveTakesNoLock(t *testing.T) {
 	assert.True(t, ValidID(minted))
 	assert.True(t, ValidID(NewSession("alpha", "a.test", "ucp", "").ID))
 
-	st := NewStore(nil, time.Second, testRoom)
+	st := NewStore(nil, time.Second, room.New(nil, testRoom, nil))
 	for _, id := range []string{
 		"",
 		"not-a-session-id",
@@ -126,7 +128,7 @@ func TestAnIdempotencyKeyOutsideTheBoundWritesNothing(t *testing.T) {
 		assert.True(t, ValidIdempotencyKey(key), key)
 	}
 
-	st := NewStore(nil, time.Second, testRoom)
+	st := NewStore(nil, time.Second, room.New(nil, testRoom, nil))
 	for _, key := range []string{
 		"",
 		strings.Repeat("k", MaxIdempotencyKeyLen+1),
@@ -149,7 +151,7 @@ func TestAnIdempotencyKeyOutsideTheBoundWritesNothing(t *testing.T) {
 // it.
 func TestLockAndClaimsAreSizedFromTheUpstreamTimeout(t *testing.T) {
 	const timeout = 10 * time.Second
-	st := NewStore(nil, timeout, testRoom)
+	st := NewStore(nil, timeout, room.New(nil, testRoom, nil))
 	assert.Equal(t, (3+admitPricingSteps+completionSteps)*timeout, st.lockTTL)
 	assert.Equal(t, st.lockTTL+timeout, st.claimTTL)
 }

@@ -461,7 +461,7 @@ Two limits. The record can be lost while its session lives (a flush or a restore
 | Unknown cart, or a cart id that is not a UUID | "the shopper's cart could not be reached" |
 | A UCP or ACP create with a product the store does not sell, has too few of, or does not have | UCP: the error response, one message a product. ACP: 400 at `$.line_items`, its message naming each |
 | The same on an update | The checkout as it was, with one message a product: UCP `incomplete`, ACP 200 `not_ready_for_payment` |
-| A buyer or address text longer than the store takes, or more than 10 discount codes | UCP: `invalid`, naming the member. ACP: 400 `invalid` at the member, on an update the session with the message there. Nothing is stored ([checkout-room.md](checkout-room.md)) |
+| A buyer or address text longer than the store takes, or more than 10 discount codes | UCP: `invalid`, naming the member. ACP: 400 `invalid` at the member, on an update the session with the message there. Nothing is stored ([redis-room.md](redis-room.md)) |
 | A UCP create or update when the caller, the store or all guests together hold as many checkouts as they may | Tool error `throttled` with `retryAfterSeconds`. No cart and no checkout is made; open ones can still be read, completed and canceled |
 | ACP with no line items | 400 `missing` at `$.line_items` |
 | ACP with `currency: USD` | 400 `invalid` at `$.currency`, "This store sells in EUR." |

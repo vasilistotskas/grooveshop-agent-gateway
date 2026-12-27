@@ -25,13 +25,14 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django/djangotest"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
 
 // testRoom is the room of the stores the tests make, as in production
-// (CHECKOUT_ROOM_BYTES).
-const testRoom = 24 << 20
+// (REDIS_ROOM_BYTES).
+const testRoom = 20 << 20
 
 const fixtureOrderUUID = "b9be45e5-6062-4976-ae7b-2c31eb2ad689"
 
@@ -162,7 +163,7 @@ func ucpHandlers(t *testing.T, dj *django.Client) *handlers {
 	})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return &handlers{deps: Deps{Site: testSite, Django: dj,
-		Profiles: profiles, Checkout: checkout.NewStore(rdb, dj.Timeout(), testRoom),
+		Profiles: profiles, Checkout: checkout.NewStore(rdb, dj.Timeout(), room.New(rdb, testRoom, nil)),
 		AllowLocalWebhooks: true, Log: slog.New(slog.DiscardHandler)}}
 }
 

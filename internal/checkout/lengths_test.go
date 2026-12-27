@@ -11,10 +11,8 @@ import (
 )
 
 // The longest submission a surface takes, in characters that JSON spells with
-// the most bytes, is a session a caller's share of the smallest room
-// (config.minCheckoutRoom) holds. Each length is the store's.
-func TestTheLongestSubmissionFitsACallersRoom(t *testing.T) {
-	const smallestRoom = 1 << 20
+// the most bytes, is a session of less than 32 KB. Each length is the store's.
+func TestTheLongestSubmissionHasABound(t *testing.T) {
 	of := func(n int) string { return strings.Repeat("\x01", n) }
 	s := NewSession("demostore", "shop.example.test", ProtocolUCP,
 		"29eb4495-e018-45e7-b59c-6646302bd4ef")
@@ -46,7 +44,6 @@ func TestTheLongestSubmissionFitsACallersRoom(t *testing.T) {
 	raw, err := encode(s)
 
 	require.NoError(t, err)
-	assert.Less(t, len(raw)+entryOverhead, smallestRoom/callerShare)
 	assert.Less(t, len(raw), 32<<10)
 }
 
@@ -94,13 +91,4 @@ func TestATextLongerThanTheStoreTakesIsRefused(t *testing.T) {
 			}}, s.CheckLengths())
 		})
 	}
-}
-
-// A checkout is counted for its caller, its store and its kind of caller; one
-// of the store's own platform, or that placed its order, for none.
-func TestACheckoutsAccounts(t *testing.T) {
-	assert.Nil(t, Account{}.roomKeys("alpha"))
-	assert.Equal(t, []string{
-		"ag:room:guests:203.0.113.7", "ag:alpha:room:guests", "ag:room:guests",
-	}, Account{Pool: PoolGuests, Caller: "203.0.113.7"}.roomKeys("alpha"))
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/identity"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcpsrv"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
@@ -85,8 +86,8 @@ func New(d Deps) http.Handler {
 	tenantSecretsMW := tenant.MiddlewareWithSecrets(d.Resolver, d.Log)
 
 	site := storefront.NewSite(d.Cfg.StorefrontDefaultLocale)
-	checkoutStore := checkout.NewStore(d.Redis, d.Django.Timeout(),
-		int64(d.Cfg.CheckoutRoomBytes))
+	ledger := room.New(d.Redis, int64(d.Cfg.RedisRoomBytes), d.Metrics)
+	checkoutStore := checkout.NewStore(d.Redis, d.Django.Timeout(), ledger)
 	checkoutFlow := checkout.NewFlow(d.Django, checkoutStore, site,
 		checkout.OrderRetry{
 			Attempts: d.Cfg.OrderCreateAttempts,
@@ -227,7 +228,7 @@ func New(d Deps) http.Handler {
 	aiBudget := ai.NewBudget(d.Redis, d.Django, d.Cfg.AIBudgetCheckTTL)
 	chatSvc := chat.New(d.Cfg,
 		mcpsrv.NewChatServer(mcpDeps),
-		chat.NewStore(d.Redis, d.Cfg.ConversationTTL, d.Cfg.ChatMaxTurns),
+		chat.NewStore(d.Redis, ledger, d.Cfg.ConversationTTL, d.Cfg.ChatMaxTurns),
 		ai.NewQuota(d.Redis, ai.FeatureChat, chat.QuotaCaller,
 			d.Cfg.ChatStoreTurnsPerHour, d.Cfg.ChatVisitorTurnsPerDay),
 		aiBudget,

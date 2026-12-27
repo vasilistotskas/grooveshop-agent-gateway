@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 // Protocol names the surface that owns a session; readiness rules differ
@@ -250,9 +251,11 @@ type Session struct {
 	// surface reaches.
 	Platform string `json:"platform,omitempty"`
 
-	// Account is whose room the session takes in Redis while it has placed
-	// no order.
-	Account Account `json:"account,omitzero"`
+	// Account is whose room the session takes in Redis: its creator's. The
+	// zero value for a session that placed its order, which orders never wait
+	// for, and for one of the store's own platform (ACP, which carries the
+	// store's token).
+	Account room.Account `json:"account,omitzero"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`

@@ -1,0 +1,85 @@
+//go:build integration
+
+package integration
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
+)
+
+// The conversations Redis keeps have a limit, for one visitor and for a store
+// and all stores together. A turn there is no room for is answered as every
+// limit of the chat is, before the model is called or a turn is spent; another
+// visitor's goes on, and so does the room of checkouts.
+func TestTheChatsConversationsHaveALimit(t *testing.T) {
+	const visitor, other = "198.51.100.1", "198.51.100.2"
+	fake := &fakeChatAPI{answer: func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(textTurnSSE("Ορίστε.")))
+	}}
+	gw, rdb := newChatGateway(t, fake, fakeDjangoMux(t), quietLogger(),
+		func(cfg *config.Config) {
+			cfg.RedisRoomBytes = 54_000
+			cfg.ChatVisitorTurnsPerDay = 3
+		})
+	long := strings.Repeat("ώ", 1500) // 3,000 bytes, of a share of 9,000
+	turn := func(address, conversation string) *http.Response {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"message": long, "conversationId": conversation,
+		})
+		require.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPost, gw.URL+"/chat",
+			bytes.NewReader(raw))
+		require.NoError(t, err)
+		req.Header.Set("X-Forwarded-For", address)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		// The turn is over, and its conversation stored, once its stream is.
+		_, err = io.Copy(io.Discard, resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp
+	}
+	started := postChatAs(t, gw.URL,
+		http.Header{"X-Forwarded-For": {visitor}},
+		map[string]any{"message": long})
+	id, _ := started[len(started)-1].data["conversationId"].(string)
+	require.NotEmpty(t, id)
+	// Continued from another address, it still takes the room of the visitor
+	// who started it.
+	require.Equal(t, http.StatusOK, turn(other, id).StatusCode)
+	raw, err := rdb.Get(t.Context(), "ag:demostore:chat:"+id).Result()
+	require.NoError(t, err)
+	for _, key := range []string{"ag:room:chat:" + visitor,
+		"ag:demostore:room:chat", "ag:room:chat"} {
+		assert.EqualValues(t, len(raw)+384, ledger(t, rdb, key), key)
+	}
+	assert.Zero(t, ledger(t, rdb, "ag:room:chat:"+other))
+	calls := fake.calls.Load()
+
+	refused := turn(visitor, id)
+
+	assert.Equal(t, http.StatusTooManyRequests, refused.StatusCode)
+	wait, err := strconv.Atoi(refused.Header.Get("Retry-After"))
+	require.NoError(t, err)
+	assert.InDelta(t, time.Hour.Seconds(), wait, 360,
+		"until the conversation ends")
+	assert.Equal(t, calls, fake.calls.Load(), "the model is not asked")
+	spent, err := rdb.Get(t.Context(), "ag:demostore:chat:quota:visitor:"+
+		visitor+":"+time.Now().UTC().Format("20060102")).Int()
+	require.NoError(t, err)
+	assert.Equal(t, 1, spent, "a refused turn is not spent")
+	assert.Equal(t, http.StatusOK, turn(other, "").StatusCode)
+}

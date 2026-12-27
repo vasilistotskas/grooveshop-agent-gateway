@@ -170,6 +170,7 @@ func TestAdminBuilderFlowEndToEnd(t *testing.T) {
 			StaffConnectHost:        "connect.grooveshop.test",
 			RateLimitPerMin:         6000,
 			RateLimitBurst:          1000,
+			RedisRoomBytes:          testRoom,
 		},
 		Log:      log,
 		Metrics:  metrics,

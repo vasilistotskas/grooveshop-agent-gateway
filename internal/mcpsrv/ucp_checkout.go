@@ -17,6 +17,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/identity"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/money"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
@@ -269,12 +270,12 @@ func (h *handlers) created(
 // accountOf is whose room the checkouts of ctx's caller take: a customer's
 // whose sign-in was verified, else a guest's. A platform's signature makes
 // neither: any platform can sign.
-func accountOf(ctx context.Context) checkout.Account {
-	a := checkout.Account{
-		Pool: checkout.PoolGuests, Caller: httpmw.ClientFrom(ctx),
+func accountOf(ctx context.Context) room.Account {
+	a := room.Account{
+		Pool: room.Guests, Caller: httpmw.ClientFrom(ctx),
 	}
 	if _, ok := identity.FromContext(ctx); ok {
-		a.Pool = checkout.PoolCustomers
+		a.Pool = room.Customers
 	}
 	return a
 }
@@ -282,7 +283,7 @@ func accountOf(ctx context.Context) checkout.Account {
 // notStored answers a checkout the store did not take: one there is no room
 // for, with how long to wait, else the store being unavailable.
 func notStored(err error) error {
-	if full, ok := errors.AsType[*checkout.NoRoomError](err); ok {
+	if full, ok := errors.AsType[*room.FullError](err); ok {
 		return &mcptool.ToolError{Code: mcptool.CodeThrottled,
 			RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
 			Hint: "too many checkouts are open for this caller or this " +

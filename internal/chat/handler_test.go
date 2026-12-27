@@ -26,8 +26,13 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcpsrv"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
+
+// testRoom is the room of the stores the tests make, as in production
+// (REDIS_ROOM_BYTES).
+const testRoom = 20 << 20
 
 type stubBudgetClient struct {
 	usageFn  func(ctx context.Context, schema string) (django.AIBudget, error)
@@ -157,7 +162,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 				}
 				svc := New(cfg,
 					mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
-					NewStore(rdb, time.Hour, 10),
+					NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 					ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 					budget, log, obs.NewMetrics(),
 					option.WithHTTPClient(&http.Client{
@@ -204,7 +209,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 		}
 		svc := New(cfg,
 			mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
-			NewStore(rdb, time.Hour, 10),
+			NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 			ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 			budget, log, obs.NewMetrics(),
 			option.WithHTTPClient(&http.Client{
@@ -261,7 +266,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 		}
 		svc := New(cfg,
 			mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
-			NewStore(rdb, time.Hour, 10),
+			NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 			ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 			budget, log, metrics,
 			option.WithHTTPClient(&http.Client{
@@ -326,7 +331,7 @@ func TestHandlerLogsAnUnansweredTurn(t *testing.T) {
 	}
 	svc := New(cfg,
 		mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
-		NewStore(rdb, time.Hour, 10),
+		NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 		ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
 		budget, log, obs.NewMetrics(),
 		option.WithHTTPClient(&http.Client{

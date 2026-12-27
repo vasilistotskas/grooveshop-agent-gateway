@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 var (
@@ -91,21 +93,20 @@ type Store struct {
 	timeout  time.Duration
 	lockTTL  time.Duration
 	claimTTL time.Duration
-	// room is how many bytes the checkouts of each Pool may hold together.
-	room int64
+	// room judges what a caller's checkouts may hold in Redis.
+	room *room.Ledger
 }
 
 // NewStore sizes the lock and the idempotency claims from the Django
 // client's timeout: a claim covers what the lock covers and the write
-// that settles it afterwards. room is how many bytes the checkouts of each
-// Pool may hold together.
+// that settles it afterwards.
 func NewStore(
-	rdb *redis.Client, upstreamTimeout time.Duration, room int64,
+	rdb *redis.Client, upstreamTimeout time.Duration, ledger *room.Ledger,
 ) *Store {
 	lockTTL := lockSteps * upstreamTimeout
 	return &Store{
 		rdb: rdb, timeout: upstreamTimeout,
-		lockTTL: lockTTL, claimTTL: lockTTL + upstreamTimeout, room: room,
+		lockTTL: lockTTL, claimTTL: lockTTL + upstreamTimeout, room: ledger,
 	}
 }
 
@@ -323,7 +324,7 @@ const (
 // go-redis sends a command again when its reply was lost: the second run
 // finds the revision the first one stored, which no other save can have
 // written (or, after a delete, no session), and reports it done.
-var saveScript = redis.NewScript(roomLua + `
+var saveScript = redis.NewScript(room.Lua + `
 local stored = redis.call('GET', KEYS[1])
 local holder = redis.call('GET', KEYS[2])
 local ended = tonumber(ARGV[4]) <= 0
@@ -333,10 +334,10 @@ for i = 4, #KEYS do
   accounts[i - 3] = KEYS[i]
 end
 if stored then
-  local session = cjson.decode(stored)
-  revision = session.revision
-  if session.account then
-    had, from = room_cost(stored), room_slot(KEYS[1])
+  revision = cjson.decode(stored).revision
+  had = room_had(stored)
+  if had > 0 then
+    from = room_slot(KEYS[1])
   end
 end
 if revision == ARGV[2] then
@@ -472,7 +473,7 @@ func (st *Store) HolderOf(
 // cart (HolderOf), the zero value for a cart just made. The cart is
 // taken only while it is as seen and free (CartHolder.Free); a cart
 // another checkout holds, or took since, is ErrCartHeld, and one its Account
-// has no room for a *NoRoomError; nothing is written.
+// has no room for a *room.FullError; nothing is written.
 func (st *Store) Create(
 	ctx context.Context, s *Session, seen CartHolder,
 ) error {
@@ -505,9 +506,25 @@ func (st *Store) Save(ctx context.Context, s *Session) error {
 	return st.put(ctx, s, s.Revision, newWrite())
 }
 
+// Room is nil while s, as it is now, could be stored, else a *room.FullError.
+// A surface asks before what it does elsewhere for a submission (a cart made
+// or written in Django); Create and SaveSubmitted then decide it as they
+// store.
+func (st *Store) Room(ctx context.Context, s *Session) error {
+	raw, err := encode(s)
+	if err != nil {
+		return err
+	}
+	err = st.room.Ask(ctx, s.Account, s.Schema, sessionKey(s.Schema, s.ID), raw)
+	if err != nil && !errors.As(err, new(*room.FullError)) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return err
+}
+
 // SaveSubmitted is Save for what a caller submitted, which can make the
 // session longer: it is stored only while the session's Account has room, else
-// it is a *NoRoomError and nothing is written.
+// it is a *room.FullError and nothing is written.
 func (st *Store) SaveSubmitted(ctx context.Context, s *Session) error {
 	return st.store(ctx, s, save{
 		over: s.Revision, write: newWrite(), judged: true,
@@ -555,13 +572,13 @@ func (st *Store) store(ctx context.Context, s *Session, how save) error {
 	next.UpdatedAt = how.write.at
 	next.expire(next.UpdatedAt)
 	if next.OrderUUID != "" {
-		next.Account = Account{}
+		next.Account = room.Account{}
 	}
 	keys := []string{
 		sessionKey(s.Schema, s.ID), cartKey(s.Schema, s.CartID),
 		lockKey(s.Schema, s.ID),
 	}
-	keys = append(keys, s.Account.roomKeys(s.Schema)...)
+	keys = append(keys, s.Account.Keys(s.Schema)...)
 	// Zero or less ends a placed session whose day has passed: the
 	// script deletes it, under the same check as a write.
 	ttl := next.keptUntil(next.UpdatedAt).Sub(next.UpdatedAt).Milliseconds()
@@ -570,13 +587,13 @@ func (st *Store) store(ctx context.Context, s *Session, how save) error {
 		return err
 	}
 	counted := "0"
-	if next.Account != (Account{}) {
+	if next.Account != (room.Account{}) {
 		counted = "1"
 	}
 	args := []any{how.over, next.Revision, raw, ttl, s.ID, how.holder,
 		how.marker, counted}
 	if how.judged && counted == "1" {
-		args = append(args, st.roomLimits()...)
+		args = append(args, st.room.Limits()...)
 	}
 	answer, err := saveScript.Run(ctx, st.rdb, keys, args...).Int64Slice()
 	if err != nil {
@@ -589,7 +606,7 @@ func (st *Store) store(ctx context.Context, s *Session, how save) error {
 	case saveLocked:
 		return ErrLocked
 	case saveNoRoom:
-		return noRoom(answer[1])
+		return st.room.Refusal(s.Account, answer[1])
 	default:
 		return ErrSessionChanged
 	}
@@ -632,14 +649,15 @@ func (st *Store) Current(ctx context.Context, s *Session) error {
 // discardScript deletes the session in KEYS[1], whose id is ARGV[1], and
 // its cart's record in KEYS[2] while that still names it. The other keys are
 // the ledgers it is counted in.
-var discardScript = redis.NewScript(roomLua + `
+var discardScript = redis.NewScript(room.Lua + `
 local stored = redis.call('GET', KEYS[1])
-if stored and cjson.decode(stored).account then
+local had = room_had(stored)
+if had > 0 then
   local accounts = {}
   for i = 3, #KEYS do
     accounts[i - 2] = KEYS[i]
   end
-  room_move(accounts, room_slot(KEYS[1]), room_cost(stored), 0, 0)
+  room_move(accounts, room_slot(KEYS[1]), had, 0, 0)
 end
 redis.call('DEL', KEYS[1])
 if redis.call('GET', KEYS[2]) == ARGV[1] then
@@ -654,7 +672,7 @@ func (st *Store) Discard(ctx context.Context, s *Session) error {
 	keys := []string{
 		sessionKey(s.Schema, s.ID), cartKey(s.Schema, s.CartID),
 	}
-	keys = append(keys, s.Account.roomKeys(s.Schema)...)
+	keys = append(keys, s.Account.Keys(s.Schema)...)
 	if err := discardScript.Run(ctx, st.rdb, keys, s.ID).Err(); err != nil {
 		return fmt.Errorf("%w: discard: %w", ErrUnavailable, err)
 	}

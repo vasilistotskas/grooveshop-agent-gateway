@@ -151,11 +151,11 @@ type Config struct {
 
 	RateLimitPerMin int
 	RateLimitBurst  int
-	// CheckoutRoomBytes is how much of the gateway's Redis the checkouts of
-	// each kind of caller (checkout.Pool: guests, signed-in customers) may
-	// hold together. Both pools, the feeds and the orders share its
-	// maxmemory (docs/checkout-room.md).
-	CheckoutRoomBytes int
+	// RedisRoomBytes is how much of the gateway's Redis each kind of value
+	// callers cause (room.Pool: guests' checkouts, customers', the chat) may
+	// hold. The pools, the feeds and the orders share its maxmemory
+	// (docs/redis-room.md).
+	RedisRoomBytes int
 
 	// FeedImageURLTemplate builds feed image URLs — Meta/TikTok require
 	// >=500x500 JPEG/PNG (never WebP), hence a separate template from
@@ -365,13 +365,13 @@ func Load() (Config, error) {
 	if cfg.RateLimitBurst, err = positiveOr("RATE_LIMIT_BURST", 40, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	if cfg.CheckoutRoomBytes, err = positiveOr("CHECKOUT_ROOM_BYTES", 24<<20, strconv.Atoi); err != nil {
+	if cfg.RedisRoomBytes, err = positiveOr("REDIS_ROOM_BYTES", 20<<20, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	if cfg.CheckoutRoomBytes < minCheckoutRoom {
-		return Config{}, fmt.Errorf("config: CHECKOUT_ROOM_BYTES (%d) must be "+
-			"at least %d, or a caller's share of it holds no checkout",
-			cfg.CheckoutRoomBytes, minCheckoutRoom)
+	if cfg.RedisRoomBytes < minRedisRoom {
+		return Config{}, fmt.Errorf("config: REDIS_ROOM_BYTES (%d) must be "+
+			"at least %d, or a caller's share of it holds no conversation",
+			cfg.RedisRoomBytes, minRedisRoom)
 	}
 	if cfg.ChatMaxTokens, err = positiveOr("CHAT_MAX_TOKENS", 2048, strconv.Atoi); err != nil {
 		return Config{}, err
@@ -544,10 +544,10 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// minCheckoutRoom is the least room a pool of checkouts works with: a
-// caller's share of it (checkout.callerShare) holds a checkout of the longest
-// submission.
-const minCheckoutRoom = 1 << 20
+// minRedisRoom is the least room a pool works with: a caller's share of it (a
+// sixth, internal/room) holds a chat of CHAT_MAX_TURNS long turns, which is
+// longer than any checkout.
+const minRedisRoom = 4 << 20
 
 var localeCode = regexp.MustCompile(`^[a-z]{2,3}$`)
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -20,10 +21,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
-// smallRoom is the least room a pool works with (config.minCheckoutRoom), so
-// that a test can fill it.
+// smallRoom is a room a test can fill.
 const smallRoom = 1 << 20
 
 // ledger is what an account's key says its checkouts hold.
@@ -46,8 +47,8 @@ func ledger(t *testing.T, rdb *redis.Client, key string) int64 {
 func guestSession(schema, address string) *checkout.Session {
 	s := checkout.NewSession(schema, "shop.test", checkout.ProtocolUCP,
 		uuid.NewString())
-	s.Account = checkout.Account{
-		Pool: checkout.PoolGuests, Caller: address,
+	s.Account = room.Account{
+		Pool: room.Guests, Caller: address,
 	}
 	return s
 }
@@ -129,7 +130,8 @@ func TestAnAccountHoldsWhatItsCheckoutsTake(t *testing.T) {
 func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 	ctx := t.Context()
 	rdb := startRedis(t)
-	store := checkout.NewStore(rdb, storeTimeout, smallRoom)
+	store := checkout.NewStore(rdb, storeTimeout,
+		room.New(rdb, smallRoom, nil))
 	// fill stores checkouts of a guest until one is refused.
 	fill := func(t *testing.T, schema, address string) []*checkout.Session {
 		t.Helper()
@@ -142,7 +144,7 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 				stored = append(stored, s)
 				continue
 			}
-			var full *checkout.NoRoomError
+			var full *room.FullError
 			require.ErrorAs(t, err, &full)
 			assert.Greater(t, full.RetryAfter, 29*time.Minute)
 			assert.LessOrEqual(t, full.RetryAfter, 35*time.Minute)
@@ -162,7 +164,7 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 
 	last := first[0]
 	last.Buyer.FirstName = strings.Repeat("Μ", 5000)
-	var full *checkout.NoRoomError
+	var full *room.FullError
 	require.ErrorAs(t, store.SaveSubmitted(ctx, last), &full)
 	require.NoError(t, store.Save(ctx, last),
 		"the gateway's own saves are never held up")
@@ -192,7 +194,7 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 	require.ErrorAs(t, store.Room(ctx, late), &full)
 
 	customer := guestSession("demostore", "192.0.2.1")
-	customer.Account.Pool = checkout.PoolCustomers
+	customer.Account.Pool = room.Customers
 	require.NoError(t, store.Create(ctx, customer, checkout.CartHolder{}),
 		"a customer's room is their own")
 	platform := newSession()
@@ -204,7 +206,8 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 func TestRoomComesBackWhenCheckoutsEnd(t *testing.T) {
 	ctx := t.Context()
 	rdb := startRedis(t)
-	store := checkout.NewStore(rdb, storeTimeout, smallRoom)
+	store := checkout.NewStore(rdb, storeTimeout,
+		room.New(rdb, smallRoom, nil))
 	s := guestSession("demostore", "203.0.113.1")
 	slot := time.Now().Add(-time.Minute).UnixMilli() / (5 * 60 * 1000)
 	for _, key := range []string{"ag:room:guests:203.0.113.1",
@@ -317,6 +320,14 @@ func TestWhatGuestsLeaveHasALimit(t *testing.T) {
 	assert.Equal(t, 30, refused)
 	assert.LessOrEqual(t, ledger(t, stack.rdb, "ag:room:guests"),
 		int64(smallRoom))
+
+	metrics, err := http.Get(stack.gw.URL + "/metrics")
+	require.NoError(t, err)
+	scraped, err := io.ReadAll(metrics.Body)
+	require.NoError(t, err)
+	require.NoError(t, metrics.Body.Close())
+	assert.Contains(t, string(scraped),
+		`gateway_room_refusals_total{pool="guests"} 30`)
 
 	info, err := stack.rdb.InfoMap(ctx, "memory").Result()
 	require.NoError(t, err)

@@ -1233,10 +1233,10 @@ func startUCPGatewayBehind(
 	return startUCPGatewayWith(t, front, testRoom)
 }
 
-// startUCPGatewayWith is startUCPGatewayBehind with room bytes for the
-// checkouts of each kind of caller.
+// startUCPGatewayWith is startUCPGatewayBehind with roomBytes of Redis for
+// each kind of value callers cause.
 func startUCPGatewayWith(
-	t *testing.T, front func(http.Handler) http.Handler, room int,
+	t *testing.T, front func(http.Handler) http.Handler, roomBytes int,
 ) ucpStack {
 	t.Helper()
 	faults := new(checkoutFaults)
@@ -1267,7 +1267,7 @@ func startUCPGatewayWith(
 		OrderCreateRetryDelay: testOrderRetry.Delay,
 		RateLimitPerMin:       6000,
 		RateLimitBurst:        1000,
-		CheckoutRoomBytes:     room,
+		RedisRoomBytes:        roomBytes,
 		UCPSignatureMaxAge:    5 * time.Minute,
 		UCPSignatureClockSkew: time.Minute,
 	}

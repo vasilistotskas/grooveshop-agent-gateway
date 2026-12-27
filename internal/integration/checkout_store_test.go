@@ -17,11 +17,16 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 // testRoom is the room of the stores the tests make, as in production
-// (CHECKOUT_ROOM_BYTES).
-const testRoom = 24 << 20
+// (REDIS_ROOM_BYTES).
+const testRoom = 20 << 20
+
+func testLedger(rdb *redis.Client) *room.Ledger {
+	return room.New(rdb, testRoom, nil)
+}
 
 // storeTimeout is the upstream timeout the store tests size their locks
 // and claims from.
@@ -30,7 +35,7 @@ const storeTimeout = 5 * time.Second
 func startStore(t *testing.T) (*checkout.Store, *redis.Client) {
 	t.Helper()
 	rdb := startRedis(t)
-	return checkout.NewStore(rdb, storeTimeout, testRoom), rdb
+	return checkout.NewStore(rdb, storeTimeout, testLedger(rdb)), rdb
 }
 
 // newSession is a session on a cart of its own.

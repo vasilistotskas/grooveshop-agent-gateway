@@ -155,7 +155,7 @@ release that drops, loosens or retypes one of those properties.
   pattern with `contract:"pattern=<regexp>"`, a text the
   longest Django takes with `contract:"maxLength=<n>"` (`lengths.go`: the
   client sends nothing past it, and a checkout is judged by it when it is
-  submitted, `docs/checkout-room.md`), and its Go type must
+  submitted, `docs/redis-room.md`), and its Go type must
   marshal to Django's JSON type (`targetPrice` is a `json.Number`, sent as
   a number). Never tag a field to silence a real break: fix the DTO or the
   call.
