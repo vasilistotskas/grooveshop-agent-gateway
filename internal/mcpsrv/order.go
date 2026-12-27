@@ -251,14 +251,11 @@ func (h *handlers) getOrder(
 		return nil, OrderResult{failure: ucp.CapabilitiesIncompatible(
 			h.linksFor(ctx, t).Home())}, nil
 	}
-	if in.ID == "" {
-		return nil, zero, errIDRequired
-	}
 	notFound := OrderResult{failure: ucp.OrderNotFound(
 		neg.Declaration(ucp.CapabilityOrder))}
 
-	// A link is keyed by the order's uuid; an id of any other form names
-	// none, and builds no key.
+	// A link is keyed by the order's uuid; an id of any other form, an
+	// empty one included, names none, and builds no key.
 	if !canonicalUUID(in.ID) {
 		return nil, notFound, nil
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -478,4 +479,51 @@ func anyStrings(v any) []string {
 		out = append(out, s.(string))
 	}
 	return out
+}
+
+// refusingOut is a result that carries its refusal itself.
+type refusingOut struct {
+	Why string `json:"why"`
+}
+
+func (o refusingOut) RefusedAs() string { return o.Why }
+
+// A refusal answered with a result and not with a tool error (UCP's) is
+// logged and counted by its code, never as ok, and one that carries none
+// is a call that was done.
+func TestAddRecordsARefusalItsResultCarries(t *testing.T) {
+	out := &output{}
+	metrics := obs.NewMetrics()
+	rec := Recorder{Server: ServerMCP,
+		Log: slog.New(slog.NewJSONHandler(out, nil)), Metrics: metrics}
+	codes := []string{"", CodeOutOfStock, "cart_line_limit"}
+	session := serve(t, func(srv *mcp.Server) {
+		for i, code := range codes {
+			name := fmt.Sprintf("tool%d", i)
+			Add(srv, rec, &mcp.Tool{Name: name, Annotations: ReadOnly(name)},
+				func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (
+					*mcp.CallToolResult, refusingOut, error,
+				) {
+					return nil, refusingOut{Why: code}, nil
+				})
+		}
+	})
+	for i := range codes {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: fmt.Sprintf("tool%d", i), Arguments: map[string]any{},
+		})
+		require.NoError(t, err)
+		assert.False(t, res.IsError)
+	}
+
+	assert.Equal(t, map[string]float64{
+		"mcp tool0 ok":                1,
+		"mcp tool1 " + CodeOutOfStock: 1,
+		"mcp tool2 refused":           1,
+	}, toolCalls(t, metrics))
+	_, lines := out.lines(t)
+	require.Len(t, lines, len(codes))
+	for i, want := range []string{"ok", CodeOutOfStock, "cart_line_limit"} {
+		assert.Equal(t, want, lines[i]["outcome"])
+	}
 }

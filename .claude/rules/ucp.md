@@ -28,8 +28,8 @@ wins over this page.
   The five checkout tools share these opening steps (`negotiated` in
   `internal/mcpsrv/ucp_checkout.go`), and update, complete and cancel
   share taking the session's lock and answering through `finish`
-  (`onSession`). Their refusals are `mcptool.ToolError`s whose codes
-  are listed in `.claude/rules/mcp-tools.md`; a checkout that is
+  (`onSession`). The codes of their refusals are listed in
+  `.claude/rules/mcp-tools.md`; a checkout that is
   canceled or placed its order is `checkout_closed`, which the spec's
   `error_code.json` does not define.
   The order webhook URL comes ONLY from the negotiated order
@@ -39,6 +39,31 @@ wins over this page.
   the signature proved (Identity Binding: `checkSigner` in `negotiate`,
   and `VerifyPlatformSignature` before the handler), else
   `signature_invalid`.
+- **A refusal is a result** (`internal/mcpsrv/ucp_refusal.go`). The MCP
+  binding has "business outcomes (including errors like unavailable
+  merchandise)" returned as a result with the UCP envelope and
+  `messages`, and protocol errors (authentication, rate limiting,
+  unavailability) apart. A step fails with an error that says why, and
+  what comes of it is decided once, for all five checkout tools:
+  - a refused `update_checkout` or `cancel_checkout` is answered with the
+    checkout as it is stored, never with the snapshot the request was
+    applied to (`withRefusal`, from `finish`): the refusal first among its
+    messages, `recoverable`, and an open one `incomplete`. The spec
+    requires it for an update while the order is being placed;
+  - every other refusal, and one whose checkout cannot be rendered, is the
+    spec's error response (`refusedResult`, `ucp.Refused`):
+    `unrecoverable` when no checkout is stored to go on with (a create, a
+    missing checkout, one whose cart is gone), else `recoverable`;
+  - a refused `complete_checkout` shows no checkout. Showing one stores
+    its total, and the key of a complete that placed nothing is free: a
+    platform that lost the answer and sent the same call again would order
+    at a total nobody saw;
+  - each line the store refused is a message of its own, with UCP's
+    standard code where it has one (`out_of_stock`, `item_unavailable`),
+    at the line of the checkout shown that holds the product, else at
+    `$.line_items`: a path is into the response, never the request;
+  - `unavailable`, `throttled` and `unauthorized` stay tool errors, with
+    `retryAfterSeconds`.
 - **The discovery budget** (`internal/ucp/profiles.go`, `join` and
   `spend`): a fetch costs one token from the pod's shared budget
   (`fetchRate`, `fetchBurst`) and one from its caller's share
@@ -319,7 +344,7 @@ wins over this page.
 
   The order is placed at the total the checkout showed, from the cart
   it showed (`Session.Shown`, `.claude/rules/checkout.md`). One Django
-  refuses because the total changed since is the tool error
+  refuses because the total changed since is the error response
   `total_changed`, its completion claim released, and shows no total:
   the platform reads the checkout, which shows and stores the total now.
   One refused because the cart changed since (`cart_changed`) is
@@ -330,7 +355,7 @@ wins over this page.
   and privacy policy the checkout's `links` led to when it first gave
   them (`Shown.Legal`, read in the store's default language, which the
   links use whatever the request's; a later read keeps them): one Django refuses because a text changed since is the
-  tool error `legal_document_changed`, its claim released, and the
+  error response `legal_document_changed`, its claim released, and the
   checkout drops the versions it recorded, so a complete before the
   next read is `missing` and that read presents, and stores, the texts
   in force. A store with no text of one in that language is

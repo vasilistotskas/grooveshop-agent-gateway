@@ -21,10 +21,10 @@ Loads when working on a checkout session on either surface, its completion, its 
   before starting another checkout, with the order id if the caller
   holds one and the store's order confirmation if not. Never answer a
   missing session with only "start a new one". On UCP that text is the
-  spec's error response, not a tool error (`ucp.CheckoutNotFound`,
-  `ucp.status: error`, `not_found`, `unrecoverable`, no `id`: the
-  schema is closed), whichever step found the session gone: `negotiated`
-  turns `errCheckoutGone` into it.
+  spec's error response, as any refusal without a checkout
+  is (`ucp.Refused`, `ucp.status: error`, `not_found`, `unrecoverable`, no
+  `id`: the schema is closed), whichever step found the session gone
+  (`refusedResult`).
 - **A checkout session answers only on the surface that created it, and
   one a platform signed the creation of only to that platform.**
   `Session.Serves(checkout.Caller)` decides, on `Session.Protocol` and
@@ -118,7 +118,7 @@ Loads when working on a checkout session on either surface, its completion, its 
     being placed or is placed.
   - **A lost save is answered like a busy session**: ACP 409
     `idempotency_in_flight` with `Retry-After: 2`, UCP
-    `errCheckoutChanged` (a `conflict` tool error), the order-event
+    `errCheckoutChanged` (a `conflict` refusal), the order-event
     push 503. The request is sent again and reads the session as it is
     then. `ErrSessionChanged` means nothing was stored in the session,
     and no order was sent. It does not mean nothing happened: an
@@ -244,7 +244,7 @@ Loads when working on a checkout session on either surface, its completion, its 
   - Update, cancel and a read of a session past the deadline say the
     store has not confirmed the order and that completing the checkout
     again asks it (ACP 502 `order_outcome_unknown` with `Retry-After`,
-    UCP `errOutcomeUnknown` with `retry_after`), and that holds for a
+    UCP `errOutcomeUnknown`, whose text names the wait), and that holds for a
     read whose render fails too (`renderBody`, `checkoutResult`). A UCP
     read that renders says the same in its text (`pending`), beside the
     status. It is offered no link back to its cart.
@@ -266,6 +266,9 @@ Loads when working on a checkout session on either surface, its completion, its 
       refusal, a render, UCP's replayed key, ACP's retry of a change
       the session already holds. `finish` reads the stored
       session and gives it only while the revision is the loaded one.
+      A refused update (and UCP's refused cancel) is answered with that stored
+      session and why, never with the snapshot, on which the request may
+      have been applied (`.claude/rules/ucp.md`, `.claude/rules/acp.md`).
       Otherwise the request is answered by what is stored, through the
       function that answers that state everywhere else
       (`completeClosed`, `refuseChange`; `closedTo`, `cancelClosed`);
@@ -280,6 +283,18 @@ Loads when working on a checkout session on either surface, its completion, its 
       the session as they stored or loaded it then. Answers given
       before a session is loaded (the key, the lock, the tenant) are
       not about it.
+        - **An update sets the cart's lines whole or not at all**
+      (`SyncCartLines`, Django's `PUT /cart/item`), in one call: a list
+      that replaces a full cart's never needs room for both, a refusal
+      changes nothing and names every refused line, and it counts once
+      against the store's write limit for a cart. The discount codes are
+      written after it, so what can still leave a cart that the session
+      does not know is an answer that was lost, or a failure past the
+      lines. The list carries the surface as `attribution`, which Django
+      records only for a cart that held no lines: one begun elsewhere
+      keeps its source. A create makes its cart first (`GetCart` naming
+      none) and then names it: Django throttles a write that names no cart
+      by its address, which every buyer of a platform shares.
     - An update reads the stored session once more before its first
       cart write (`Store.Current`), and writes nothing to the cart of a
       session stored since. That is a check, not a fence: Django's cart
@@ -426,7 +441,7 @@ Loads when working on a checkout session on either surface, its completion, its 
     (`django.ErrCartChanged`), then only at exactly that amount due, and
     answers another with 409 `total_changed` (`django.ErrTotalChanged`).
     Either way nothing was created, the checkout is stored ready again,
-    and the answer shows no total (UCP the tool error, its claim
+    and the answer shows no total (UCP the error response, its claim
     released; ACP 400 with the code, kept against its key): the next
     read shows, and stores, the total and cart now. So no order is ever
     placed at a total or from a cart its checkout did not show, a
@@ -465,7 +480,7 @@ Loads when working on a checkout session on either surface, its completion, its 
     is stored ready again without its recorded versions, so no complete
     sends them again: one before a read is `ErrTermsNotShown`, and the
     next read presents, and stores, the texts in force. UCP answers the
-    tool error with Django's code (`legalChangedErr`, the claim
+    error response with Django's code (`legalChangedErr`, the claim
     released; `legalUnavailableErr`, do not complete again), ACP 400
     `invalid_request` with the code (`completeError`). The pages are read
     concurrently (`django.Client.ContentPages`), each recorded in its

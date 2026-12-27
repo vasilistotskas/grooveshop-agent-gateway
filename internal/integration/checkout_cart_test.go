@@ -542,6 +542,9 @@ func (p platform) create(
 	if !ok {
 		return createAnswer{refusal: "no structured checkout: " + text}
 	}
+	if envelope, _ := out["ucp"].(map[string]any); envelope["status"] == "error" {
+		return createAnswer{refusal: text}
+	}
 	id, _ := out["id"].(string)
 	return createAnswer{id: id, text: text}
 }
@@ -759,8 +762,7 @@ func TestCreateCheckoutOnACartInACheckout(t *testing.T) {
 				"meta": p.meta(uuid.NewString()), "id": old,
 				"checkout": map[string]any{"payment": codPayment()},
 			})
-			require.True(t, res.IsError)
-			assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+			assert.Contains(t, refusedCall(t, res).Text,
 				"is canceled and cannot be completed")
 			assert.Equal(t, orders, stack.faults.orderCreates.Load())
 		})

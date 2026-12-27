@@ -211,17 +211,31 @@ func writeBody(w http.ResponseWriter, status int, body []byte) {
 	_, _ = w.Write(body)
 }
 
-// upstreamError maps Django client failures, and the line refusal
+// upstreamError maps Django client failures, and the line refusals
 // cartLines makes before any of them, onto the protocol Error body.
 func upstreamError(w http.ResponseWriter, err error) {
+	var unknown *unknownItemError
+	var limit *django.CartLineLimitError
+	var refused *django.CartLinesRefusedError
 	switch {
 	case errors.Is(err, checkout.ErrInvalidQuantity):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "invalid",
-			Param: "$.line_items", Message: "Every line item's quantity " +
-				"must be at least 1, and a product's lines together at " +
-				"most 9007199254740991.",
+			Param: paramLineItems, Message: msgInvalidQuantity,
 		})
+	case errors.As(err, &unknown):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: "not_found",
+			Param:   fmt.Sprintf("%s[%d].id", paramLineItems, unknown.at),
+			Message: unknown.Error() + ".",
+		})
+	case errors.As(err, &limit):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: django.CodeCartLineLimit,
+			Param: paramLineItems, Message: limitText(limit),
+		})
+	case errors.As(err, &refused):
+		writeLinesRefused(w, refused)
 	case errors.Is(err, django.ErrNotFound),
 		errors.Is(err, django.ErrCartUnreachable):
 		writeError(w, http.StatusBadRequest, Error{
@@ -238,13 +252,9 @@ func upstreamError(w http.ResponseWriter, err error) {
 		errors.Is(err, django.ErrForbidden),
 		errors.Is(err, django.ErrUnauthorized),
 		errors.Is(err, django.ErrInvalidCartToken):
-		msg := "The store rejected the request as invalid."
-		if apiErr, ok := errors.AsType[*django.APIError](err); ok &&
-			apiErr.Detail != "" {
-			msg = apiErr.Detail
-		}
 		writeError(w, http.StatusBadRequest, Error{
-			Type: "invalid_request", Code: "invalid", Message: msg,
+			Type: "invalid_request", Code: "invalid",
+			Message: rejectedText(err),
 		})
 	default:
 		w.Header().Set("Retry-After",
@@ -832,11 +842,10 @@ func streetRefusedText(r *checkout.Refusal) string {
 // cartLines maps ACP item refs onto product lines.
 func cartLines(items []ItemRef) ([]checkout.Line, error) {
 	lines := make([]checkout.Line, 0, len(items))
-	for _, ref := range items {
-		productID, err := strconv.ParseInt(ref.ID, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("%w: unknown item id %q",
-				django.ErrNotFound, ref.ID)
+	for i, ref := range items {
+		productID, ok := checkout.ProductID(ref.ID)
+		if !ok {
+			return nil, &unknownItemError{at: i}
 		}
 		// The spec's request item has no quantity, so a platform that
 		// follows it buys one. One it does send must be a count
@@ -1085,6 +1094,9 @@ type answer struct {
 	// orderUnsettled: a completion whose order exists while the stored
 	// session may not say so (see keptAgainstKey).
 	orderUnsettled bool
+	// refused: the update was refused, for these reasons. Its answer is
+	// the stored session with them (refusedBy).
+	refused []Message
 }
 
 // fromSnapshot is an answer made from the session as the request holds
@@ -1128,6 +1140,8 @@ func (h *Handler) finish(
 	switch {
 	case err != nil:
 		h.sessionError(w, err)
+	case now.Revision == s.Revision && a.refused != nil:
+		h.renderRefused(w, r, t, now, a.refused)
 	case now.Revision == s.Revision:
 		a.write(w)
 	case mark != "" && now.AppliedBy == mark:
@@ -1176,12 +1190,6 @@ func (h *Handler) updateSession(
 	if s.AppliedBy == mark {
 		return h.alreadyApplied(r, t, s)
 	}
-	// refused answers with Django's refusal.
-	refused := func(err error) answer {
-		return fromSnapshot(func(w http.ResponseWriter) {
-			upstreamError(w, err)
-		})
-	}
 	if !s.Open() {
 		return fromSnapshot(func(w http.ResponseWriter) {
 			h.refuseChange(w, r, s, updateAllow, "change")
@@ -1195,7 +1203,7 @@ func (h *Handler) updateSession(
 	if req.LineItems != nil {
 		var err error
 		if lines, err = cartLines(req.LineItems); err != nil {
-			return refused(err)
+			return refusedBy(err)
 		}
 	}
 	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
@@ -1203,10 +1211,10 @@ func (h *Handler) updateSession(
 		req.SelectedFulfillmentOptions)
 	if err := h.applyRegion(r, t, s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions); err != nil {
-		return refused(err)
+		return refusedBy(err)
 	}
 	if err := h.selectPayWay(r, t, s); err != nil {
-		return refused(err)
+		return refusedBy(err)
 	}
 	hasCodes := req.Discounts != nil && req.Discounts.Codes != nil
 	if req.LineItems != nil || hasCodes {
@@ -1221,14 +1229,14 @@ func (h *Handler) updateSession(
 	}
 	if req.LineItems != nil {
 		if err := h.syncCart(r, t, s.CartID, lines); err != nil {
-			return refused(err)
+			return refusedBy(err)
 		}
 	}
 	if hasCodes {
 		if err := checkout.ApplyDiscountCodes(
 			r.Context(), h.dj, t, s, req.Discounts.Codes,
 		); err != nil {
-			return refused(err)
+			return refusedBy(err)
 		}
 	}
 	s.Recompute()
@@ -1755,12 +1763,55 @@ func (h *Handler) storeShown(r *http.Request, s *checkout.Session) error {
 	return err
 }
 
-// renderBody encodes the session, or answers why it cannot and reports
-// false.
+// renderRefused answers a refused update with the session as it is stored:
+// not ready for payment, the reasons first among its messages.
+func (h *Handler) renderRefused(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
+	s *checkout.Session, why []Message,
+) {
+	payload, ok := h.renderSession(w, r, t, s)
+	if !ok {
+		return
+	}
+	payload.Status = "not_ready_for_payment"
+	payload.Messages = append(slices.Clone(why), payload.Messages...)
+	if body, ok := h.encode(w, r, s, payload); ok {
+		writeBody(w, http.StatusOK, body)
+	}
+}
+
+// renderBody is renderSession, encoded.
 func (h *Handler) renderBody(
 	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
 	s *checkout.Session,
 ) ([]byte, bool) {
+	payload, ok := h.renderSession(w, r, t, s)
+	if !ok {
+		return nil, false
+	}
+	return h.encode(w, r, s, payload)
+}
+
+// encode encodes a rendered session, or answers that it cannot and reports
+// false.
+func (h *Handler) encode(
+	w http.ResponseWriter, r *http.Request, s *checkout.Session,
+	payload *Session,
+) ([]byte, bool) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		h.renderFailed(w, r, s, err)
+		return nil, false
+	}
+	return body, true
+}
+
+// renderSession renders the session and stores what it shows, or answers
+// why it cannot and reports false.
+func (h *Handler) renderSession(
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
+	s *checkout.Session,
+) (*Session, bool) {
 	// ACP names no language: the store's default.
 	shown := s.Shown
 	payload, err := Render(r.Context(), h.dj, t,
@@ -1787,12 +1838,17 @@ func (h *Handler) renderBody(
 			return nil, false
 		}
 	}
-	if err == nil {
-		var body []byte
-		if body, err = json.Marshal(payload); err == nil {
-			return body, true
-		}
+	if err != nil {
+		h.renderFailed(w, r, s, err)
+		return nil, false
 	}
+	return payload, true
+}
+
+// renderFailed answers a session that could not be rendered.
+func (h *Handler) renderFailed(
+	w http.ResponseWriter, r *http.Request, s *checkout.Session, err error,
+) {
 	h.log.ErrorContext(r.Context(), "acp render failed",
 		slog.String("session", s.ID), slog.String("error", err.Error()))
 	switch {
@@ -1806,5 +1862,4 @@ func (h *Handler) renderBody(
 	default:
 		writeUnavailable(w, "The session cannot be rendered right now.")
 	}
-	return nil, false
 }

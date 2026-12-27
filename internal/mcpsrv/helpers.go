@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/media"
@@ -144,6 +145,15 @@ func upstreamErr(err error, notFound string) error {
 			e.Detail = apiErr.Detail
 		}
 		return e
+	}
+	if limit, ok := errors.AsType[*django.CartLineLimitError](err); ok {
+		return &mcptool.ToolError{Code: django.CodeCartLineLimit,
+			Detail: limit.Detail, Hint: checkout.CartLineLimitRemedy(limit)}
+	}
+	if errors.As(err, new(*django.CartLinesRefusedError)) {
+		// One refusal a line, each with a place in the checkout: refusalOf
+		// says them.
+		return err
 	}
 	switch {
 	// Checked first: it is ErrCartUnreachable too, whose not-found

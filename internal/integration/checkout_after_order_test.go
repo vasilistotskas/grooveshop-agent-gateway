@@ -392,8 +392,8 @@ func TestAnUpdatePastItsLockIsNotToldToStartOver(t *testing.T) {
 			stack := startUCPGateway(t)
 			surface := surfacesByName(t, stack)[name]
 			id := surface.ready(t)
-			// The update's first cart call: reading the lines it holds.
-			held := stack.hold(t, "GET /api/v1/cart", 1)[0]
+			// The update's first cart call: setting its lines.
+			held := stack.hold(t, "PUT /api/v1/cart/item", 1)[0]
 			updated := make(chan surfaceAnswer, 1)
 			go func() { updated <- surface.updateLines(ctx, id) }()
 			await(t, held, "the update")
@@ -434,7 +434,6 @@ func TestAnUpdatePastItsLockIsNotToldToStartOver(t *testing.T) {
 			surfaces["acp"].updateLines(ctx, ids["acp"]).refusal)
 		gone := surfaces["ucp"].updateLines(ctx, ids["ucp"]).refusal
 		assert.Contains(t, gone, "the checkout's cart no longer exists")
-		assert.Contains(t, gone, "The checkout was not updated")
 	})
 }
 

@@ -159,7 +159,7 @@ func placeUnpaidOrder(t *testing.T, s *mcp.ClientSession) unpaid {
 
 	// The spec requires `payment` on a complete: none named keeps the
 	// checkout's own method.
-	text := errorText(t, call(t, s, "complete_checkout", map[string]any{
+	text := ucpRefusal(t, call(t, s, "complete_checkout", map[string]any{
 		"meta": meta(uuid.NewString()), "id": id,
 		"checkout": map[string]any{"payment": map[string]any{}},
 	}))
@@ -212,7 +212,7 @@ func TestACartWithAnUnpaidOrderKeepsItsCheckoutUntilTheOrderIsCanceled(
 	held := placeUnpaidOrder(t, s)
 
 	t.Run("a second checkout on the cart is refused", func(t *testing.T) {
-		text := errorText(t, call(t, s, "create_checkout", map[string]any{
+		text := ucpRefusal(t, call(t, s, "create_checkout", map[string]any{
 			"meta": meta(""), "cart_id": held.cart,
 			"checkout": map[string]any{},
 		}))
@@ -271,7 +271,7 @@ func TestDjangoRefusesASecondOrderFromACartWhoseOrderIsUnpaid(t *testing.T) {
 		"%v", second["messages"])
 	id := second["id"].(string)
 
-	text := errorText(t, completeOnDelivery(t, s, id))
+	text := ucpRefusal(t, completeOnDelivery(t, s, id))
 	assert.Contains(t, text, `"code":"cart_has_unpaid_order"`)
 	assert.NotContains(t, text, held.order)
 	assertOrdersFromCart(t, held.cart, 1)

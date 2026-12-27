@@ -59,21 +59,17 @@ func OrderNotFound(
 	}
 }
 
-// CheckoutNotFound is the answer for a checkout id no checkout is kept
-// for, an error response (it carries no id: that schema is closed).
-// content says why the id alone cannot tell what became of it, and what
-// to do.
-func CheckoutNotFound(
-	capabilities map[string][]CapabilityRef, content string,
+// Refused is the answer to a call that ends without a checkout to show: an
+// error response, whose messages say why and what to do. It carries no id:
+// that schema is closed.
+func Refused(
+	capabilities map[string][]CapabilityRef, messages []Message,
 ) *ErrorResponse {
 	return &ErrorResponse{
 		UCP: ErrorEnvelope{
 			Version: Version, Status: "error", Capabilities: capabilities,
 		},
-		Messages: []Message{{
-			Type: "error", Code: "not_found", Text: content,
-			Severity: "unrecoverable",
-		}},
+		Messages: messages,
 	}
 }
 

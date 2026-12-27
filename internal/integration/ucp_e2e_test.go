@@ -40,6 +40,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/config"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django/djangotest"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/server"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
@@ -709,7 +710,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 		})
 	for _, write := range []string{
 		"POST /api/v1/cart/item", "PUT /api/v1/cart/item/{id}",
-		"DELETE /api/v1/cart/item/{id}",
+		"DELETE /api/v1/cart/item/{id}", "PUT /api/v1/cart/item",
 	} {
 		outer.HandleFunc(write,
 			func(w http.ResponseWriter, r *http.Request) {
@@ -719,7 +720,24 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					w.WriteHeader(status)
 					_, _ = w.Write([]byte(body))
 				}
+				whole := r.Method == http.MethodPut &&
+					r.URL.Path == "/api/v1/cart/item"
 				switch {
+				// The cart went with its order: Django sets the list of
+				// the new guest cart it makes for the id
+				// (src/cart/views/item.py replace).
+				case whole && faults.cartDeletedOnOrder.Load() &&
+					faults.ordersPlaced.Load() > 0:
+					refuse(http.StatusOK, `{"uuid": "`+uuid.NewString()+
+						`"}`)
+				// The stock went to an order (src/cart/lines.py replace).
+				case whole && faults.lineShort.Load():
+					const why = `{"quantity": [{"message": "Not enough ` +
+						`stock for 'Ζυμαρικά'. Available: 0, Requested: ` +
+						`3", "code": "insufficient_stock"}]}`
+					refuse(http.StatusBadRequest, `{"code": `+
+						`"insufficient_stock", "fields": {"items": {"0": `+
+						why+`}}}`)
 				// The line went with the order's cart: Django answers a
 				// changed line 404 and a deleted one 403
 				// (src/cart/views/item.py get_object, destroy).
@@ -1344,8 +1362,7 @@ func TestUCPCompletedCheckoutRendersFromTheOrder(t *testing.T) {
 	res = callTool(t, session, "complete_checkout", map[string]any{
 		"meta": meta(key), "id": id, "checkout": map[string]any{"payment": cod},
 	})
-	require.True(t, res.IsError)
-	failure := res.Content[0].(*mcp.TextContent).Text
+	failure := refusedCall(t, res).Text
 	assert.Contains(t, failure, "order "+fixtureOrderUUID+" is placed")
 	assert.Contains(t, failure, "do not start a new checkout")
 	stack.faults.orderRead.Store(false)
@@ -1366,8 +1383,7 @@ func TestUCPCompletedCheckoutRendersFromTheOrder(t *testing.T) {
 	res = callTool(t, session, "get_checkout", map[string]any{
 		"meta": meta(""), "id": id,
 	})
-	require.True(t, res.IsError)
-	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+	assert.Contains(t, refusedCall(t, res).Text,
 		"order "+fixtureOrderUUID+" is placed")
 }
 
@@ -1460,8 +1476,7 @@ func TestRefusedPaymentLeavesTheCartAlone(t *testing.T) {
 	untouched := func(t *testing.T, res *mcp.CallToolResult,
 		writes, creates int32) {
 		t.Helper()
-		require.True(t, res.IsError)
-		assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+		assert.Contains(t, refusedCall(t, res).Text,
 			"unknown payment handler_id")
 		assert.Equal(t, writes, stack.faults.cartWrites.Load())
 		assert.Equal(t, creates, stack.faults.cartCreates.Load())
@@ -1971,9 +1986,7 @@ func TestUCPEndToEnd(t *testing.T) {
 			})
 			res := complete(t, created["id"], uuid.NewString(),
 				map[string]any{"payment": codInstrument})
-			require.True(t, res.IsError, "refused: the cart changed")
-			assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
-				"cart_changed")
+			assert.Equal(t, django.CodeCartChanged, refusedCall(t, res).Code)
 			assert.Equal(t, placed, stack.faults.ordersPlaced.Load())
 			assert.EqualValues(t, 1,
 				stack.storedSession(t, created["id"].(string)).PayWayID,
@@ -1992,10 +2005,9 @@ func TestUCPEndToEnd(t *testing.T) {
 			res := complete(t, id, uuid.NewString(), map[string]any{
 				"payment": map[string]any{}, "pay_way_id": 99999,
 			})
-			require.True(t, res.IsError)
-			said := res.Content[0].(*mcp.TextContent).Text
-			assert.Contains(t, said, `"code":"not_found"`)
-			assert.Contains(t, said, "names no payment method")
+			said := refusedCall(t, res)
+			assert.Equal(t, mcptool.CodeNotFound, said.Code)
+			assert.Contains(t, said.Text, "names no payment method")
 			assert.Zero(t, stack.storedSession(t, id).PayWayID)
 			assert.Equal(t, orders, stack.faults.orderCreates.Load())
 		})
@@ -2013,7 +2025,7 @@ func TestUCPEndToEnd(t *testing.T) {
 			t.Cleanup(func() { stack.faults.stockShort.Store(false) })
 			res := complete(t, id, uuid.NewString(),
 				map[string]any{"payment": codInstrument})
-			require.True(t, res.IsError, "refused: the stock ran out")
+			require.Equal(t, mcptool.CodeOutOfStock, refusedCall(t, res).Code)
 			stack.faults.stockShort.Store(false)
 			stored := stack.storedSession(t, id)
 			assert.EqualValues(t, 1, stored.PayWayID)
@@ -2083,8 +2095,7 @@ func TestUCPEndToEnd(t *testing.T) {
 
 			res = complete(t, id, uuid.NewString(),
 				map[string]any{"payment": codInstrument})
-			require.True(t, res.IsError, "%v", res.Content)
-			text := res.Content[0].(*mcp.TextContent).Text
+			text := refusedCall(t, res).Text
 			assert.Contains(t, text, "refuses one of this checkout's choices")
 			assert.Contains(t, text, django.CodeShippingUnavailable)
 			assert.Equal(t, orders, stack.faults.orderCreates.Load())
@@ -2152,8 +2163,7 @@ func TestUCPEndToEnd(t *testing.T) {
 				"id":       checkoutID,
 				"checkout": map[string]any{"payment": map[string]any{}},
 			})
-			require.True(t, res.IsError)
-			text := res.Content[0].(*mcp.TextContent).Text
+			text := refusedCall(t, res).Text
 			assert.Contains(t, text, "order "+fixtureOrderUUID+" is placed")
 			assert.NotContains(t, text, "the cart is unchanged")
 
@@ -2226,8 +2236,7 @@ func TestUCPEndToEnd(t *testing.T) {
 			res = callTool(t, session, "cancel_checkout", map[string]any{
 				"meta": meta(uuid.NewString()), "id": checkoutID,
 			})
-			require.True(t, res.IsError)
-			assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+			assert.Contains(t, refusedCall(t, res).Text,
 				"cannot be canceled")
 		})
 
@@ -2263,8 +2272,7 @@ func TestUCPEndToEnd(t *testing.T) {
 				"id":       checkoutID,
 				"checkout": map[string]any{"payment": map[string]any{}},
 			})
-			require.True(t, res.IsError)
-			assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+			assert.Contains(t, refusedCall(t, res).Text,
 				"has not confirmed whether this checkout's order was placed")
 			assert.EqualValues(t, testOrderRetry.Attempts,
 				stack.faults.orderCreates.Load()-creates)
