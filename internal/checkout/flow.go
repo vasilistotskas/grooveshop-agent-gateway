@@ -26,10 +26,12 @@ var ErrChoiceRefused = fmt.Errorf(
 var ErrTotalNotShown = fmt.Errorf(
 	"%w: it has shown no total yet", ErrNotReady)
 
-// ErrCartGone marks a complete call on a session whose cart Django no
-// longer serves: an order emptied it or a sign-in merged it, so the
-// shopper may have checked it out on the store's own site. This checkout
-// placed no order, and another may exist.
+// ErrCartGone marks a session whose cart Django no longer serves: an order
+// emptied it or a sign-in merged it, so the shopper may have checked it out
+// on the store's own site. This checkout placed no order, and another may
+// exist. Only a call on the cart says so (ComputePricing's quote, the order
+// call): a render reads other things too, and what refuses one of those is
+// not the cart.
 var ErrCartGone = errors.New("checkout: the session's cart is gone")
 
 // ErrPaymentMethodUnsupported marks a pay way the agentic surface cannot
@@ -433,9 +435,6 @@ func (f *Flow) admit(
 	// It is named first: a checkout that showed a refused choice showed
 	// no order's total either, and the refusal says what to change.
 	pricing, err := ComputePricing(ctx, f.dj, t, s)
-	if django.CartGone(err) {
-		return fmt.Errorf("%w: %w", ErrCartGone, err)
-	}
 	if err != nil {
 		return err
 	}

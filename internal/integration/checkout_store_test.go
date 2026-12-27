@@ -261,10 +261,8 @@ func TestSaveDoesNotTakeAnotherWritersTwinForItsOwn(t *testing.T) {
 			return nil
 		}
 		twinned = true
-		// The script's arguments after its two keys: the revision read, the
-		// new one, the session, its lifetime.
-		args := cmd.Args()
-		mine, session := args[6].(string), string(args[7].([]byte))
+		mine := scriptArg(cmd, saveRevision).(string)
+		session := string(scriptArg(cmd, saveSession).([]byte))
 		twin := strings.Replace(session, mine, uuid.NewString(), 1)
 		require.NotEqual(t, session, twin)
 		return rdb.Set(ctx, key, twin, redis.KeepTTL).Err()
@@ -387,13 +385,13 @@ func TestACommandSentTwiceIsAnsweredAsDone(t *testing.T) {
 
 	t.Run("a lock", func(t *testing.T) {
 		s := newSession()
-		var release func()
+		var lock *checkout.SessionLock
 		var err error
 		twice.during(t, func() {
-			release, err = store.Lock(ctx, s.Schema, s.ID)
+			lock, err = store.Lock(ctx, s.Schema, s.ID)
 		})
 		require.NoError(t, err)
-		twice.during(t, release)
+		twice.during(t, lock.Release)
 		held, err := rdb.Exists(ctx, lockRedisKey(s.ID)).Result()
 		require.NoError(t, err)
 		assert.Zero(t, held, "the lock was released")
@@ -432,7 +430,7 @@ func TestLock(t *testing.T) {
 	store, rdb := startStore(t)
 	s := newSession()
 
-	release, err := store.Lock(ctx, s.Schema, s.ID)
+	first, err := store.Lock(ctx, s.Schema, s.ID)
 	require.NoError(t, err)
 	_, err = store.Lock(ctx, s.Schema, s.ID)
 	require.ErrorIs(t, err, checkout.ErrLocked)
@@ -444,17 +442,17 @@ func TestLock(t *testing.T) {
 
 	// The lock lapses and another request takes it.
 	require.NoError(t, rdb.Del(ctx, lockRedisKey(s.ID)).Err())
-	releaseNext, err := store.Lock(ctx, s.Schema, s.ID)
+	next, err := store.Lock(ctx, s.Schema, s.ID)
 	require.NoError(t, err)
-	release()
+	first.Release()
 	_, err = store.Lock(ctx, s.Schema, s.ID)
 	require.ErrorIs(t, err, checkout.ErrLocked,
 		"the first holder released the next one's lock")
 
-	releaseNext()
+	next.Release()
 	again, err := store.Lock(ctx, s.Schema, s.ID)
 	require.NoError(t, err, "a released lock is free")
-	again()
+	again.Release()
 }
 
 // An idempotency key is held by one request at a time, and a request
@@ -571,7 +569,7 @@ func TestClaim(t *testing.T) {
 // keeps it, and a session stored since is not written over.
 func TestAReadStoresTheTotalItShowedOnlyUnderTheFreeLock(t *testing.T) {
 	ctx := t.Context()
-	store, _ := startStore(t)
+	store, rdb := startStore(t)
 	caller := checkout.Caller{Protocol: checkout.ProtocolUCP}
 	stored := func(t *testing.T, s *checkout.Session) *checkout.Session {
 		t.Helper()
@@ -604,14 +602,44 @@ func TestAReadStoresTheTotalItShowedOnlyUnderTheFreeLock(t *testing.T) {
 		s := newSession()
 		require.NoError(t, store.Create(ctx, s, checkout.CartHolder{}))
 		read := stored(t, s)
-		release, err := store.Lock(ctx, s.Schema, s.ID)
+		lock, err := store.Lock(ctx, s.Schema, s.ID)
 		require.NoError(t, err)
-		defer release()
+		defer lock.Release()
 		read.Shown = shown
 
 		require.ErrorIs(t, store.StoreShown(ctx, caller, read),
 			checkout.ErrLocked)
 		assert.Nil(t, stored(t, s).Shown)
+	})
+
+	// A request stores under the lock it took, also once it lapsed, but
+	// never over the request that has it by then: that one's save would
+	// find the session changed.
+	t.Run("by the request that took the lock", func(t *testing.T) {
+		s := newSession()
+		require.NoError(t, store.Create(ctx, s, checkout.CartHolder{}))
+		s, lock, err := store.LockSession(ctx, s.Schema, caller, s.ID)
+		require.NoError(t, err)
+		held := lock.Held(ctx)
+		s.Shown = shown
+		require.NoError(t, store.StoreShown(held, caller, s))
+		assert.Equal(t, shown, stored(t, s).Shown)
+
+		require.NoError(t, rdb.Del(ctx, lockRedisKey(s.ID)).Err())
+		lapsed := *shown
+		lapsed.CartDigest = "nobody has the lock"
+		s.Shown = &lapsed
+		require.NoError(t, store.StoreShown(held, caller, s))
+
+		next, err := store.Lock(ctx, s.Schema, s.ID)
+		require.NoError(t, err)
+		defer next.Release()
+		revision := stored(t, s).Revision
+		s.Shown = shown
+		require.ErrorIs(t, store.StoreShown(held, caller, s),
+			checkout.ErrLocked)
+		assert.Equal(t, revision, stored(t, s).Revision)
+		assert.Equal(t, &lapsed, stored(t, s).Shown)
 	})
 
 	t.Run("stored since the read", func(t *testing.T) {

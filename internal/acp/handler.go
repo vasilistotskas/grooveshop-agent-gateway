@@ -1170,8 +1170,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s, release, ok := h.lockSession(k.rec, r, t, id); ok {
-		defer release()
+	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
+		defer lock.Release()
+		r := r.WithContext(lock.Held(r.Context()))
 		a := h.updateSession(r, t, s, req, k.mark)
 		h.finish(k.rec, r, t, s, a, k.mark,
 			func(w http.ResponseWriter, now *checkout.Session) bool {
@@ -1274,8 +1275,9 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s, release, ok := h.lockSession(k.rec, r, t, id); ok {
-		defer release()
+	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
+		defer lock.Release()
+		r := r.WithContext(lock.Held(r.Context()))
 		a := h.completeSession(r, t, s, req)
 		h.finish(k.rec, r, t, s, a, "",
 			func(w http.ResponseWriter, now *checkout.Session) bool {
@@ -1458,8 +1460,9 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s, release, ok := h.lockSession(k.rec, r, t, id); ok {
-		defer release()
+	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
+		defer lock.Release()
+		r := r.WithContext(lock.Held(r.Context()))
 		a := h.cancelSession(r, t, s, k.mark)
 		h.finish(k.rec, r, t, s, a, k.mark,
 			func(w http.ResponseWriter, now *checkout.Session) bool {
@@ -1512,8 +1515,8 @@ func (h *Handler) alreadyApplied(
 
 func (h *Handler) lockSession(
 	w http.ResponseWriter, r *http.Request, t *tenant.Tenant, id string,
-) (*checkout.Session, func(), bool) {
-	s, release, err := h.store.LockSession(r.Context(), t.SchemaName,
+) (*checkout.Session, *checkout.SessionLock, bool) {
+	s, lock, err := h.store.LockSession(r.Context(), t.SchemaName,
 		acpCaller, id)
 	switch {
 	case errors.Is(err, checkout.ErrLocked):
@@ -1523,7 +1526,7 @@ func (h *Handler) lockSession(
 		h.sessionError(w, err)
 		return nil, nil, false
 	}
-	return s, release, true
+	return s, lock, true
 }
 
 // msgSessionGone answers an id no session is stored for. The id does not
@@ -1761,27 +1764,6 @@ func (h *Handler) render(
 	}
 }
 
-// storeShown stores the total a render of a stored session showed, which
-// its order is placed at: a session publishes only what is stored, so
-// one that cannot be stored is not rendered (renderBody). A session not
-// created yet is stored by its create, with the total.
-//
-// A GET holds no lock, and stores it only by taking the lock
-// (checkout.Store.StoreShown): the update or complete holding it never
-// loses its save to a read. A HEAD sends no body, so it shows nothing
-// and stores nothing (renderBody).
-func (h *Handler) storeShown(r *http.Request, s *checkout.Session) error {
-	if r.Method == http.MethodGet {
-		return h.store.StoreShown(r.Context(), acpCaller, s)
-	}
-	err := h.store.Save(r.Context(), s)
-	if err != nil {
-		h.log.WarnContext(r.Context(), "acp: shown total not stored",
-			slog.String("session", s.ID), slog.String("error", err.Error()))
-	}
-	return err
-}
-
 // renderRefused answers a refused update with the session as it is stored:
 // not ready for payment, the reasons first among its messages.
 func (h *Handler) renderRefused(
@@ -1825,8 +1807,12 @@ func (h *Handler) encode(
 	return body, true
 }
 
-// renderSession renders the session and stores what it shows, or answers
-// why it cannot and reports false.
+// renderSession renders the session and stores the total it shows, which
+// its order is placed at, or answers why it cannot and reports false: a
+// session publishes only what is stored. It is never stored over another
+// request that holds the lock (checkout.Store.StoreShown), whether r is a
+// GET or a request whose own lock lapsed. A session not created yet is
+// stored by its create, with the total.
 func (h *Handler) renderSession(
 	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
 	s *checkout.Session,
@@ -1843,7 +1829,8 @@ func (h *Handler) renderSession(
 		r.Method != http.MethodHead {
 		// A total that is not stored is not published: its order would
 		// be placed at the one stored before.
-		if err := h.storeShown(r, s); err != nil {
+		if err := h.store.StoreShown(
+			r.Context(), acpCaller, s); err != nil {
 			switch {
 			case errors.Is(err, checkout.ErrLocked):
 				writeInFlight(w, idemRetryAfter, msgSessionBusy)
@@ -1852,6 +1839,9 @@ func (h *Handler) renderSession(
 			case errors.Is(err, checkout.ErrNotFound):
 				h.sessionError(w, err)
 			default:
+				h.log.WarnContext(r.Context(), "acp: shown total not stored",
+					slog.String("session", s.ID),
+					slog.String("error", err.Error()))
 				writeUnavailable(w, msgRecordsUnavailable)
 			}
 			return nil, false
@@ -1878,7 +1868,7 @@ func (h *Handler) renderFailed(
 		// the order, so it is answered as what it is, not as a session
 		// to read again until it renders.
 		h.writeCompletionPending(w, r, s)
-	case django.CartGone(err):
+	case errors.Is(err, checkout.ErrCartGone):
 		// Without an order the render reads the cart, and no retry
 		// reaches it again.
 		writeCartGone(w)

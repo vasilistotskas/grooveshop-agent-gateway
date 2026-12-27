@@ -202,6 +202,17 @@ func TestPresentReadsEachLegalPage(t *testing.T) {
 					"checkout: legal page terms is served without its versions")
 			},
 		},
+		"a page Django refuses": {
+			page: func(string) (int, string) {
+				return http.StatusForbidden, `{"detail":"No."}`
+			},
+			// The cart was read, and the page is nobody's to be refused.
+			fails: func(t *testing.T, err error) {
+				require.ErrorContains(t, err, "legal page terms is refused")
+				require.NotErrorIs(t, err, ErrCartGone)
+				assert.NotErrorIs(t, err, django.ErrForbidden)
+			},
+		},
 		"a page Django does not serve": {
 			page: func(string) (int, string) {
 				return http.StatusBadGateway, `{"detail":"down"}`

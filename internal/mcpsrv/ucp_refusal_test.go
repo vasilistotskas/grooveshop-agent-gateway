@@ -15,6 +15,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django/djangotest"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
@@ -199,6 +200,59 @@ func TestEveryRefusedLineIsNamed(t *testing.T) {
 	assert.NotContains(t, string(raw), "refusedAs")
 }
 
+// The code of the whole refusal is the lines' own only while they all share
+// it: a third line that agrees with the first does not undo the second.
+func TestARefusalsCodeStaysInvalidOnceItsLinesDiffer(t *testing.T) {
+	lines := refusedLines().Lines
+	for name, tc := range map[string]struct {
+		lines []django.RefusedLine
+		code  string
+	}{
+		"one":              {lines[:1], "out_of_stock"},
+		"two alike":        {[]django.RefusedLine{lines[0], lines[0]}, "out_of_stock"},
+		"the last differs": {lines[:2], "invalid"},
+		"the middle one differs": {
+			[]django.RefusedLine{lines[0], lines[1], lines[0]}, "invalid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, ok := refusedResult(opCreate, ucp.Negotiated{},
+				&django.CartLinesRefusedError{Lines: tc.lines})
+			require.True(t, ok)
+			assert.Equal(t, tc.code, out.RefusedAs())
+		})
+	}
+}
+
+// A render that fails on another read than the cart's does not call the
+// cart gone: it is the store being unavailable.
+func TestARefusedLegalPageIsNotAGoneCart(t *testing.T) {
+	store := djangotest.Store{
+		Cart:            pickupFixture(t, "cart_with_items.json"),
+		ShippingOptions: pickupFixture(t, "shipping_options.json"),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/cart/quote", store.Quote)
+	mux.HandleFunc("GET /api/v1/content-page/{slug}",
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dj := django.New(srv.URL+"/api/v1", "api.example.test", "secret",
+		5*time.Second, slog.New(slog.DiscardHandler), nil)
+	h := ucpHandlers(t, dj)
+	h.deps.UCP = ucp.NewBuilder(dj, "https://{assets_host}/img/{path}.webp",
+		"assets.platform.test", "production", testSite)
+	tn := cartTenant()
+
+	_, _, err := h.checkoutResult(t.Context(), tn, checkout.NewSession(
+		tn.SchemaName, tn.Domain, checkout.ProtocolUCP, fixtureCartID),
+		ucp.Negotiated{})
+
+	te := codeOf(t, err, mcptool.CodeUnavailable)
+	assert.Equal(t, mcptool.UnavailableRetryAfter, te.RetryAfter)
+}
+
 // The refusal of a checkout that is not open leaves its status: only an
 // open one is incomplete.
 func TestARefusalLeavesAClosedCheckoutsStatus(t *testing.T) {
@@ -246,7 +300,8 @@ func TestAClosedCheckoutIsUnrecoverable(t *testing.T) {
 }
 
 // What a failed line write left behind: a refusal nothing, and an answer
-// that was lost possibly the whole list.
+// that was lost, or is a not-found that does not say when, possibly the
+// whole list.
 func TestLinesNotSetSaysWhatIsLeft(t *testing.T) {
 	assert.Same(t, errCheckoutCartGone,
 		linesNotSet(django.ErrCartUnreachable))
@@ -254,10 +309,10 @@ func TestLinesNotSetSaysWhatIsLeft(t *testing.T) {
 		checkoutUnchanged: {
 			&django.CartLineLimitError{Limit: 100, Detail: limitDetail},
 			&django.APIError{Status: http.StatusTooManyRequests},
-			&django.APIError{Status: http.StatusNotFound},
 		},
 		checkoutNotUpdated: {
 			django.ErrUpstreamDown, errors.New("decode"),
+			&django.APIError{Status: http.StatusNotFound},
 		},
 	} {
 		for _, err := range errs {

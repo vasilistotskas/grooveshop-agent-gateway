@@ -289,8 +289,12 @@ Loads when working on a checkout session on either surface, its completion, its 
       changes nothing and names every refused line, and it counts once
       against the store's write limit for a cart. The discount codes are
       written after it, so what can still leave a cart that the session
-      does not know is an answer that was lost, or a failure past the
-      lines. The list carries the surface as `attribution`, which Django
+      does not know is an answer that was lost, a not-found (Django gives
+      one, too, for a list it had written), or a failure past the lines.
+      The list replaces the cart as it is then, as both protocols have an
+      update do: a product someone else added to the cart since the
+      platform read the checkout goes too, and the answer shows the lines
+      that are left. The list carries the surface as `attribution`, which Django
       records only for a cart that held no lines: one begun elsewhere
       keeps its source. A create makes its cart first (`GetCart` naming
       none) and then names it: Django throttles a write that names no cart
@@ -412,12 +416,13 @@ Loads when working on a checkout session on either surface, its completion, its 
     without an order also records the version of each checkout legal
     text it links first (`checkout.Present`, `Shown.Legal`, below): a
     render that reads them, because the session holds none an order
-    can accept, stores what it read. The calls holding its lock store it with their
-    own write: UCP's `rendered` with the status and expiry, ACP's
-    `storeShown`, a create with its session. A read holds no lock
-    (`mcpsrv.unlocked`, ACP's GET), and stores it only by taking
-    the lock while no call holds it (`Store.StoreShown`): storing over
-    an update or completion would make that call's own save fail. An
+    can accept, stores what it read. Both surfaces store it through
+    `Store.StoreShown` (a create with its session): storing over an
+    update or completion would make that call's own save fail. A call that
+    took the lock says so in its context (`SessionLock.Held`), and the save
+    script looks at the lock's holder in the step that writes: a lock that
+    lapsed and is another call's by then is `ErrLocked`. A read holds none
+    and takes it for the write. An
     ACP HEAD renders as GET does but sends no body, so it shows nothing
     and stores nothing (`Handler.renderBody`): the order is never placed
     at a total, a cart or a text no answer carried. **A
@@ -426,7 +431,8 @@ Loads when working on a checkout session on either surface, its completion, its 
     (Redis failed), never the checkout at it, since its order would be
     placed at the one stored before. A read that stores holds the
     lock for two reads and a write: an update or completion arriving then
-    is answered busy (UCP `errCheckoutBusy`, ACP 409), and a pod that
+    is answered busy (UCP `errCheckoutBusy`, or `errUpdatedUnshown` for an
+    update that is stored already; ACP 409), and a pod that
     dies inside it leaves the lock to lapse. An open checkout that other
     requests keep storing is answered as changed (UCP `conflict`), never
     as a placed order.
@@ -630,12 +636,14 @@ Loads when working on a checkout session on either surface, its completion, its 
     order emptied or a sign-in merged, so the shopper may have checked
     it out on the store's own site. The render of a checkout without
     an order reads its cart, so a cart Django no longer serves there
-    (`django.CartGone`: another cart served, `cart_not_found`, or a 403) is
+    (`checkout.ErrCartGone`, which only a call on the cart gives, by
+    `django.CartGone`: another cart served, `cart_not_found`, or a 403; a
+    legal page that is refused fails the render as unavailable) is
     `errCheckoutCartGone`, `not_found` with `cartGone`, never "retry", and
     on ACP 404 `not_found` with `msgCartGone` (`writeCartGone`), for a
     render and for an update's cart writes alike. A complete is answered
-    the same on both (`checkout.ErrCartGone`, from `Flow.admit`, and from
-    the order call by Django's `cart_not_found`, which a Resume meets); an outage stays
+    the same on both (from `Flow.admit`'s quote, and from the order call by
+    Django's `cart_not_found`, which a Resume meets); an outage stays
     `unavailable`. A `cart_id` create answers it with
     `cartIDGone` and "No checkout was created" (`handlers.created`),
     and leaves nothing stored. Both say an order may exist and to

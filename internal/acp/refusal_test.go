@@ -137,7 +137,8 @@ func TestAGoneCartIsNotOnlyStartAnother(t *testing.T) {
 		for what, write := range map[string]func(http.ResponseWriter){
 			"a cart write": cartRefusedBy(err).write,
 			"a render": func(w http.ResponseWriter) {
-				h.renderFailed(w, req, s, fmt.Errorf("acp: pricing: %w", err))
+				h.renderFailed(w, req, s, fmt.Errorf("acp: pricing: %w: %w",
+					checkout.ErrCartGone, err))
 			},
 		} {
 			rec := httptest.NewRecorder()
@@ -147,9 +148,12 @@ func TestAGoneCartIsNotOnlyStartAnother(t *testing.T) {
 		}
 	}
 
-	rec := httptest.NewRecorder()
-	h.renderFailed(rec, req, s, django.ErrUpstreamDown)
-	specError(t, rec, http.StatusServiceUnavailable, "unavailable")
+	// What refuses another read of the render is not the cart.
+	for _, err := range []error{django.ErrUpstreamDown, django.ErrForbidden} {
+		rec := httptest.NewRecorder()
+		h.renderFailed(rec, req, s, err)
+		specError(t, rec, http.StatusServiceUnavailable, "unavailable")
+	}
 	assert.Len(t, cartRefusedBy(fullCart).refused, 1)
 }
 

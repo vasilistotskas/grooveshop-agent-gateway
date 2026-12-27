@@ -150,7 +150,7 @@ func writesStatus(
 	if !savesKey(cmd, sessionRedisKey(id)) || len(cmd.Args()) < 8 {
 		return false
 	}
-	raw, _ := cmd.Args()[7].([]byte)
+	raw, _ := scriptArg(cmd, saveSession).([]byte)
 	var written checkout.Session
 	return json.Unmarshal(raw, &written) == nil && written.Status == status
 }

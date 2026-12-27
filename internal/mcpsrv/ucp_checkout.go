@@ -112,22 +112,24 @@ func (h *handlers) negotiated(
 // onSession runs body on the checkout id names, under its lock, and
 // gives body's answer through finish: stored is the operation's answer
 // for a checkout another request stored meanwhile (nil only for one still
-// open). A call that finds the lock taken runs no body (busy).
+// open). A call that finds the lock taken runs no body (busy). held is ctx
+// as the lock's holder has it (checkout.SessionLock.Held).
 func (h *handlers) onSession(
 	ctx context.Context, t *tenant.Tenant, op checkoutOp,
 	neg ucp.Negotiated, id string,
-	body func(s *checkout.Session) sessionAnswer,
+	body func(held context.Context, s *checkout.Session) sessionAnswer,
 	stored func(now *checkout.Session) toolResult,
 ) (*mcp.CallToolResult, CheckoutResult, error) {
-	s, release, err := h.lockedSession(ctx, t, id)
+	s, lock, err := h.lockedSession(ctx, t, id)
 	if errors.Is(err, errCheckoutBusy) {
 		return h.busy(ctx, t, op, neg, id, stored)
 	}
 	if err != nil {
 		return nil, CheckoutResult{}, err
 	}
-	defer release()
-	return h.finish(ctx, t, op, neg, s, body(s), stored)
+	defer lock.Release()
+	held := lock.Held(ctx)
+	return h.finish(held, t, op, neg, s, body(held, s), stored)
 }
 
 // busy answers a call that finds the checkout's lock taken: nothing of the
@@ -154,7 +156,7 @@ func (h *handlers) busy(
 	if !now.Open() {
 		answer = stored(now)
 	}
-	return h.answerFor(unlocked(ctx), t, op, neg, now, answer)
+	return h.answerFor(ctx, t, op, neg, now, answer)
 }
 
 // answerFor gives an operation's answer for the checkout as it is stored
@@ -364,11 +366,12 @@ func (h *handlers) createFromCart(
 	s.CartID = cartID
 	s.Recompute()
 
-	release, err := h.takeCart(ctx, t, s)
+	lock, err := h.takeCart(ctx, t, s)
 	if err != nil {
 		return nil, zero, err
 	}
-	defer release()
+	defer lock.Release()
+	ctx = lock.Held(ctx)
 
 	hasCodes, err := h.applyCodes(ctx, t, s, &in.Checkout, neg, cartIDGone)
 	if err != nil {
@@ -406,17 +409,17 @@ const cartCreateRounds = 3
 // holder again: the create's lookups took time, and every further round
 // follows another request's change to the holder.
 //
-// It returns with s's lock held, for the cart writes that follow, and
-// release frees it. The lock is taken before s is first stored, and no
+// It returns with s's lock held, for the cart writes that follow, for
+// its caller to release. The lock is taken before s is first stored, and no
 // earlier, so that the lookups a round makes are not counted against
 // it.
 func (h *handlers) takeCart(
 	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
-) (release func(), err error) {
+) (lock *checkout.SessionLock, err error) {
 	defer func() {
-		if err != nil && release != nil {
-			release()
-			release = nil
+		if err != nil && lock != nil {
+			lock.Release()
+			lock = nil
 		}
 	}()
 	for range cartCreateRounds {
@@ -426,7 +429,7 @@ func (h *handlers) takeCart(
 			continue
 		}
 		if err != nil {
-			return release, err
+			return lock, err
 		}
 		if !holder.Free() {
 			// An open checkout, or one whose order Django canceled.
@@ -438,26 +441,26 @@ func (h *handlers) takeCart(
 				continue
 			}
 			if err != nil {
-				return release, errCheckoutUnavailable
+				return lock, errCheckoutUnavailable
 			}
 		}
-		if release == nil {
-			release, err = h.deps.Checkout.Lock(ctx, s.Schema, s.ID)
+		if lock == nil {
+			lock, err = h.deps.Checkout.Lock(ctx, s.Schema, s.ID)
 			if err != nil {
 				return nil, errCheckoutUnavailable
 			}
 		}
 		err = h.deps.Checkout.Create(ctx, s, holder)
 		if err == nil {
-			return release, nil
+			return lock, nil
 		}
 		if !errors.Is(err, checkout.ErrCartHeld) {
 			h.discard(ctx, s)
-			return release, errCheckoutUnavailable
+			return lock, errCheckoutUnavailable
 		}
 		// Another create took the cart since it was read.
 	}
-	return release, errCartBusy
+	return lock, errCartBusy
 }
 
 // supersede cancels the checkout whose cart a create takes (an open
@@ -470,11 +473,11 @@ func (h *handlers) takeCart(
 func (h *handlers) supersede(
 	ctx context.Context, old *checkout.Session,
 ) error {
-	release, err := h.deps.Checkout.Lock(ctx, old.Schema, old.ID)
+	lock, err := h.deps.Checkout.Lock(ctx, old.Schema, old.ID)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer lock.Release()
 	if err := h.cancel(ctx, old); err != nil {
 		return err
 	}
@@ -842,8 +845,6 @@ func (h *handlers) finish(
 	}
 	answer := a.answer
 	if now.Revision != s.Revision {
-		// Another call stored it, so the lock may be that call's.
-		ctx = unlocked(ctx)
 		if answer = stored(now); answer == nil {
 			answer = refusedBy(errCheckoutChanged).answer
 		}
@@ -859,8 +860,8 @@ func (h *handlers) updateCheckout(
 			*mcp.CallToolResult, CheckoutResult, error,
 		) {
 			return h.onSession(ctx, t, opUpdate, neg, in.ID,
-				func(s *checkout.Session) sessionAnswer {
-					return h.updateSession(ctx, t, s, in, neg)
+				func(held context.Context, s *checkout.Session) sessionAnswer {
+					return h.updateSession(held, t, s, in, neg)
 				},
 				func(now *checkout.Session) toolResult {
 					return h.updateStored(ctx, now)
@@ -957,21 +958,33 @@ func (h *handlers) updateSession(
 	}
 	return afterSave(func() (*mcp.CallToolResult, CheckoutResult, error) {
 		res, out, err := h.checkoutResult(ctx, t, s, neg)
+		if errors.Is(err, errCheckoutBusy) {
+			// The lock lapsed, and another call has it. This one's update
+			// is stored.
+			err = errUpdatedUnshown
+		}
 		return h.discountAnnotated(res, out, err, s, hasCodes)
 	})
 }
 
+// errUpdatedUnshown answers an update that was stored and whose new total
+// could not be, since another call holds the checkout's lock by now.
+var errUpdatedUnshown = &mcptool.ToolError{Code: mcptool.CodeConflict,
+	Hint: "this update was stored, but another request is at work on the " +
+		"checkout now, so it is not shown; read it with get_checkout"}
+
 // linesNotSet answers an update whose lines the store did not take. A
-// refusal changed nothing: the store takes a list whole or not at all. An
-// answer that was lost, or could not be read, does not say.
+// refusal of the list, or a throttle, changed nothing: the store takes a
+// list whole or not at all. No other answer says so, one that was lost or
+// a not-found included, which Django also gives for a list it had written
+// (django.Client.ReplaceCartLines).
 func linesNotSet(err error) error {
 	left := checkoutNotUpdated
 	switch {
 	case django.CartGone(err):
 		return errCheckoutCartGone
 	case errors.Is(err, django.ErrValidation),
-		errors.Is(err, django.ErrThrottled),
-		errors.Is(err, django.ErrNotFound):
+		errors.Is(err, django.ErrThrottled):
 		left = checkoutUnchanged
 	}
 	return withHint(upstreamErr(err, featureOff), left)
@@ -985,8 +998,8 @@ func (h *handlers) completeCheckout(
 			*mcp.CallToolResult, CheckoutResult, error,
 		) {
 			return h.onSession(ctx, t, opComplete, neg, in.ID,
-				func(s *checkout.Session) sessionAnswer {
-					return h.completeSession(ctx, t, s, in, neg)
+				func(held context.Context, s *checkout.Session) sessionAnswer {
+					return h.completeSession(held, t, s, in, neg)
 				},
 				func(now *checkout.Session) toolResult {
 					return h.completeClosed(ctx, t, now, neg)
@@ -1232,7 +1245,7 @@ func (h *handlers) firstMethodFee(
 	with.PayWayID = payWayID
 	pricing, err := checkout.ComputePricing(ctx, h.deps.Django, t, &with)
 	switch {
-	case err != nil && django.CartGone(err):
+	case errors.Is(err, checkout.ErrCartGone):
 		return nil, errCheckoutCartGone
 	case err != nil:
 		return nil, upstreamErr(err,
@@ -1719,11 +1732,11 @@ func (h *handlers) storedSession(
 
 func (h *handlers) lockedSession(
 	ctx context.Context, t *tenant.Tenant, id string,
-) (*checkout.Session, func(), error) {
+) (*checkout.Session, *checkout.SessionLock, error) {
 	if id == "" {
 		return nil, nil, errIDRequired
 	}
-	s, release, err := h.deps.Checkout.LockSession(
+	s, lock, err := h.deps.Checkout.LockSession(
 		ctx, t.SchemaName, ucpCaller(ctx), id)
 	switch {
 	case errors.Is(err, checkout.ErrLocked):
@@ -1733,7 +1746,7 @@ func (h *handlers) lockedSession(
 	case err != nil:
 		return nil, nil, errCheckoutUnavailable
 	}
-	return s, release, nil
+	return s, lock, nil
 }
 
 func (h *handlers) checkoutResult(
@@ -1754,10 +1767,9 @@ func (h *handlers) checkoutResult(
 			// with the order, so it is answered as what it is, not as a
 			// checkout to read again until it renders.
 			return nil, zero, h.pending(ctx, s)
-		case django.CartGone(err):
-			// Without an order the render reads the cart, and its other
-			// reads (pay way, shipping options) name the cart too. Django
-			// no longer serves it, and no retry reaches it again.
+		case errors.Is(err, checkout.ErrCartGone):
+			// Without an order the render reads the cart. Django no longer
+			// serves it, and no retry reaches it again.
 			return nil, zero, errCheckoutCartGone
 		}
 		return nil, zero, upstreamErr(err,
@@ -1812,9 +1824,9 @@ func (h *handlers) checkoutResult(
 // total and cart digest (Session.Shown), before giving it: a checkout
 // publishes only what is stored, so no later read gives an earlier
 // expires_at, and its order is placed at the total and from the cart it
-// showed. A read (unlocked) that changed only what it shows stores it by
-// taking the lock, and not while another call holds
-// it (checkout.Store.StoreShown). The save is a compare-and-set: a
+// showed. A render that changed only what it shows never stores it while
+// another call holds the lock (checkout.Store.StoreShown), whether it is a
+// read or a call whose own lock lapsed. The save is a compare-and-set: a
 // checkout another request stored meanwhile is read again and rendered
 // once more. A placed checkout whose state cannot be stored is answered
 // as one placed and not rendered; an open one as unavailable, or as busy
@@ -1834,25 +1846,20 @@ func (h *handlers) rendered(
 				s.Shown == shown) {
 			return payload, err
 		}
-		// A read changed only what it shows: it stores it under
-		// the lock, which another call may hold. A total that cannot be
-		// stored is not published: its order would be placed at the one
-		// stored before.
-		if read, _ := ctx.Value(unlockedKey{}).(bool); read &&
-			s.Status == status && s.ExpiresAt.Equal(expires) {
+		// A total that cannot be stored is not published: its order would
+		// be placed at the one stored before.
+		if s.Status == status && s.ExpiresAt.Equal(expires) {
 			err = h.deps.Checkout.StoreShown(ctx, ucpCaller(ctx), s)
-			switch {
-			case err == nil:
-				return payload, nil
-			case errors.Is(err, checkout.ErrLocked):
-				return nil, errCheckoutBusy
-			case errors.Is(err, checkout.ErrNotFound):
-				return nil, errCheckoutGone
-			case !errors.Is(err, checkout.ErrSessionChanged):
-				return nil, errCheckoutUnavailable
-			}
-		} else if err = h.deps.Checkout.Save(ctx, s); err == nil {
+		} else {
+			err = h.deps.Checkout.Save(ctx, s)
+		}
+		switch {
+		case err == nil:
 			return payload, nil
+		case errors.Is(err, checkout.ErrLocked):
+			return nil, errCheckoutBusy
+		case errors.Is(err, checkout.ErrNotFound):
+			return nil, errCheckoutGone
 		}
 		// An open checkout has no order to speak of: one whose state
 		// cannot be stored is unavailable, one that other requests keep
@@ -1952,20 +1959,8 @@ func (h *handlers) getCheckout(
 			if err != nil {
 				return nil, zero, err
 			}
-			return h.checkoutResult(unlocked(ctx), t, s, neg)
+			return h.checkoutResult(ctx, t, s, neg)
 		})
-}
-
-// unlockedKey marks a call that renders a checkout without holding its
-// lock: a read.
-type unlockedKey struct{}
-
-// unlocked marks ctx as a call that does not hold the checkout's lock: a
-// read. It stores the total an open checkout shows only by taking the
-// lock (checkout.Store.StoreShown), so the update or completion holding
-// it never loses its save to a read.
-func unlocked(ctx context.Context) context.Context {
-	return context.WithValue(ctx, unlockedKey{}, true)
 }
 
 // cancelCheckout abandons a session the buyer is no longer pursuing.
@@ -1985,8 +1980,8 @@ func (h *handlers) cancelCheckout(
 			*mcp.CallToolResult, CheckoutResult, error,
 		) {
 			return h.onSession(ctx, t, opCancel, neg, in.ID,
-				func(s *checkout.Session) sessionAnswer {
-					return h.cancelSession(ctx, t, s, neg)
+				func(held context.Context, s *checkout.Session) sessionAnswer {
+					return h.cancelSession(held, t, s, neg)
 				},
 				func(now *checkout.Session) toolResult {
 					return h.cancelClosed(ctx, t, now, neg)

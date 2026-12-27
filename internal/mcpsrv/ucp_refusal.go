@@ -87,13 +87,12 @@ func refusalOf(
 	err error, shown []ucp.LineItem, severity string,
 ) (refusal, bool) {
 	if e, ok := errors.AsType[*django.CartLinesRefusedError](err); ok {
-		var r refusal
+		r := refusal{code: lineCode(e.Lines[0].Code)}
 		for _, l := range e.Lines {
 			m := ucp.Message{Type: "error", Code: lineCode(l.Code),
 				Severity: severity, Path: linePath(l, shown),
 				Text: checkout.RefusedLineText(l)}
-			if r.code = m.Code; len(r.messages) > 0 &&
-				r.messages[0].Code != m.Code {
+			if m.Code != r.code {
 				r.code = mcptool.CodeInvalid
 			}
 			r.messages = append(r.messages, m)

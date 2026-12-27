@@ -126,6 +126,28 @@ func savesKey(cmd redis.Cmder, key string) bool {
 		len(args) > 3 && args[3] == key
 }
 
+// The arguments of the script that stores a session, by their place after
+// its keys.
+const (
+	saveOver     = iota // the revision it is stored over
+	saveRevision        // its new one
+	saveSession         // the session, encoded
+)
+
+// scriptArg is a script's nth argument after its keys, nil when it has
+// none. A script names its hash and the number of its keys first.
+func scriptArg(cmd redis.Cmder, n int) any {
+	args := cmd.Args()
+	if len(args) < 3 || (cmd.Name() != "evalsha" && cmd.Name() != "eval") {
+		return nil
+	}
+	keys, _ := args[2].(int)
+	if at := 3 + keys + n; at < len(args) {
+		return args[at]
+	}
+	return nil
+}
+
 // storedMeanwhile makes another request store session id just before the
 // next save of it reaches Redis: what a request finds when it outlived
 // its lock, without a slow store to hold it there.

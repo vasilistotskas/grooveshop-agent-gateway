@@ -132,7 +132,7 @@ func (p *Pricing) Refused() *Refusal {
 // A choice the store refuses (Pricing.DeliveryRefused, PayWayRefused) is
 // left out and the rest is priced. A quote that cannot be read is an
 // error: a checkout never shows a total that leaves out a row it could
-// not price.
+// not price. A cart Django no longer serves is ErrCartGone.
 //
 // Once an order exists it is what the buyer bought, and Django deletes the
 // cart with it (on payment, for an online method), so the totals come from
@@ -146,6 +146,9 @@ func ComputePricing(
 
 	p := &Pricing{}
 	q, err := p.quote(ctx, dj, t, s)
+	if django.CartGone(err) {
+		return nil, fmt.Errorf("%w: %w", ErrCartGone, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1123,8 +1123,7 @@ func TestACreateTheStoreDidNotAnswerLeavesNoCheckout(t *testing.T) {
 	var armed atomic.Bool
 	stack.rdb.AddHook(redisReply(func(cmd redis.Cmder) error {
 		args := cmd.Args()
-		if (cmd.Name() != "evalsha" && cmd.Name() != "eval") ||
-			len(args) < 6 || args[5] != "" {
+		if scriptArg(cmd, saveOver) != "" {
 			return nil
 		}
 		record, ok := args[4].(string)
@@ -1370,9 +1369,9 @@ func TestACreateWritesItsCartOnlyOnceItHoldsIt(t *testing.T) {
 			stored := stack.storedBytes(t, holder)
 			sessions := stack.sessionCount(t)
 			writes := stack.faults.cartWrites.Load()
-			release, err := store.Lock(ctx, "demostore", holder)
+			lock, err := store.Lock(ctx, "demostore", holder)
 			require.NoError(t, err)
-			defer release()
+			defer lock.Release()
 
 			a := p.create(ctx, cart, codes)
 

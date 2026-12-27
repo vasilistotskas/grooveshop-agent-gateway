@@ -179,6 +179,69 @@ func TestAnUpdateOfABusyCheckoutReturnsIt(t *testing.T) {
 	assert.Equal(t, before, stack.storedBytes(t, id))
 }
 
+// An update that outlived its lock is refused while another request has the
+// checkout, and the total it would show is another than the one stored.
+// Storing it would make that request's own save fail, after its lines were
+// written. So nothing is stored, and no checkout is shown: UCP answers the
+// refusal alone, ACP that the session is busy, which frees the key.
+func TestARefusedUpdateStoresNothingOverAnothersLock(t *testing.T) {
+	want := map[string]string{
+		"acp": "409 idempotency_in_flight", "ucp": "out_of_stock",
+	}
+	for name, refusal := range want {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			stack := startUCPGateway(t)
+			surface := surfacesByName(t, stack)[name]
+			id := surface.ready(t)
+			held := stack.hold(t, "PUT /api/v1/cart/item", 1)[0]
+			updated := make(chan surfaceAnswer, 1)
+			go func() { updated <- surface.updateLines(ctx, id) }()
+			await(t, held, "the update's lines")
+			stack.lapse(t, lockRedisKey(id))
+			require.NoError(t, stack.rdb.Set(ctx, lockRedisKey(id),
+				"another request", time.Minute).Err())
+			before := stack.storedBytes(t, id)
+			stack.faults.lineShort.Store(true)
+			stack.faults.codFee.Store(true)
+
+			held.open()
+			answer := <-updated
+
+			assert.Empty(t, answer.status)
+			assert.Contains(t, answer.refusal, refusal)
+			assert.Equal(t, before, stack.storedBytes(t, id))
+		})
+	}
+}
+
+// An update that was stored and then lost its lock does not store the total
+// it would show over the next holder either. It says that it was stored.
+func TestAStoredUpdateWhoseLockIsAnothersSaysItIsStored(t *testing.T) {
+	ctx := t.Context()
+	stack := startUCPGateway(t)
+	surface := surfacesByName(t, stack)["ucp"]
+	id := surface.ready(t)
+	// The render's quote, the first call after the update's save.
+	held := stack.hold(t, "POST /api/v1/cart/quote", 1)[0]
+	updated := make(chan surfaceAnswer, 1)
+	go func() { updated <- surface.update(ctx, id) }()
+	await(t, held, "the render's quote")
+	stack.lapse(t, lockRedisKey(id))
+	require.NoError(t, stack.rdb.Set(ctx, lockRedisKey(id),
+		"another request", time.Minute).Err())
+	before := stack.storedBytes(t, id)
+	stack.faults.codFee.Store(true)
+
+	held.open()
+	refused := ucpRefusal(t, (<-updated).refusal)
+
+	assert.Equal(t, "conflict", refused.Code)
+	assert.Contains(t, refused.Text, "this update was stored")
+	assert.Equal(t, before, stack.storedBytes(t, id))
+	assert.Equal(t, otherBuyerEmail, stack.storedSession(t, id).Buyer.Email)
+}
+
 // A refused complete shows no checkout: the total it would show is the
 // store's new one, and showing it stores it for the next order. So the same
 // call sent again, by a platform that lost the answer, is refused again and

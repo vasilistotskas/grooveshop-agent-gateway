@@ -562,7 +562,7 @@ func fenceRepliesLost(rdb *redis.Client, id string) *atomic.Int32 {
 		if !savesKey(cmd, sessionRedisKey(id)) {
 			return false
 		}
-		raw, _ := cmd.Args()[7].([]byte)
+		raw, _ := scriptArg(cmd, saveSession).([]byte)
 		var written checkout.Session
 		if json.Unmarshal(raw, &written) != nil {
 			return false
@@ -888,7 +888,7 @@ func TestCompleteSendsNoOrderWithoutTheInProgressSave(t *testing.T) {
 		if !savesKey(cmd, sessionRedisKey(s.ID)) {
 			return nil
 		}
-		revisions = append(revisions, cmd.Args()[6])
+		revisions = append(revisions, scriptArg(cmd, saveRevision))
 		return redisDown
 	}))
 

@@ -280,6 +280,7 @@ const (
 	saveChanged = iota
 	saveStored
 	saveCartHeld
+	saveLocked
 )
 
 // saveScript stores the session ARGV[3], whose id is ARGV[5] and whose
@@ -297,6 +298,11 @@ const (
 // writes the record again where Redis holds none: a record lost on its
 // own (a flush or a restore) would leave its session holding the cart
 // against nobody.
+//
+// ARGV[7], when not "", is the marker of the session lock its caller took
+// (Claim), whose key is KEYS[3]. While the key holds another's, nothing is
+// written and the answer is 3. A lock that lapsed with no one after it does
+// not stop the write.
 //
 // A lifetime of 0 or less is a placed session whose day has passed: it
 // is deleted, under the same check, and its cart's record with it.
@@ -323,6 +329,12 @@ if ended and not stored then
 end
 if revision ~= ARGV[1] then
   return 0
+end
+if ARGV[7] ~= '' then
+  local lock = redis.call('GET', KEYS[3])
+  if lock and lock ~= ARGV[7] then
+    return 3
+  end
 end
 local create = ARGV[1] == ''
 if create and holder and holder ~= ARGV[5] and holder ~= ARGV[6] then
@@ -433,7 +445,7 @@ func (st *Store) Create(
 	if !seen.Free() {
 		return ErrCartHeld
 	}
-	return st.store(ctx, s, "", newWrite(), seen.record)
+	return st.store(ctx, s, "", newWrite(), seen.record, "")
 }
 
 // write names one stored state of a session: its revision and the time
@@ -461,7 +473,7 @@ func (st *Store) Save(ctx context.Context, s *Session) error {
 func (st *Store) put(
 	ctx context.Context, s *Session, stored string, w write,
 ) error {
-	return st.store(ctx, s, stored, w, "")
+	return st.store(ctx, s, stored, w, "", "")
 }
 
 // wasStored reads s back after Redis failed put of w: when the stored
@@ -479,9 +491,11 @@ func (st *Store) wasStored(
 }
 
 // store is put, and a create's taking of the cart: holder is the
-// cart's record as the create's caller saw it.
+// cart's record as the create's caller saw it. marker, when not "", is the
+// session lock's as its caller took it: another's is ErrLocked.
 func (st *Store) store(
-	ctx context.Context, s *Session, stored string, w write, holder string,
+	ctx context.Context, s *Session, stored string, w write,
+	holder, marker string,
 ) error {
 	next := *s
 	next.Revision = w.revision
@@ -489,6 +503,7 @@ func (st *Store) store(
 	next.expire(next.UpdatedAt)
 	keys := []string{
 		sessionKey(s.Schema, s.ID), cartKey(s.Schema, s.CartID),
+		lockKey(s.Schema, s.ID),
 	}
 	// Zero or less ends a placed session whose day has passed: the
 	// script deletes it, under the same check as a write.
@@ -498,7 +513,7 @@ func (st *Store) store(
 		return fmt.Errorf("checkout: encode: %w", err)
 	}
 	answer, err := saveScript.Run(ctx, st.rdb, keys,
-		stored, next.Revision, raw, ttl, s.ID, holder).Int()
+		stored, next.Revision, raw, ttl, s.ID, holder, marker).Int()
 	if err != nil {
 		return fmt.Errorf("%w: save: %w", ErrUnavailable, err)
 	}
@@ -506,6 +521,8 @@ func (st *Store) store(
 	case saveStored:
 	case saveCartHeld:
 		return ErrCartHeld
+	case saveLocked:
+		return ErrLocked
 	default:
 		return ErrSessionChanged
 	}
@@ -558,11 +575,12 @@ func (st *Store) Discard(ctx context.Context, s *Session) error {
 // Lock makes the requests on one session take turns: while one holds
 // it, another gets ErrLocked. It orders them and protects nothing: the
 // lock expires while its holder may still be working, and Save alone
-// decides whether a session may be written. release frees the lock only
-// while this call still holds it. An id no session can have is
+// decides whether a session may be written. An id no session can have is
 // ErrNotFound, and no lock is written for it. It reads no session: a
 // surface locks the session a caller names with LockSession.
-func (st *Store) Lock(ctx context.Context, schema, id string) (func(), error) {
+func (st *Store) Lock(
+	ctx context.Context, schema, id string,
+) (*SessionLock, error) {
 	if !ValidID(id) {
 		return nil, ErrNotFound
 	}
@@ -573,12 +591,30 @@ func (st *Store) Lock(ctx context.Context, schema, id string) (func(), error) {
 	if held == nil {
 		return nil, ErrLocked
 	}
-	return func() {
+	return &SessionLock{claim: held, release: func() {
 		// Best effort: expiry covers a release that fails.
 		ctx, cancel := st.Settling(ctx)
 		defer cancel()
 		_ = held.Release(ctx)
-	}, nil
+	}}, nil
+}
+
+// SessionLock is a session's lock as one request took it. It can lapse
+// while the request works, and another request hold it by then.
+type SessionLock struct {
+	claim   *Claim
+	release func()
+}
+
+// Release frees the lock, only while this request still holds it.
+func (l *SessionLock) Release() { l.release() }
+
+type heldLock struct{}
+
+// Held is ctx for what a request does under l: StoreShown then stores what
+// it shows without taking the lock, unless another request has it by now.
+func (l *SessionLock) Held(ctx context.Context) context.Context {
+	return context.WithValue(ctx, heldLock{}, l)
 }
 
 // Settling is the context a request writes what it did on, once its
@@ -594,7 +630,7 @@ func (st *Store) Settling(ctx context.Context) (
 }
 
 // LockSession takes a session's lock for caller and reads the session
-// under it; release frees the lock. A session the caller may not reach
+// under it. A session the caller may not reach
 // (Load), like a missing one, is ErrNotFound, and is read before any
 // lock is written: the lock is keyed by the id alone, and a call that
 // may not reach the session must not hold it while its own callers need
@@ -602,25 +638,27 @@ func (st *Store) Settling(ctx context.Context) (
 // under the lock checks again only that the session is still stored.
 func (st *Store) LockSession(
 	ctx context.Context, schema string, caller Caller, id string,
-) (*Session, func(), error) {
+) (*Session, *SessionLock, error) {
 	if _, err := st.Load(ctx, schema, caller, id); err != nil {
 		return nil, nil, err
 	}
-	release, err := st.Lock(ctx, schema, id)
+	lock, err := st.Lock(ctx, schema, id)
 	if err != nil {
 		return nil, nil, err
 	}
 	s, err := st.Load(ctx, schema, caller, id)
 	if err != nil {
-		release()
+		lock.Release()
 		return nil, nil, err
 	}
-	return s, release, nil
+	return s, lock, nil
 }
 
-// StoreShown stores what a read showed for a session it does not hold
-// the lock of (Session.Shown), taking the lock for the write: storing
-// over a call that holds it would make that call's own save fail.
+// StoreShown stores what a render showed for a session (Session.Shown),
+// and never over another request that holds its lock: that request's own
+// save would fail. A request that took the lock (SessionLock.Held) stores
+// it in one step with a look at who has the lock now. One that did not, a
+// read, takes the lock for the write.
 // Nothing is stored while another call holds the lock (ErrLocked), or
 // when the session was stored since the read loaded it
 // (ErrSessionChanged) with something else shown: that call, or a later
@@ -628,11 +666,16 @@ func (st *Store) LockSession(
 func (st *Store) StoreShown(
 	ctx context.Context, caller Caller, read *Session,
 ) error {
-	s, release, err := st.LockSession(ctx, read.Schema, caller, read.ID)
+	if l, ok := ctx.Value(heldLock{}).(*SessionLock); ok &&
+		l.claim.key == lockKey(read.Schema, read.ID) {
+		return st.store(ctx, read, read.Revision, newWrite(), "",
+			l.claim.marker)
+	}
+	s, lock, err := st.LockSession(ctx, read.Schema, caller, read.ID)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer lock.Release()
 	stored := s.Shown != nil && read.Shown != nil && s.Shown.same(read.Shown)
 	switch {
 	case stored:
