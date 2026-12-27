@@ -75,26 +75,26 @@ func (c *Client) ReserveStock(
 // deliver to (DestinationRefusedError).
 type OrderCreate struct {
 	PayWayID  int64  `json:"payWayId"`
-	FirstName string `json:"firstName"`
-	LastName  string `json:"lastName"`
-	Email     string `json:"email" contract:"format=email"`
-	Phone     string `json:"phone"`
-	Street    string `json:"street,omitempty"`
+	FirstName string `json:"firstName" contract:"maxLength=150"`
+	LastName  string `json:"lastName" contract:"maxLength=150"`
+	Email     string `json:"email" contract:"format=email,maxLength=255"`
+	Phone     string `json:"phone" contract:"maxLength=128"`
+	Street    string `json:"street,omitempty" contract:"maxLength=255"`
 	// AddressLine2 is what the street line does not hold: a flat, a
 	// floor, a building.
-	AddressLine2 string `json:"addressLine2,omitempty"`
-	City         string `json:"city,omitempty"`
-	Zipcode      string `json:"zipcode,omitempty"`
-	CountryID    string `json:"countryId"`
+	AddressLine2 string `json:"addressLine2,omitempty" contract:"maxLength=255"`
+	City         string `json:"city,omitempty" contract:"maxLength=100"`
+	Zipcode      string `json:"zipcode,omitempty" contract:"maxLength=20"`
+	CountryID    string `json:"countryId" contract:"maxLength=2"`
 	// RegionID is required upstream when the country has regions.
-	RegionID     string `json:"regionId,omitempty"`
+	RegionID     string `json:"regionId,omitempty" contract:"maxLength=16"`
 	DocumentType string `json:"documentType,omitempty"`
 
-	ShippingProviderCode string `json:"shippingProviderCode,omitempty"`
+	ShippingProviderCode string `json:"shippingProviderCode,omitempty" contract:"maxLength=32"`
 	ShippingKind         string `json:"shippingKind,omitempty"`
 	PickupPoint
 
-	CustomerNotes string `json:"customerNotes,omitempty"`
+	CustomerNotes string `json:"customerNotes,omitempty" contract:"maxLength=500"`
 
 	// TermsAccepted: the buyer accepts the store's terms of use and
 	// privacy policy.
@@ -424,7 +424,7 @@ func (c *Client) OrderByUUID(
 // orderLookup is POST /order/lookup's body.
 type orderLookup struct {
 	OrderID int64  `json:"orderId"`
-	Email   string `json:"email,omitempty" contract:"format=email"`
+	Email   string `json:"email,omitempty" contract:"format=email,maxLength=255"`
 }
 
 // LookupOrder opens an order by its number, for a shopper tracking it:

@@ -1,6 +1,7 @@
 ---
 paths:
   - "internal/checkout/**"
+  - "internal/room/**"
   - "internal/acp/**"
   - "internal/mcpsrv/ucp_*.go"
   - "internal/mcpsrv/order.go"
@@ -530,6 +531,18 @@ Loads when working on a checkout session on either surface, its completion, its 
     by the whole-country zone and then refuses its order.
     What a checkout still needs is `Session.Missing`, a list of `Need`
     each surface words and places itself.
+- **A submission has the store's lengths, and open checkouts have a
+  limit** (`docs/redis-room.md`). `Session.CheckLengths` judges a
+  submission as soon as it is read, by the lengths the order body declares
+  (`django.OrderCreate`): a text a session keeps of its caller is a field
+  of that body, or has a bound of its own. `Session.Account` is whose room
+  a session takes in Redis; `Store.Create` and `Store.SaveSubmitted` store
+  one only while its caller, its store and its kind of caller have room
+  (`*room.FullError`, UCP `throttled`), and every script that writes or
+  deletes a session keeps the ledgers in the same step (`room.Lua`).
+  `Store.Save` and the flow's saves never wait for room: use
+  `SaveSubmitted` where a caller's own text makes the session longer. A
+  session with an order has no account.
 - **One live checkout holds a cart** (#141). Two sessions on one cart
   could each place an order, because Django keeps the cart of an order
   that awaits its online payment. The store keeps it to one:

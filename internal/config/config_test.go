@@ -129,6 +129,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 2*time.Second, cfg.OrderCreateRetryDelay)
 	assert.Equal(t, 120, cfg.RateLimitPerMin)
 	assert.Equal(t, 40, cfg.RateLimitBurst)
+	assert.Equal(t, 20<<20, cfg.RedisRoomBytes)
 	assert.Equal(t, time.Minute, cfg.ChatTurnTimeout)
 	assert.Equal(t, time.Minute, cfg.AIBudgetCheckTTL)
 	assert.Equal(t, 10, cfg.BuilderAssistantMaxIterations)
@@ -235,6 +236,17 @@ func TestLoadRejectsNonPositiveValues(t *testing.T) {
 			assert.Contains(t, err.Error(), key+" must be positive")
 		})
 	}
+}
+
+// A pool too small for one caller's conversation would refuse its next turn.
+func TestLoadRefusesARoomThatHoldsNoConversation(t *testing.T) {
+	setRequired(t)
+	t.Setenv("REDIS_ROOM_BYTES", "4194303")
+
+	_, err := Load()
+
+	require.ErrorContains(t, err, "REDIS_ROOM_BYTES (4194303) must be at "+
+		"least 4194304")
 }
 
 // ASSETS_HOST is required, not defaulted: the gateway used to derive

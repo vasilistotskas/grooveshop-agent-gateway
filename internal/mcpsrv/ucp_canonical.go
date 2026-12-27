@@ -541,6 +541,9 @@ func (c *UCPCheckoutIn) replacedDiscountCodes(
 // so each is what the request carries, none included; the delivery only
 // while the fulfillment extension is negotiated (delivery).
 //
+// A text longer than the store takes is refused, before anything is looked up
+// or stored for the request.
+//
 // Payment is deliberately NOT applied here: resolving an instrument to a
 // pay-way needs the merchant's catalogue, so it happens where a client
 // is available.
@@ -552,26 +555,70 @@ func (c *UCPCheckoutIn) applyTo(
 	if err != nil {
 		return false, err
 	}
+	codes, _ := c.discountCodes(neg)
+	if err := checkout.CheckDiscountCodes(codes); err != nil {
+		return false, overlongInput(err)
+	}
 	s.Buyer = c.buyer()
 	// The context is not in the response: one the request omits keeps
 	// the locality the checkout holds. It is a hint the business may
 	// ignore (the spec's "provisional, non-binding"): a country that is
-	// not two letters is ignored, never sent to the store as the buyer's.
+	// not two letters is ignored, never sent to the store as the buyer's,
+	// and so is a postal code longer than any.
 	if c != nil && c.Context != nil {
 		country := strings.TrimSpace(c.Context.AddressCountry)
 		if !checkout.IsCountryCode(country) {
 			country = ""
 		}
+		postalCode := strings.TrimSpace(c.Context.PostalCode)
+		if django.CheckLengths(
+			django.OrderCreate{Zipcode: postalCode}) != nil {
+			postalCode = ""
+		}
 		s.Locality = checkout.Locality{
 			CountryCode: strings.ToUpper(country),
-			PostalCode:  strings.TrimSpace(c.Context.PostalCode),
+			PostalCode:  postalCode,
 		}
 	}
-	if f == nil {
-		return false, nil
+	if f != nil {
+		s.Deliver(*f)
 	}
-	s.Deliver(*f)
-	return true, nil
+	return f != nil, overlongInput(s.CheckLengths())
+}
+
+// submittedAs names, in a request, what the store's order body calls by the
+// key.
+var submittedAs = map[string]string{
+	"firstName":            "checkout.buyer.first_name",
+	"lastName":             "checkout.buyer.last_name",
+	"email":                "checkout.buyer.email",
+	"phone":                "checkout.buyer.phone_number",
+	"street":               "the destination's street_address",
+	"addressLine2":         "the destination's extended_address",
+	"city":                 "the destination's address_locality",
+	"zipcode":              "the destination's postal_code",
+	"countryId":            "the destination's address_country",
+	"regionId":             "the destination's address_region",
+	"shippingProviderCode": "the group's selected_option_id",
+	"acsStationExternalId": "the method's selected_destination_id",
+	"acsStationBranch":     "the method's selected_destination_id",
+	"boxnowLockerId":       "the method's selected_destination_id",
+	"codes":                "checkout.discounts.codes",
+}
+
+// overlongInput refuses a request for its texts that are longer than the
+// store takes (a *django.OverlongError), named as the request does; nil for
+// nil.
+func overlongInput(err error) error {
+	e, ok := errors.AsType[*django.OverlongError](err)
+	if !ok {
+		return err
+	}
+	texts := make([]string, 0, len(e.Parts))
+	for _, o := range e.Parts {
+		texts = append(texts, o.Text(submittedAs[o.Field]))
+	}
+	return invalidInput("%s", strings.Join(texts, " "))
 }
 
 // namesPayment reports whether the request selects a payment method: an

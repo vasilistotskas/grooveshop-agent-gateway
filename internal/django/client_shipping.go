@@ -181,9 +181,9 @@ func (c *Client) BoxNowLockerByID(
 
 // BoxNowNearestRequest mirrors the lockers/nearest proxy body.
 type BoxNowNearestRequest struct {
-	City       string `json:"city"`
-	Street     string `json:"street"`
-	PostalCode string `json:"postalCode"`
+	City       string `json:"city" contract:"maxLength=128"`
+	Street     string `json:"street" contract:"maxLength=255"`
+	PostalCode string `json:"postalCode" contract:"maxLength=16"`
 }
 
 // BoxNowNearestLocker proxies BoxNow's checkAddressDelivery. POST but

@@ -13,8 +13,11 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/identity"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/money"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
@@ -285,7 +288,7 @@ func (h *handlers) create(
 		} else {
 			h.discard(ctx, s)
 		}
-		return nil, zero, errCheckoutUnavailable
+		return nil, zero, withHint(notStored(err), checkoutNotCreated)
 	}
 	return h.created(ctx, t, s, neg, hasCodes, cartGone)
 }
@@ -309,6 +312,32 @@ func (h *handlers) created(
 	return h.discountAnnotated(res, out, nil, s, hasCodes)
 }
 
+// accountOf is whose room the checkouts of ctx's caller take: a customer's
+// whose sign-in was verified, else a guest's. A platform's signature makes
+// neither: any platform can sign.
+func accountOf(ctx context.Context) room.Account {
+	a := room.Account{
+		Pool: room.Guests, Caller: httpmw.ClientFrom(ctx),
+	}
+	if _, ok := identity.FromContext(ctx); ok {
+		a.Pool = room.Customers
+	}
+	return a
+}
+
+// notStored answers a checkout the store did not take: one there is no room
+// for, with how long to wait, else the store being unavailable.
+func notStored(err error) error {
+	if full, ok := errors.AsType[*room.FullError](err); ok {
+		return &mcptool.ToolError{Code: mcptool.CodeThrottled,
+			RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
+			Hint: "too many checkouts are open for this caller or this " +
+				"store now, so this one was not stored; complete or " +
+				"cancel open ones, or wait, then send the call again"}
+	}
+	return errCheckoutUnavailable
+}
+
 // newSession is the session a create_checkout would store, with every
 // lookup and refusal settled and nothing written: it has no cart yet.
 func (h *handlers) newSession(
@@ -324,6 +353,7 @@ func (h *handlers) newSession(
 	// The platform that signed the create owns the checkout, and the
 	// order it places; an unsigned create leaves it unowned.
 	s.Platform, _ = signerFrom(ctx)
+	s.Account = accountOf(ctx)
 	delivered, err := in.applyTo(s, neg)
 	if err != nil {
 		return nil, err
@@ -336,6 +366,10 @@ func (h *handlers) newSession(
 	}
 	if err := h.applyPayment(ctx, t, s, &in.UCPPaymentChoice, neg); err != nil {
 		return nil, err
+	}
+	// Asked before a cart is made or another checkout canceled for it.
+	if err := h.deps.Checkout.Room(ctx, s); err != nil {
+		return nil, withHint(notStored(err), checkoutNotCreated)
 	}
 	return s, nil
 }
@@ -425,11 +459,11 @@ func (h *handlers) createFromCart(
 	}
 	if hasCodes {
 		s.Recompute()
-		if err := h.deps.Checkout.Save(ctx, s); err != nil {
+		if err := h.deps.Checkout.SaveSubmitted(ctx, s); err != nil {
 			// Stored since by another create that took the cart, or
 			// the store failed: either way nobody was given s.
 			h.discard(ctx, s)
-			answer := error(errCheckoutUnavailable)
+			answer := notStored(err)
 			if errors.Is(err, checkout.ErrSessionChanged) {
 				answer = errCartBusy
 			}
@@ -501,7 +535,7 @@ func (h *handlers) takeCart(
 		}
 		if !errors.Is(err, checkout.ErrCartHeld) {
 			h.discard(ctx, s)
-			return lock, errCheckoutUnavailable
+			return lock, notStored(err)
 		}
 		// Another create took the cart since it was read.
 	}
@@ -976,6 +1010,9 @@ func (h *handlers) updateSession(
 	if err := h.deps.Checkout.Current(ctx, s); err != nil {
 		return refusedBy(saveFailed(err))
 	}
+	if err := h.deps.Checkout.Room(ctx, s); err != nil {
+		return refusedBy(saveFailed(err))
+	}
 	if err := checkout.SyncCartLines(
 		ctx, h.deps.Django, t, s.Protocol, s.CartID, lines,
 	); err != nil {
@@ -997,7 +1034,7 @@ func (h *handlers) updateSession(
 	// stored the checkout meanwhile, a completion included: this
 	// snapshot is then not written over it. The cart writes above are
 	// already made.
-	if err := h.deps.Checkout.Save(ctx, s); err != nil {
+	if err := h.deps.Checkout.SaveSubmitted(ctx, s); err != nil {
 		return refusedBy(withHint(saveFailed(err), checkoutNotUpdated))
 	}
 	return afterSave(func() (*mcp.CallToolResult, CheckoutResult, error) {
@@ -1461,7 +1498,7 @@ func saveFailed(err error) error {
 	if errors.Is(err, checkout.ErrSessionChanged) {
 		return errCheckoutChanged
 	}
-	return errCheckoutUnavailable
+	return notStored(err)
 }
 
 // closedTo answers an update, a cancel or a complete (action: "updated",

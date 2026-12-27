@@ -148,7 +148,8 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     both. A session whose cart Django no longer serves is 404 `not_found`,
     as one that is not held: it says that an order may exist
     (`msgCartGone`). A discount code the store refuses, one longer than any
-    code included, never fails an update: the session lists it
+    code included (kept cut, one character past a coupon's length), never
+    fails an update: the session lists it
     (`discounts.rejected`, `checkout.ApplyDiscountCodes`).
   - A create is rendered before it is saved: a create that failed (a
     5xx) leaves no session and no record, and one refused (a 4xx)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -164,4 +165,31 @@ func TestCartLinesRefuseAnIDThatIsNoProducts(t *testing.T) {
 		_, err := cartLines([]ItemRef{{ID: "1"}, {ID: id}})
 		assert.Equal(t, &unknownItemError{at: 1}, err, id)
 	}
+}
+
+// Every text a session holds of its buyer and delivery has a place in ACP's
+// requests, which its refusal names. ACP submits no pickup point.
+func TestEveryLengthNamesItsMember(t *testing.T) {
+	long := strings.Repeat("x", 600)
+	s := &checkout.Session{
+		Buyer: checkout.Buyer{FirstName: long, LastName: long, Email: long,
+			Phone: long},
+		Fulfillment: checkout.Fulfillment{ProviderCode: long,
+			CountryCode: long, City: long, Zipcode: long, Street: long,
+			AddressLine2: long, RegionID: long},
+	}
+
+	var refused *django.OverlongError
+	require.ErrorAs(t, checkSubmitted(s, nil), &refused)
+
+	require.Len(t, refused.Parts, len(submittedAt)-1, "all but the codes")
+	for _, m := range refusalMessages(refused) {
+		assert.Equal(t, "invalid", m.Code)
+		assert.NotEmpty(t, m.Param, m.Content)
+		assert.True(t, strings.HasPrefix(m.Content, m.Param+" is longer "),
+			m.Content)
+	}
+	assert.Equal(t, "$.discounts.codes lists more than the 10 entries it may "+
+		"have.", refusalMessages(checkSubmitted(&checkout.Session{},
+		&DiscountsIn{Codes: make([]string, 11)}))[0].Content)
 }

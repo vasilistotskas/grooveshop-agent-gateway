@@ -36,6 +36,49 @@ func (e *unknownItemError) Error() string {
 const msgInvalidQuantity = "Every line item's quantity must be at least " +
 	"1, and a product's lines together at most 9007199254740991."
 
+// submittedAt is where a request holds what the store's order body calls by
+// the key. ACP offers no pickup point, so it submits none of its members.
+var submittedAt = map[string]string{
+	"firstName":            "$.buyer.first_name",
+	"lastName":             "$.buyer.last_name",
+	"email":                "$.buyer.email",
+	"phone":                "$.buyer.phone_number",
+	"street":               paramLineOne,
+	"addressLine2":         "$.fulfillment_details.address.line_two",
+	"city":                 "$.fulfillment_details.address.city",
+	"zipcode":              "$.fulfillment_details.address.postal_code",
+	"countryId":            paramCountry,
+	"regionId":             paramState,
+	"shippingProviderCode": "$.selected_fulfillment_options",
+	"codes":                "$.discounts.codes",
+}
+
+// checkSubmitted refuses a submission with a text longer than the store
+// takes (*django.OverlongError), before anything is looked up or stored for
+// it. The session holds what was submitted; discounts are its codes, if any.
+func checkSubmitted(s *checkout.Session, discounts *DiscountsIn) error {
+	if discounts != nil {
+		if err := checkout.CheckDiscountCodes(discounts.Codes); err != nil {
+			return err
+		}
+	}
+	return s.CheckLengths()
+}
+
+// overlongParam and overlongText place and say an *django.OverlongError: the
+// first part that is too long, and all of them.
+func overlongParam(e *django.OverlongError) string {
+	return submittedAt[e.Parts[0].Field]
+}
+
+func overlongText(e *django.OverlongError) string {
+	texts := make([]string, 0, len(e.Parts))
+	for _, o := range e.Parts {
+		texts = append(texts, o.Text(submittedAt[o.Field]))
+	}
+	return strings.Join(texts, " ")
+}
+
 // lineCode is the spec's code for a line the store refused: a MessageError
 // takes only the codes its schema lists.
 func lineCode(code string) string {
@@ -98,6 +141,14 @@ func refusalMessages(err error) []Message {
 	if unknown, ok := errors.AsType[*unknownItemError](err); ok {
 		return []Message{message("not_found", paramLineItems,
 			unknown.Error()+".")}
+	}
+	if long, ok := errors.AsType[*django.OverlongError](err); ok {
+		out := make([]Message, 0, len(long.Parts))
+		for _, o := range long.Parts {
+			at := submittedAt[o.Field]
+			out = append(out, message("invalid", at, o.Text(at)))
+		}
+		return out
 	}
 	switch {
 	case errors.Is(err, checkout.ErrInvalidQuantity):

@@ -57,7 +57,7 @@ func startFlowRetrying(
 	rdb := startRedis(t)
 	dj := django.New(djangoSrv.URL+"/api/v1", "api.example.test",
 		internalSecret, upstreamTimeout, quietLogger(), nil)
-	store := checkout.NewStore(rdb, upstreamTimeout)
+	store := checkout.NewStore(rdb, upstreamTimeout, testLedger(rdb))
 	return flowStack{
 		flow: checkout.NewFlow(dj, store, storefront.NewSite("el"),
 			retry, quietLogger()),

@@ -110,7 +110,7 @@ ucp    modelloop → ai                        UCP; the AI surfaces' model loop
 checkout    identity → mcptool               sessions; bearers; tool answers
 tenant                                       resolver and middleware
 django                                       the typed Django client
-config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
+config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront  text
 ```
 
 | Package | What it is | Rule |
@@ -130,6 +130,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
 | `internal/httpsig` | RFC 9421 message signatures with RFC 9530 `Content-Digest` | `ucp.md` |
 | `internal/checkout` | Checkout sessions, their completion and the cart each holds | `checkout.md` |
+| `internal/room` | The limit on what callers leave in Redis (checkouts, chat conversations): pools, shares, the ledger script | `checkout.md`, `chat-sse-contract.md` |
 | `internal/feeds` | Product feeds, cached in Redis | `feeds.md` |
 | `internal/identity` | The bearer verification both MCP servers share | `identity.md` |
 | `internal/mcptool` | What the tools of all three MCP servers answer with, and `Add` | `mcp-tools.md` |
@@ -176,6 +177,10 @@ one for an area before changing it, and always from elsewhere.
 - **Idempotency keys** (`internal/checkout/idempotency.go`): one record and
   one rule for UCP and ACP. `docs/idempotency.md` is the table of cases,
   each held by a test; change it before the code.
+- **A buyer's fields have the store's lengths, and what callers leave in
+  Redis has a limit** (`internal/room`): `docs/redis-room.md`. A new text of
+  a caller's gets its length before it is stored, and a new kind of value a
+  caller can cause gets an account.
 - **UCP** (negotiation, the canonical checkout tools' wire shapes, the
   OpenRPC `schema` URL, `get_order`, order webhooks): the conventions are in
   `.claude/rules/ucp.md`, which loads with `internal/ucp/**`. Read it before

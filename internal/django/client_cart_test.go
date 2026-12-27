@@ -109,13 +109,19 @@ func TestApplyCouponReasonlessBadRequestStaysAPIError(t *testing.T) {
 	assert.ErrorIs(t, err, ErrValidation)
 }
 
-// Django refuses a code longer than it stores one by its form, on the field
-// and without a reason (cart/serializers/cart.py, CouponApplyRequestSerializer):
-// the code does not exist, and is refused as one that does not.
+// Django refuses a code for its form on the field and without a reason
+// (cart/serializers/cart.py, CouponApplyRequestSerializer): the code does not
+// exist, and is refused as one that does not. One longer than any is refused
+// so before Django is asked.
 func TestApplyCouponRefusesACodeNoCouponCanHave(t *testing.T) {
-	_, err := refusingClient(t, fixture(t, "coupon_code_too_long.json")).
-		ApplyCoupon(t.Context(), "shop.example.test", "el", fixtureCartID,
-			strings.Repeat("X", 41))
+	_, err := newTestClient(t, "http://127.0.0.1:1").ApplyCoupon(t.Context(),
+		"shop.example.test", "el", fixtureCartID,
+		strings.Repeat("X", MaxCouponLength()+1))
+	assert.Equal(t, &CouponRejectedError{Reason: "discount_code_invalid",
+		Detail: "code is longer than the 40 characters the store takes."}, err)
+
+	_, err = refusingClient(t, fixture(t, "coupon_code_too_long.json")).
+		ApplyCoupon(t.Context(), "shop.example.test", "el", fixtureCartID, "X")
 
 	assert.Equal(t, &CouponRejectedError{Reason: "discount_code_invalid",
 		Detail: "Επιβεβαιώσατε ότι το πεδίο δεν έχει περισσότερους από 40 " +
