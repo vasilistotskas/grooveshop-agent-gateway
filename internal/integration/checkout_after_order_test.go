@@ -153,7 +153,7 @@ func scriptArg(cmd redis.Cmder, n int) any {
 // its lock, without a slow store to hold it there.
 func (stack ucpStack) storedMeanwhile(t *testing.T, id string) {
 	t.Helper()
-	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout)
+	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testRoom)
 	var armed atomic.Bool
 	armed.Store(true)
 	stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {
@@ -264,7 +264,7 @@ func TestALostSaveIsNeverAnsweredAsDone(t *testing.T) {
 	})
 	t.Run("a payment link opened as the order completes", func(t *testing.T) {
 		id := placedWithoutLink(t)
-		store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout)
+		store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testRoom)
 		var armed atomic.Bool
 		armed.Store(true)
 		stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {

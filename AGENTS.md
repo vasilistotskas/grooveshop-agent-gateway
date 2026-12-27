@@ -174,6 +174,9 @@ one for an area before changing it, and always from elsewhere.
   and its order is placed only at the total it showed, from the cart it
   showed, accepting the versions of the terms and privacy policy it
   linked first.
+- **A buyer's fields have the store's lengths, and open checkouts a
+  limit in Redis**: `docs/checkout-room.md`. A new text of a caller's gets
+  its length before it is stored.
 - **UCP** (negotiation, the canonical checkout tools' wire shapes, the
   OpenRPC `schema` URL, `get_order`, order webhooks): the conventions are in
   `.claude/rules/ucp.md`, which loads with `internal/ucp/**`. Read it before

@@ -16,10 +16,10 @@ import (
 type QuoteRequest struct {
 	PayWayID             int64  `json:"payWayId,omitempty"`
 	ShippingKind         string `json:"shippingKind,omitempty"`
-	ShippingProviderCode string `json:"shippingProviderCode,omitempty"`
-	CountryID            string `json:"countryId,omitempty"`
-	RegionID             string `json:"regionId,omitempty"`
-	Email                string `json:"email,omitempty" contract:"format=email"`
+	ShippingProviderCode string `json:"shippingProviderCode,omitempty" contract:"maxLength=32"`
+	CountryID            string `json:"countryId,omitempty" contract:"maxLength=2"`
+	RegionID             string `json:"regionId,omitempty" contract:"maxLength=16"`
+	Email                string `json:"email,omitempty" contract:"format=email,maxLength=255"`
 	PickupPoint
 }
 
@@ -27,9 +27,9 @@ type QuoteRequest struct {
 // fields (Django's PickupPointSerializer). The quote and order creation
 // take the same ones, and Django reads only the chosen carrier's.
 type PickupPoint struct {
-	AcsStationExternalID string `json:"acsStationExternalId,omitempty"`
-	AcsStationBranch     string `json:"acsStationBranch,omitempty"`
-	BoxnowLockerID       string `json:"boxnowLockerId,omitempty"`
+	AcsStationExternalID string `json:"acsStationExternalId,omitempty" contract:"maxLength=32"`
+	AcsStationBranch     string `json:"acsStationBranch,omitempty" contract:"maxLength=32"`
+	BoxnowLockerID       string `json:"boxnowLockerId,omitempty" contract:"maxLength=64"`
 }
 
 // Quote is what checkout charges for a cart with the choices of its

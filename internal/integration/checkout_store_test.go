@@ -19,6 +19,10 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 )
 
+// testRoom is the room of the stores the tests make, as in production
+// (CHECKOUT_ROOM_BYTES).
+const testRoom = 24 << 20
+
 // storeTimeout is the upstream timeout the store tests size their locks
 // and claims from.
 const storeTimeout = 5 * time.Second
@@ -26,7 +30,7 @@ const storeTimeout = 5 * time.Second
 func startStore(t *testing.T) (*checkout.Store, *redis.Client) {
 	t.Helper()
 	rdb := startRedis(t)
-	return checkout.NewStore(rdb, storeTimeout), rdb
+	return checkout.NewStore(rdb, storeTimeout, testRoom), rdb
 }
 
 // newSession is a session on a cart of its own.

@@ -85,7 +85,8 @@ func New(d Deps) http.Handler {
 	tenantSecretsMW := tenant.MiddlewareWithSecrets(d.Resolver, d.Log)
 
 	site := storefront.NewSite(d.Cfg.StorefrontDefaultLocale)
-	checkoutStore := checkout.NewStore(d.Redis, d.Django.Timeout())
+	checkoutStore := checkout.NewStore(d.Redis, d.Django.Timeout(),
+		int64(d.Cfg.CheckoutRoomBytes))
 	checkoutFlow := checkout.NewFlow(d.Django, checkoutStore, site,
 		checkout.OrderRetry{
 			Attempts: d.Cfg.OrderCreateAttempts,

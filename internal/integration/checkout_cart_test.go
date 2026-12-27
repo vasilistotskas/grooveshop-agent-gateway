@@ -565,7 +565,7 @@ func (stack ucpStack) become(
 ) {
 	t.Helper()
 	ctx := t.Context()
-	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout)
+	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testRoom)
 	s, err := store.LoadAnyProtocol(ctx, "demostore", id)
 	require.NoError(t, err)
 	change(s)
@@ -912,7 +912,7 @@ func TestCreateCheckoutOnACartInACheckout(t *testing.T) {
 			// error and asserts nothing.
 			marked := make(chan error, 1)
 			stack.beforeScriptOn(t, sessionRedisKey(holder), func() {
-				store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout)
+				store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testRoom)
 				s, err := store.LoadAnyProtocol(ctx, "demostore", holder)
 				if err == nil {
 					s.Status = checkout.StatusCompleteInProgress
@@ -1237,7 +1237,7 @@ func TestACreateWritesItsCartOnlyOnceItHoldsIt(t *testing.T) {
 	stack := startUCPGateway(t)
 	stack.faults.promotions.Store(true)
 	p := newPlatform(t, stack)
-	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout)
+	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testRoom)
 	codes := map[string]any{
 		"discounts": map[string]any{"codes": []string{"SAVE10"}},
 	}

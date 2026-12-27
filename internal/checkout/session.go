@@ -250,6 +250,10 @@ type Session struct {
 	// surface reaches.
 	Platform string `json:"platform,omitempty"`
 
+	// Account is whose room the session takes in Redis while it has placed
+	// no order.
+	Account Account `json:"account,omitzero"`
+
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -329,6 +333,36 @@ func (s *Session) Show(p *Pricing) bool {
 	}
 	s.Shown = shown
 	return true
+}
+
+// order is what the session's order says of its buyer and delivery.
+func (s *Session) order() django.OrderCreate {
+	return django.OrderCreate{
+		PayWayID:             s.PayWayID,
+		FirstName:            s.Buyer.FirstName,
+		LastName:             s.Buyer.LastName,
+		Email:                s.Buyer.Email,
+		Phone:                s.Buyer.Phone,
+		Street:               s.Fulfillment.Street,
+		AddressLine2:         s.Fulfillment.AddressLine2,
+		City:                 s.Fulfillment.City,
+		Zipcode:              s.Fulfillment.Zipcode,
+		CountryID:            s.Fulfillment.CountryCode,
+		RegionID:             s.Fulfillment.RegionID,
+		ShippingProviderCode: s.Fulfillment.ProviderCode,
+		ShippingKind:         s.Fulfillment.Kind,
+		PickupPoint:          s.Fulfillment.PickupPoint(),
+		// One order per checkout: a repeat is answered with it.
+		AgentCheckout: s.ID,
+	}
+}
+
+// CheckLengths is nil while every text the session holds of its buyer and
+// delivery fits the order it is for, else a *django.OverlongError. A surface
+// asks as soon as it has read a submission, before anything is looked up or
+// stored for it.
+func (s *Session) CheckLengths() error {
+	return django.CheckLengths(s.order())
 }
 
 // Terminal reports whether the session can no longer change.

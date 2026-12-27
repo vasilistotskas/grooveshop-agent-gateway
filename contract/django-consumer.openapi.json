@@ -270,12 +270,15 @@
       "BoxNowNearestLockerRequestRequest": {
         "properties": {
           "city": {
+            "maxLength": 128,
             "type": "string"
           },
           "postalCode": {
+            "maxLength": 16,
             "type": "string"
           },
           "street": {
+            "maxLength": 255,
             "type": "string"
           }
         },
@@ -1290,31 +1293,38 @@
       "CartQuoteRequestRequest": {
         "properties": {
           "acsStationBranch": {
+            "maxLength": 32,
             "type": "string"
           },
           "acsStationExternalId": {
+            "maxLength": 32,
             "type": "string"
           },
           "boxnowLockerId": {
+            "maxLength": 64,
             "type": "string"
           },
           "countryId": {
+            "maxLength": 2,
             "type": "string"
           },
           "email": {
             "format": "email",
+            "maxLength": 255,
             "type": "string"
           },
           "payWayId": {
             "type": "integer"
           },
           "regionId": {
+            "maxLength": 16,
             "type": "string"
           },
           "shippingKind": {
             "type": "string"
           },
           "shippingProviderCode": {
+            "maxLength": 32,
             "type": "string"
           }
         },
@@ -1390,6 +1400,7 @@
       "CouponApplyRequestRequest": {
         "properties": {
           "code": {
+            "maxLength": 40,
             "type": "string"
           }
         },
@@ -1772,12 +1783,15 @@
       "OrderCreateFromCartRequest": {
         "properties": {
           "acsStationBranch": {
+            "maxLength": 32,
             "type": "string"
           },
           "acsStationExternalId": {
+            "maxLength": 32,
             "type": "string"
           },
           "addressLine2": {
+            "maxLength": 255,
             "type": "string"
           },
           "agentCheckout": {
@@ -1788,15 +1802,19 @@
             "$ref": "#/components/schemas/OrderAttributionInputRequest"
           },
           "boxnowLockerId": {
+            "maxLength": 64,
             "type": "string"
           },
           "city": {
+            "maxLength": 100,
             "type": "string"
           },
           "countryId": {
+            "maxLength": 2,
             "type": "string"
           },
           "customerNotes": {
+            "maxLength": 500,
             "type": "string"
           },
           "documentType": {
@@ -1804,6 +1822,7 @@
           },
           "email": {
             "format": "email",
+            "maxLength": 255,
             "type": "string"
           },
           "expectedCartDigest": {
@@ -1813,9 +1832,11 @@
             "$ref": "#/components/schemas/ExpectedTotalRequest"
           },
           "firstName": {
+            "maxLength": 150,
             "type": "string"
           },
           "lastName": {
+            "maxLength": 150,
             "type": "string"
           },
           "legalDocuments": {
@@ -1828,24 +1849,29 @@
             "type": "integer"
           },
           "phone": {
+            "maxLength": 128,
             "type": "string"
           },
           "regionId": {
+            "maxLength": 16,
             "type": "string"
           },
           "shippingKind": {
             "type": "string"
           },
           "shippingProviderCode": {
+            "maxLength": 32,
             "type": "string"
           },
           "street": {
+            "maxLength": 255,
             "type": "string"
           },
           "termsAccepted": {
             "type": "boolean"
           },
           "zipcode": {
+            "maxLength": 20,
             "type": "string"
           }
         },
@@ -2167,6 +2193,7 @@
         "properties": {
           "email": {
             "format": "email",
+            "maxLength": 255,
             "type": "string"
           },
           "orderId": {
@@ -2581,6 +2608,7 @@
         "properties": {
           "email": {
             "format": "email",
+            "maxLength": 254,
             "type": "string"
           },
           "kind": {

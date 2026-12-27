@@ -11,6 +11,10 @@ import (
 // ErrPlatformURL reports a platform URL the gateway refuses to call.
 var ErrPlatformURL = errors.New("ucp: unusable platform url")
 
+// maxPlatformURL is the longest URL taken of a platform, in bytes: a checkout
+// and its order link keep it. The specification gives no length.
+const maxPlatformURL = 2048
+
 // internalSuffixes are hostnames that only resolve inside a cluster.
 var internalSuffixes = []string{
 	".local",
@@ -43,6 +47,10 @@ var internalSuffixes = []string{
 func ValidatePlatformURL(raw string, allowLocal bool) error {
 	if raw == "" {
 		return fmt.Errorf("%w: missing", ErrPlatformURL)
+	}
+	if len(raw) > maxPlatformURL {
+		return fmt.Errorf("%w: longer than %d characters", ErrPlatformURL,
+			maxPlatformURL)
 	}
 
 	u, err := url.Parse(raw)

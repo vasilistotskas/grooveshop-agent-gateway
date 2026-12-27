@@ -1230,6 +1230,15 @@ func startUCPGatewayBehind(
 	t *testing.T, front func(http.Handler) http.Handler,
 ) ucpStack {
 	t.Helper()
+	return startUCPGatewayWith(t, front, testRoom)
+}
+
+// startUCPGatewayWith is startUCPGatewayBehind with room bytes for the
+// checkouts of each kind of caller.
+func startUCPGatewayWith(
+	t *testing.T, front func(http.Handler) http.Handler, room int,
+) ucpStack {
+	t.Helper()
 	faults := new(checkoutFaults)
 	djangoSrv := httptest.NewServer(fakeCheckoutDjango(t, faults))
 	t.Cleanup(djangoSrv.Close)
@@ -1258,6 +1267,7 @@ func startUCPGatewayBehind(
 		OrderCreateRetryDelay: testOrderRetry.Delay,
 		RateLimitPerMin:       6000,
 		RateLimitBurst:        1000,
+		CheckoutRoomBytes:     room,
 		UCPSignatureMaxAge:    5 * time.Minute,
 		UCPSignatureClockSkew: time.Minute,
 	}

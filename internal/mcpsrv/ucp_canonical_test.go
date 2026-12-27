@@ -788,3 +788,27 @@ func TestCheckoutInLinesRefusesAnotherSaleBasis(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []checkout.Line{{ProductID: 5, Quantity: 2}}, lines)
 }
+
+// Every text a checkout holds of its buyer and delivery has a name in UCP's
+// requests, which its refusal says.
+func TestEveryLengthNamesItsMember(t *testing.T) {
+	long := strings.Repeat("x", 600)
+	s := &checkout.Session{
+		Buyer: checkout.Buyer{FirstName: long, LastName: long, Email: long,
+			Phone: long},
+		Fulfillment: checkout.Fulfillment{ProviderCode: long,
+			CountryCode: long, City: long, Zipcode: long, Street: long,
+			AddressLine2: long, RegionID: long, AcsStationExternalID: long,
+			AcsStationBranch: long, BoxnowLockerID: long},
+	}
+	var parts *django.OverlongError
+	require.ErrorAs(t, s.CheckLengths(), &parts)
+	require.Len(t, parts.Parts, len(submittedAs)-1, "all but the codes")
+
+	refused := codeOf(t, overlongInput(parts), mcptool.CodeInvalid)
+
+	for _, o := range parts.Parts {
+		require.NotEmpty(t, submittedAs[o.Field], o.Field)
+		assert.Contains(t, refused.Hint, submittedAs[o.Field]+" is longer")
+	}
+}

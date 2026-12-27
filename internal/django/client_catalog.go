@@ -198,7 +198,7 @@ func (c *Client) ListProductsPage(
 type productAlertCreate struct {
 	Kind        string      `json:"kind"`
 	Product     int64       `json:"product"`
-	Email       string      `json:"email" contract:"format=email"`
+	Email       string      `json:"email" contract:"format=email,maxLength=254"`
 	TargetPrice json.Number `json:"targetPrice,omitempty" contract:"format=double"`
 }
 

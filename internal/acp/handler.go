@@ -217,7 +217,13 @@ func upstreamError(w http.ResponseWriter, err error) {
 	var unknown *unknownItemError
 	var limit *django.CartLineLimitError
 	var refused *django.CartLinesRefusedError
+	var long *django.OverlongError
 	switch {
+	case errors.As(err, &long):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: "invalid",
+			Param: overlongParam(long), Message: overlongText(long),
+		})
 	case errors.Is(err, checkout.ErrInvalidQuantity):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "invalid",
@@ -994,6 +1000,9 @@ func (h *Handler) createSession(
 	s := checkout.NewSession(t.SchemaName, t.Domain, checkout.ProtocolACP, "")
 	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
 	applyFulfillment(s, req.FulfillmentDetails, nil)
+	if err := checkSubmitted(s, req.Discounts); err != nil {
+		return refused(err)
+	}
 	if err := h.applyRegion(
 		r, t, s, req.FulfillmentDetails, nil); err != nil {
 		return refused(err)
@@ -1210,6 +1219,9 @@ func (h *Handler) updateSession(
 	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
 	applyFulfillment(s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions)
+	if err := checkSubmitted(s, req.Discounts); err != nil {
+		return refusedBy(err)
+	}
 	if err := h.applyRegion(r, t, s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions); err != nil {
 		return refusedBy(err)
@@ -1364,6 +1376,9 @@ func (h *Handler) completeSession(
 
 	buyer, status := s.Buyer, s.Status
 	applyBuyer(s, req.Buyer, nil)
+	if err := checkSubmitted(s, nil); err != nil {
+		return fromSnapshot(func(w http.ResponseWriter) { upstreamError(w, err) })
+	}
 	s.Recompute()
 	// The buyer this call submitted is the latest word whether or not
 	// the call places the order. It is stored now, because a refused

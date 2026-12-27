@@ -28,6 +28,10 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
+// testRoom is the room of the stores the tests make, as in production
+// (CHECKOUT_ROOM_BYTES).
+const testRoom = 24 << 20
+
 // specError checks that rec holds a protocol Error the vendored schema
 // accepts, with the status and code wanted, and returns its body.
 func specError(
@@ -61,7 +65,7 @@ func quietLog() *slog.Logger {
 func testHandler(t *testing.T, rdb *redis.Client) *Handler {
 	t.Helper()
 	dj := fixtureDjango(t)
-	store := checkout.NewStore(rdb, dj.Timeout())
+	store := checkout.NewStore(rdb, dj.Timeout(), testRoom)
 	return NewHandler(dj, store,
 		checkout.NewFlow(dj, store, testSite, testOrderRetry, quietLog()), testSite,
 		quietLog())
