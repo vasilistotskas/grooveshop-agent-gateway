@@ -26,6 +26,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Handler serves the merchant-side Agentic Checkout REST API. Platform
@@ -582,7 +583,8 @@ func (a *heldResponse) noteKept() {
 	}
 	e.Message += checkout.RefusalKept
 	a.body.Reset()
-	_ = json.NewEncoder(&a.body).Encode(e)
+	raw, _ := text.JSON(e) // strings always encode
+	a.body.Write(raw)
 }
 
 // statusCode is the status sent: net/http's 200 for an answer that wrote
@@ -623,34 +625,31 @@ func saveFailed(w http.ResponseWriter, err error) {
 func applyBuyer(
 	s *checkout.Session, b *Buyer, fd *FulfillmentDetails,
 ) {
+	take := func(held *string, sent string) {
+		if sent = strings.TrimSpace(sent); sent != "" {
+			*held = sent
+		}
+	}
 	if b != nil {
-		if b.FirstName != "" {
-			s.Buyer.FirstName = b.FirstName
-		}
-		if b.LastName != "" {
-			s.Buyer.LastName = b.LastName
-		}
-		if b.Email != "" {
-			s.Buyer.Email = b.Email
-		}
-		if b.PhoneNumber != "" {
-			s.Buyer.Phone = b.PhoneNumber
-		}
+		take(&s.Buyer.FirstName, b.FirstName)
+		take(&s.Buyer.LastName, b.LastName)
+		take(&s.Buyer.Email, b.Email)
+		take(&s.Buyer.Phone, b.PhoneNumber)
 	}
 	if fd == nil {
 		return
 	}
-	if s.Buyer.Phone == "" && fd.PhoneNumber != "" {
-		s.Buyer.Phone = fd.PhoneNumber
+	if s.Buyer.Phone == "" {
+		take(&s.Buyer.Phone, fd.PhoneNumber)
 	}
-	if s.Buyer.Email == "" && fd.Email != "" {
-		s.Buyer.Email = fd.Email
+	if s.Buyer.Email == "" {
+		take(&s.Buyer.Email, fd.Email)
 	}
-	if s.Buyer.FirstName == "" && fd.Name != "" {
-		first, last, _ := strings.Cut(fd.Name, " ")
-		s.Buyer.FirstName = first
-		if s.Buyer.LastName == "" && last != "" {
-			s.Buyer.LastName = last
+	if s.Buyer.FirstName == "" {
+		first, last, _ := strings.Cut(strings.TrimSpace(fd.Name), " ")
+		take(&s.Buyer.FirstName, first)
+		if s.Buyer.LastName == "" {
+			take(&s.Buyer.LastName, last)
 		}
 	}
 }
@@ -664,8 +663,8 @@ func applyFulfillment(
 		// line_one is the street line, its house number after the
 		// street, which Django splits; line_two what it does not hold.
 		a := fd.Address
-		f.Street = strings.TrimSpace(a.LineOne)
-		f.AddressLine2 = strings.TrimSpace(a.LineTwo)
+		f.Street = a.LineOne
+		f.AddressLine2 = a.LineTwo
 		f.City = a.City
 		f.Zipcode = a.PostalCode
 		f.CountryCode = a.Country
@@ -1425,11 +1424,12 @@ func (h *Handler) lockSession(
 }
 
 // msgSessionGone answers an id no session is stored for. The id does not
-// say why: the session was never completed and expired, it placed an
+// say why: the session was never completed and expired, it was canceled, it placed an
 // order and is no longer kept, or the id is wrong. So the answer never
 // reads as "nothing happened, create another".
 const msgSessionGone = "No checkout session is held for this id. It " +
-	"may never have been completed, it may have placed an order and " +
+	"may never have been completed, it may have been canceled, it may " +
+	"have placed an order and " +
 	"no longer be kept, or the id may be wrong, so an order may " +
 	"exist: check for it (the order id complete returned, or the " +
 	"buyer's order confirmation) before creating another session."
@@ -1694,7 +1694,7 @@ func (h *Handler) encode(
 	w http.ResponseWriter, r *http.Request, s *checkout.Session,
 	payload *Session,
 ) ([]byte, bool) {
-	body, err := json.Marshal(payload)
+	body, err := text.JSON(payload)
 	if err != nil {
 		h.renderFailed(w, r, s, err)
 		return nil, false

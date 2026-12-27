@@ -572,6 +572,7 @@ func TestAMissingSessionMayHavePlacedAnOrder(t *testing.T) {
 	h.sessionError(rec, fmt.Errorf("load: %w", checkout.ErrNotFound))
 
 	body := specError(t, rec, http.StatusNotFound, "not_found")
+	assert.Contains(t, body["message"], "it may have been canceled")
 	assert.Contains(t, body["message"], "an order may exist")
 	assert.Contains(t, body["message"], "before creating another session")
 }

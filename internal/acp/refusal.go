@@ -37,7 +37,9 @@ const msgInvalidQuantity = "Every line item's quantity must be at least " +
 	"1, and a product's lines together at most 9007199254740991."
 
 // submittedAt is where a request holds what the store's order body calls by
-// the key. ACP offers no pickup point, so it submits none of its members.
+// the key. ACP offers no pickup point, so it submits none of its members. The
+// order's region is none of a request's texts: it is the store's code for the
+// one state names (checkout.ResolveRegion).
 var submittedAt = map[string]string{
 	"firstName":            "$.buyer.first_name",
 	"lastName":             "$.buyer.last_name",
@@ -48,7 +50,6 @@ var submittedAt = map[string]string{
 	"city":                 "$.fulfillment_details.address.city",
 	"zipcode":              "$.fulfillment_details.address.postal_code",
 	"countryId":            paramCountry,
-	"regionId":             paramState,
 	"shippingProviderCode": "$.selected_fulfillment_options",
 	"codes":                "$.discounts.codes",
 }

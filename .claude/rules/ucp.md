@@ -92,9 +92,8 @@ wins over this page.
   The caller is `httpmw.ClientFrom`: `ClientBucket` alone (an IPv4
   address, an IPv6 /64), not the per-pod limiter's (store host, caller)
   key, so platforms behind one egress address or /64 share one share
-  across every store. That is enough at today's volume (production,
-  14 days to 2026-11-21: 276 POSTs to /mcp, at most 12 a minute from
-  every caller together) and keeps a caller from multiplying its share
+  across every store. That is enough at today's volume and keeps a caller
+  from multiplying its share
   by the number of stores. A context that names no caller fetches
   nothing (`errNoCaller`): every route that resolves a profile sits
   behind the limiter's middleware.

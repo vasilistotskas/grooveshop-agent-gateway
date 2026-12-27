@@ -2,8 +2,8 @@
 // limit. That Redis drops nothing to make room (maxmemory-policy noeviction),
 // so a value a caller can cause is counted, from the write that stores it to
 // the end of its life, against the room of its caller, of its store and of
-// every value of its kind (Account). docs/redis-room.md has the shares and the
-// arithmetic.
+// every value of its kind (Account). docs/redis-room.md says what is counted
+// and how the pools are sized.
 //
 // The count is kept by the script that writes the value, in the same step
 // (Lua): every pod counts in one place, and no failure comes between the two.

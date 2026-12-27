@@ -336,9 +336,10 @@ func notStored(err error) error {
 	if full, ok := errors.AsType[*room.FullError](err); ok {
 		return &mcptool.ToolError{Code: mcptool.CodeThrottled,
 			RetryAfter: httpmw.RetryAfterSeconds(full.RetryAfter),
-			Hint: "too many checkouts are open for this caller or this " +
-				"store now, so this one was not stored; complete or " +
-				"cancel open ones, or wait, then send the call again"}
+			Hint: "there is no room to store this checkout now, for this " +
+				"caller, this store or the server as a whole; wait " +
+				"retryAfterSeconds, then send the call again. Canceling " +
+				"other checkouts does not help"}
 	}
 	return errCheckoutUnavailable
 }
@@ -744,13 +745,13 @@ var (
 // destination's address_region names it.
 func (h *handlers) applyRegion(
 	ctx context.Context, t *tenant.Tenant, s *checkout.Session,
-	delivered bool,
+	delivered *submittedDelivery,
 ) error {
-	if !delivered {
+	if delivered == nil {
 		return nil
 	}
 	if err := checkout.ResolveRegion(
-		ctx, h.deps.Django, t, s, s.Fulfillment.RegionID,
+		ctx, h.deps.Django, t, s, delivered.region,
 	); err != nil {
 		return upstreamErr(err,
 			"the delivery regions are unavailable; retry shortly")
@@ -1576,13 +1577,13 @@ func guidance(err error) string {
 }
 
 // errCheckoutGone answers a checkout id no session is stored for. The id
-// does not say why: the checkout was never completed and expired, it
-// placed an order and its session is no longer kept, or the id is wrong.
+// does not say why: the checkout was never completed and expired, it was
+// canceled, it placed an order and its session is no longer kept, or the id is wrong.
 // So the answer never says only to start another: an agent that did
 // would order a second time in the second case.
 var errCheckoutGone = &mcptool.ToolError{Code: mcptool.CodeNotFound,
 	Hint: "that checkout no longer exists here. It may never have been " +
-		"completed, it may have placed an order whose checkout is no " +
+		"completed, it may have been canceled, it may have placed an order whose checkout is no " +
 		"longer kept, or the id may be wrong, so an order may exist: " +
 		"do not start another checkout before checking. If you hold " +
 		"its order id, read the order with get_order or track_order; " +

@@ -8,10 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // The longest submission a surface takes, in characters that JSON spells with
-// the most bytes, is a session of less than 32 KB. Each length is the store's.
+// the most bytes, is a session of less than 26 KB. Each length is the store's.
 func TestTheLongestSubmissionHasABound(t *testing.T) {
 	of := func(n int) string { return strings.Repeat("\x01", n) }
 	s := NewSession("demostore", "shop.example.test", ProtocolUCP,
@@ -37,14 +38,25 @@ func TestTheLongestSubmissionHasABound(t *testing.T) {
 			Message: strings.Repeat("m", 100),
 		})
 	}
-	url := strings.Repeat(`"`, 2048)
+	url := strings.Repeat(`"`, 512)
 	s.WebhookURL, s.Platform = url, url
 	require.NoError(t, s.CheckLengths(), "each text is as long as it may be")
 
-	raw, err := encode(s)
+	raw, err := text.JSON(s)
 
 	require.NoError(t, err)
-	assert.Less(t, len(raw), 32<<10)
+	assert.Less(t, len(raw), 26<<10)
+}
+
+// The white space around a discount code is no part of it: a coupon's longest
+// code is still that code.
+func TestACodeIsHeldWithoutTheSpaceAroundIt(t *testing.T) {
+	longest := strings.Repeat("Κ", django.MaxCouponLength())
+	spaces := strings.Repeat(" ", 50)
+
+	assert.Equal(t, []string{longest, longest + "Χ", ""},
+		heldCodes([]string{spaces + longest + spaces,
+			spaces + longest + "ΧΧ", spaces}))
 }
 
 // One character past each length is refused, by the name the order gives it.

@@ -3,6 +3,7 @@ package ucp
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +21,40 @@ func TestValidatePlatformURLAcceptsPublicHTTPS(t *testing.T) {
 	} {
 		assert.NoError(t, ValidatePlatformURL(raw, false), raw)
 	}
+}
+
+// A platform's URL has at most 512 bytes, in the spelling that is kept too.
+// The longest kinds in use are well under it.
+func TestAPlatformURLHasALength(t *testing.T) {
+	const prefix = "https://platform.example/"
+	longest := prefix + strings.Repeat("p", maxPlatformURL-len(prefix))
+	require.Len(t, longest, 512)
+	for _, raw := range []string{
+		longest,
+		"https://shopify.dev/ucp/agent-profiles/2026-08-25/" +
+			"capability-version-mismatch.json",
+		// A Power Automate trigger, the longest webhook in common use.
+		"https://default" + strings.Repeat("e", 32) + ".12.environment.api." +
+			"powerplatform.com:443/powerautomate/automations/direct/cu/20/" +
+			"workflows/" + strings.Repeat("f", 32) + "/triggers/manual/" +
+			"paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&" +
+			"sv=1.0&sig=" + strings.Repeat("s", 43),
+	} {
+		require.NoError(t, ValidatePlatformURL(raw, false), raw)
+		_, err := NormalizeProfileURL(raw)
+		require.NoError(t, err, raw)
+	}
+
+	require.ErrorIs(t, ValidatePlatformURL(longest+"p", false),
+		ErrPlatformURL)
+	_, err := NormalizeProfileURL(longest + "p")
+	require.ErrorIs(t, err, ErrPlatformURL)
+
+	// Each of these has two bytes as sent and six as kept.
+	greek := prefix + strings.Repeat("ώ", 100)
+	require.NoError(t, ValidatePlatformURL(greek, false))
+	_, err = NormalizeProfileURL(greek)
+	assert.ErrorIs(t, err, ErrPlatformURL)
 }
 
 func TestValidatePlatformURLRejectsEmptyAndCredentials(t *testing.T) {

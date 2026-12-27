@@ -16,6 +16,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // ErrUnknownTenant means the host maps to no active store.
@@ -463,7 +464,7 @@ func (r *Resolver) storeRedis(ctx context.Context, domain string, cfg *django.Te
 		return
 	}
 	public := publicConfig(cfg)
-	raw, err := json.Marshal(&public)
+	raw, err := text.JSON(&public)
 	if err != nil {
 		return
 	}
