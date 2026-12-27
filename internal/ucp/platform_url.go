@@ -11,6 +11,21 @@ import (
 // ErrPlatformURL reports a platform URL the gateway refuses to call.
 var ErrPlatformURL = errors.New("ucp: unusable platform url")
 
+// maxPlatformURL is the longest URL taken of a platform, in bytes: a checkout
+// keeps it, and its order link for a year. The specification gives no length.
+// The profiles it and platforms publish have under 100 bytes, and a webhook
+// that carries its own signature (Azure Logic Apps, Power Automate) some 300.
+const maxPlatformURL = 512
+
+// checkURLLength refuses a URL longer than one taken of a platform.
+func checkURLLength(u string) error {
+	if len(u) > maxPlatformURL {
+		return fmt.Errorf("%w: longer than %d bytes", ErrPlatformURL,
+			maxPlatformURL)
+	}
+	return nil
+}
+
 // internalSuffixes are hostnames that only resolve inside a cluster.
 var internalSuffixes = []string{
 	".local",
@@ -43,6 +58,9 @@ var internalSuffixes = []string{
 func ValidatePlatformURL(raw string, allowLocal bool) error {
 	if raw == "" {
 		return fmt.Errorf("%w: missing", ErrPlatformURL)
+	}
+	if err := checkURLLength(raw); err != nil {
+		return err
 	}
 
 	u, err := url.Parse(raw)

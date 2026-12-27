@@ -108,7 +108,9 @@ func (p *PlatformProfile) key(kid string) (JWK, bool) {
 // identities are compared in: the scheme and the host lowercased, the
 // host as its IDNA A-label, the scheme's default port dropped, an empty
 // path as "/" (RFC 3986 section 6.2.3), and no fragment, which is never
-// fetched. The path and the query are kept as sent.
+// fetched. The path and the query are kept as sent. It is this spelling that a
+// checkout keeps, so its length is judged too: a character outside ASCII has
+// more bytes here than as sent.
 func NormalizeProfileURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || u.Hostname() == "" ||
@@ -135,6 +137,9 @@ func NormalizeProfileURL(raw string) (string, error) {
 	out := scheme + "://" + host + path
 	if u.RawQuery != "" || u.ForceQuery {
 		out += "?" + u.RawQuery
+	}
+	if err := checkURLLength(out); err != nil {
+		return "", err
 	}
 	return out, nil
 }

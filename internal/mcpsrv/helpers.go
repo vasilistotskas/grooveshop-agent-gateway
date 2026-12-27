@@ -144,6 +144,9 @@ func upstreamErr(err error, notFound string) error {
 		// says them.
 		return err
 	}
+	if e, ok := errors.AsType[*django.OverlongError](err); ok {
+		return invalidInput("%s Shorten it and call again", e)
+	}
 	switch {
 	// Checked first: it is ErrCartUnreachable too, whose not-found
 	// wording ("create a new cart") would mislead for the shopper's own.

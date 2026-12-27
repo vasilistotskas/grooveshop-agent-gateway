@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -164,4 +165,94 @@ func TestCartLinesRefuseAnIDThatIsNoProducts(t *testing.T) {
 		_, err := cartLines([]ItemRef{{ID: "1"}, {ID: id}})
 		assert.Equal(t, &unknownItemError{at: 1}, err, id)
 	}
+}
+
+// Every text a session holds of its buyer and delivery has a place in ACP's
+// requests, which its refusal names. ACP submits no pickup point.
+func TestEveryLengthNamesItsMember(t *testing.T) {
+	long := strings.Repeat("x", 600)
+	s := &checkout.Session{
+		Buyer: checkout.Buyer{FirstName: long, LastName: long, Email: long,
+			Phone: long},
+		Fulfillment: checkout.Fulfillment{ProviderCode: long,
+			CountryCode: long, City: long, Zipcode: long, Street: long,
+			AddressLine2: long},
+	}
+
+	var refused *django.OverlongError
+	err := checkSubmitted(s, nil, nil)
+	require.ErrorAs(t, err, &refused)
+
+	require.Len(t, refused.Parts, len(submittedAt)-1, "all but the codes")
+	for _, m := range refusalMessages(err) {
+		assert.Equal(t, "invalid", m.Code)
+		assert.NotEmpty(t, m.Param, m.Content)
+		assert.True(t, strings.HasPrefix(m.Content, m.Param+" is longer "),
+			m.Content)
+	}
+	assert.Equal(t, "$.discounts.codes lists more than the 10 entries it may "+
+		"have.", refusalMessages(checkSubmitted(&checkout.Session{}, nil,
+		&DiscountsIn{Codes: make([]string, 11)}))[0].Content)
+}
+
+// The white space around a text is no part of it: one as long as the store
+// takes is taken with it, and held without it.
+func TestTheSpaceAroundATextIsNotItsLength(t *testing.T) {
+	text := func(n int) string { return strings.Repeat("ώ", n) }
+	spaced := func(n int) string { return "  " + text(n) + " \n" }
+	s := &checkout.Session{}
+	address := &FulfillmentDetails{Address: &Address{
+		LineOne: spaced(255), LineTwo: spaced(255), City: spaced(100),
+		PostalCode: spaced(20), Country: " gr ",
+	}}
+
+	applyBuyer(s, &Buyer{FirstName: spaced(150), LastName: spaced(150),
+		Email: spaced(255), PhoneNumber: spaced(128)}, address)
+	applyFulfillment(s, address, nil)
+
+	require.NoError(t, checkSubmitted(s, nil, nil))
+	assert.Equal(t, checkout.Buyer{FirstName: text(150), LastName: text(150),
+		Email: text(255), Phone: text(128)}, s.Buyer)
+	assert.Equal(t, checkout.Fulfillment{Street: text(255),
+		AddressLine2: text(255), City: text(100), Zipcode: text(20),
+		CountryCode: "GR"}, s.Fulfillment)
+
+	// A name of white space is none: the delivery's contact fills it.
+	contact := &checkout.Session{}
+	applyBuyer(contact, &Buyer{FirstName: " "}, &FulfillmentDetails{
+		Name: " Μαρία  Παπαδοπούλου ", Email: " m@e.test ",
+		PhoneNumber: " +30691 "})
+	assert.Equal(t, checkout.Buyer{FirstName: "Μαρία",
+		LastName: "Παπαδοπούλου", Email: "m@e.test", Phone: "+30691"},
+		contact.Buyer)
+}
+
+// A contact text taken from fulfillment_details is refused where the request
+// holds it, and one sent under buyer at buyer.
+func TestAContactTextIsRefusedWhereItWasSent(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	at := func(b *Buyer, fd *FulfillmentDetails) []string {
+		s := &checkout.Session{}
+		err := checkSubmitted(s, applyBuyer(s, b, fd), nil)
+		var params []string
+		for _, m := range refusalMessages(err) {
+			assert.True(t, strings.HasPrefix(m.Content, m.Param+" is longer "),
+				m.Content)
+			params = append(params, m.Param)
+		}
+		rec := httptest.NewRecorder()
+		upstreamError(rec, err)
+		body := specError(t, rec, http.StatusBadRequest, "invalid")
+		assert.Equal(t, params[0], body["param"])
+		return params
+	}
+	contact := &FulfillmentDetails{Name: long + " " + long, Email: long,
+		PhoneNumber: long}
+
+	assert.Equal(t, []string{"$.fulfillment_details.name",
+		"$.fulfillment_details.name", "$.fulfillment_details.email",
+		"$.fulfillment_details.phone_number"}, at(nil, contact))
+	assert.Equal(t, []string{"$.buyer.first_name", "$.buyer.last_name",
+		"$.buyer.email", "$.fulfillment_details.phone_number"},
+		at(&Buyer{FirstName: long, LastName: long, Email: long}, contact))
 }

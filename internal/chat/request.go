@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -70,6 +71,21 @@ func (a *chatAttribution) toDjango() *django.Attribution {
 	}
 }
 
+// writtenRune is, for strings.Map, a character of a message as it is kept.
+// Unicode's line and paragraph separators are new lines, and a control
+// character that no one writes, every one but a new line and a tab, is dropped.
+// Go's JSON spells each of these with six bytes, so the conversation would be
+// longer than its messages.
+func writtenRune(r rune) rune {
+	if r == '\u2028' || r == '\u2029' {
+		return '\n'
+	}
+	if unicode.IsControl(r) && r != '\n' && r != '\t' {
+		return -1
+	}
+	return r
+}
+
 // parseRequest decodes and checks a turn's request, and puts on the
 // request's context what the turn's tools read from it: the language,
 // the turn, the cart token and the attribution. lang is the turn's
@@ -97,7 +113,7 @@ func (s *Service) parseRequest(
 	// Every Django call the turn's tools make asks for this language, so
 	// product names come back in the page's language (django.Language).
 	r = r.WithContext(django.WithLanguage(r.Context(), lang))
-	req.Message = strings.TrimSpace(req.Message)
+	req.Message = strings.TrimSpace(strings.Map(writtenRune, req.Message))
 	if req.Message == "" {
 		fail(msgMessageEmpty)
 		return r, req, lang, nil, false

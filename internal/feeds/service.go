@@ -23,6 +23,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Kinds served under /feeds/.
@@ -771,7 +772,7 @@ func (s *Service) store(
 				meta := e.meta
 				meta.GeneratedAt = generatedAt
 				meta.Generator = s.generator
-				rawMeta, err := json.Marshal(meta)
+				rawMeta, err := text.JSON(meta)
 				if err != nil {
 					return err
 				}

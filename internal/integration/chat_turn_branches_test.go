@@ -221,9 +221,10 @@ func TestChatRefusesAFullConversation(t *testing.T) {
 	}
 	raw, err := json.Marshal(map[string]any{
 		"id": id, "turns": turns, "createdAt": time.Now().UTC(),
+		"account": map[string]string{"pool": "chat", "caller": "127.0.0.1"},
 	})
 	require.NoError(t, err)
-	require.NoError(t, rdb.Set(t.Context(), "ag:demostore:chat:"+id, raw,
+	require.NoError(t, rdb.Set(t.Context(), chatRedisKey(id), raw,
 		time.Hour).Err())
 
 	body, err := json.Marshal(map[string]any{

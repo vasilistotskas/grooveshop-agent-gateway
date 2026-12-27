@@ -8,6 +8,7 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // DiscountRejection is one discount code the store refused, in the ACP
@@ -65,6 +66,69 @@ func Rejections(s *Session, p *Pricing) []DiscountRejection {
 	return out
 }
 
+// maxDiscountCodes is how many codes a submission may list. The store applies
+// one, and every other is listed as refused in each answer.
+const maxDiscountCodes = 10
+
+// CheckDiscountCodes refuses a list with more codes than a submission may
+// hold (a *django.OverlongError), before anything is written for it.
+func CheckDiscountCodes(codes []string) error {
+	if len(codes) <= maxDiscountCodes {
+		return nil
+	}
+	return &django.OverlongError{Parts: []django.Overlong{{
+		Field: "codes", Max: maxDiscountCodes, Entries: true,
+	}}}
+}
+
+// heldCodes are the codes as the session keeps and echoes them: without the
+// white space around them, and one longer than any coupon's one character
+// past that length, so it is still a code no coupon has.
+func heldCodes(codes []string) []string {
+	held := make([]string, 0, len(codes))
+	for _, code := range codes {
+		held = append(held, text.Runes(
+			strings.TrimSpace(code), django.MaxCouponLength()+1))
+	}
+	return held
+}
+
+// WithDiscountCodes is s as a submitted code list leaves it, as far as the
+// gateway decides (submitDiscounts): what the store says of the first code is
+// not in it. s is not changed.
+func WithDiscountCodes(
+	s *Session, t *tenant.Tenant, codes []string,
+) *Session {
+	next := *s
+	next.submitDiscounts(codes, t.Features.Promotions)
+	return &next
+}
+
+// submitDiscounts replaces the codes and the rejections the session holds by
+// those of a submission: every code of a store with promotions off, else every
+// one after the first.
+func (s *Session) submitDiscounts(codes []string, promotions bool) {
+	s.DiscountCodes = heldCodes(codes)
+	s.RejectedDiscounts = nil
+	for i, code := range s.DiscountCodes {
+		switch {
+		case !promotions:
+			s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
+				Code:    code,
+				Reason:  DiscountCodeInvalid,
+				Message: "This store is not accepting discount codes.",
+			})
+		case i > 0:
+			s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
+				Code:   code,
+				Reason: DiscountCodeCombinationDisallowed,
+				Message: "Only one discount code can be applied per order; " +
+					"the first code was used.",
+			})
+		}
+	}
+}
+
 // ApplyDiscountCodes reconciles the cart's coupon with a submitted code
 // list (replace semantics: the submission supersedes whatever was applied
 // before; an empty list clears). The store applies ONE coupon per cart, so
@@ -82,8 +146,8 @@ func ApplyDiscountCodes(
 	ctx context.Context, dj *django.Client, t *tenant.Tenant,
 	s *Session, codes []string,
 ) error {
-	s.DiscountCodes = codes
-	s.RejectedDiscounts = nil
+	s.submitDiscounts(codes, t.Features.Promotions)
+	codes = s.DiscountCodes
 
 	// A store with promotions off takes no code. Django refuses one too,
 	// but with the plan flag off its coupon routes answer 404, which
@@ -93,13 +157,6 @@ func ApplyDiscountCodes(
 	// no discount while promotions are off, but would come back with
 	// them.
 	if !t.Features.Promotions {
-		for _, code := range codes {
-			s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
-				Code:    code,
-				Reason:  DiscountCodeInvalid,
-				Message: "This store is not accepting discount codes.",
-			})
-		}
 		_, _ = dj.RemoveCoupon(ctx, t.Domain, t.DefaultLocale, s.CartID)
 		return nil
 	}
@@ -109,16 +166,7 @@ func ApplyDiscountCodes(
 		return err
 	}
 
-	first := strings.TrimSpace(codes[0])
-	for _, extra := range codes[1:] {
-		s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
-			Code:   extra,
-			Reason: DiscountCodeCombinationDisallowed,
-			Message: "Only one discount code can be applied per order; " +
-				"the first code was used.",
-		})
-	}
-
+	first := codes[0]
 	_, err := dj.ApplyCoupon(ctx, t.Domain, t.DefaultLocale, s.CartID, first)
 	if rejected, ok := errors.AsType[*django.CouponRejectedError](err); ok {
 		s.RejectedDiscounts = append([]DiscountRejection{{

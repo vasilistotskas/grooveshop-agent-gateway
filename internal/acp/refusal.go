@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -35,6 +36,69 @@ func (e *unknownItemError) Error() string {
 // msgInvalidQuantity answers checkout.ErrInvalidQuantity.
 const msgInvalidQuantity = "Every line item's quantity must be at least " +
 	"1, and a product's lines together at most 9007199254740991."
+
+// submittedAt is where a request holds what the store's order body calls by
+// the key. ACP offers no pickup point, so it submits none of its members. The
+// order's region is none of a request's texts: it is the store's code for the
+// one state names (checkout.ResolveRegion).
+var submittedAt = map[string]string{
+	"firstName":            "$.buyer.first_name",
+	"lastName":             "$.buyer.last_name",
+	"email":                "$.buyer.email",
+	"phone":                "$.buyer.phone_number",
+	"street":               paramLineOne,
+	"addressLine2":         "$.fulfillment_details.address.line_two",
+	"city":                 "$.fulfillment_details.address.city",
+	"zipcode":              "$.fulfillment_details.address.postal_code",
+	"countryId":            paramCountry,
+	"shippingProviderCode": "$.selected_fulfillment_options",
+	"codes":                "$.discounts.codes",
+}
+
+// checkSubmitted refuses a submission with a text longer than the store
+// takes (*django.OverlongError), before anything is looked up or stored for
+// it. The session holds what was submitted; discounts are its codes, if any.
+// contact says where the buyer's texts were taken from (applyBuyer).
+func checkSubmitted(
+	s *checkout.Session, contact map[string]string, discounts *DiscountsIn,
+) error {
+	var err error
+	if discounts != nil {
+		err = checkout.CheckDiscountCodes(discounts.Codes)
+	}
+	if err == nil {
+		err = s.CheckLengths()
+	}
+	long, ok := errors.AsType[*django.OverlongError](err)
+	if !ok {
+		return err
+	}
+	return &overlongError{long: long, contact: contact}
+}
+
+// overlongError is a *django.OverlongError of a submission, which names each
+// part where the request holds it.
+type overlongError struct {
+	long    *django.OverlongError
+	contact map[string]string
+}
+
+func (e *overlongError) Error() string { return e.long.Error() }
+func (e *overlongError) Unwrap() error { return e.long }
+
+// at is where the request holds o.
+func (e *overlongError) at(o django.Overlong) string {
+	return cmp.Or(e.contact[o.Field], submittedAt[o.Field])
+}
+
+// text says every part that is too long.
+func (e *overlongError) text() string {
+	texts := make([]string, 0, len(e.long.Parts))
+	for _, o := range e.long.Parts {
+		texts = append(texts, o.Text(e.at(o)))
+	}
+	return strings.Join(texts, " ")
+}
 
 // lineCode is the spec's code for a line the store refused: a MessageError
 // takes only the codes its schema lists.
@@ -98,6 +162,14 @@ func refusalMessages(err error) []Message {
 	if unknown, ok := errors.AsType[*unknownItemError](err); ok {
 		return []Message{message("not_found", paramLineItems,
 			unknown.Error()+".")}
+	}
+	if e, ok := errors.AsType[*overlongError](err); ok {
+		out := make([]Message, 0, len(e.long.Parts))
+		for _, o := range e.long.Parts {
+			at := e.at(o)
+			out = append(out, message("invalid", at, o.Text(at)))
+		}
+		return out
 	}
 	switch {
 	case errors.Is(err, checkout.ErrInvalidQuantity):

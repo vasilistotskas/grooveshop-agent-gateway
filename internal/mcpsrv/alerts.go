@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -35,6 +36,7 @@ func (h *handlers) subscribeProductAlert(
 		return nil, out, err
 	}
 	lang := django.Language(ctx, t.TenantConfig)
+	in.Email = strings.TrimSpace(in.Email)
 	if in.ProductID <= 0 || in.Email == "" {
 		return nil, out, errors.New("productId and email are required")
 	}

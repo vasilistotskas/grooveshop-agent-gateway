@@ -110,7 +110,7 @@ ucp    modelloop → ai                        UCP; the AI surfaces' model loop
 checkout    identity → mcptool               sessions; bearers; tool answers
 tenant                                       resolver and middleware
 django                                       the typed Django client
-config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
+config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront  text
 ```
 
 | Package | What it is | Rule |
@@ -130,6 +130,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
 | `internal/httpsig` | RFC 9421 message signatures with RFC 9530 `Content-Digest` | `ucp.md` |
 | `internal/checkout` | Checkout sessions, their completion and the cart each holds | `checkout.md` |
+| `internal/room` | The limit on what callers leave in Redis (checkouts, chat conversations): pools, shares, the ledger script | `checkout.md`, `chat-sse-contract.md` |
 | `internal/feeds` | Product feeds, cached in Redis | `feeds.md` |
 | `internal/identity` | The bearer verification both MCP servers share | `identity.md` |
 | `internal/mcptool` | What the tools of all three MCP servers answer with, and `Add` | `mcp-tools.md` |
@@ -138,7 +139,7 @@ config  httpmw → obs  httphdr  httpsig  media  money  storefront  text
 | `internal/httpmw`, `internal/obs` | Request id, access log, rate limit, metrics, recover; slog JSON, Prometheus, health | `httpmw-obs.md` |
 | `internal/storefront` | Every link into the Nuxt storefront | `storefront-links.md` |
 | `internal/httphdr` | `If-None-Match` and `Accept-Encoding` parsing for the feeds and the Server Card | `feeds.md` |
-| `internal/text` | Rune-safe truncation. Byte-index cuts split Greek runes; use `text.Runes` / `text.Ellipsize` | |
+| `internal/text` | Rune-safe truncation (byte-index cuts split Greek runes; use `text.Runes` / `text.Ellipsize`) and `text.JSON`, the encoder of all that Redis keeps | |
 | `internal/media`, `internal/money` | Image URLs from the store's template; integer cents | |
 | `internal/integration`, `internal/realstack` | Docker-backed tests; the gateway image against a real Django | |
 | `testdata/fixtures/django/` | Recorded upstream responses for the DTO decode tests. They are hand-recorded, so they prove decoding, not that Django still sends a field: that is the consumer contract's job (below) | `django-consumer-contract.md` |
@@ -174,6 +175,12 @@ one for an area before changing it, and always from elsewhere.
   and its order is placed only at the total it showed, from the cart it
   showed, accepting the versions of the terms and privacy policy it
   linked first.
+- **A buyer's fields have the store's lengths, and what callers leave in
+  Redis has a limit** (`internal/room`): `docs/redis-room.md`. A new text of
+  a caller's gets its length before it is stored, judged as it is kept
+  (trimmed, resolved), and a new kind of value a caller can cause gets an
+  account. JSON for Redis is `text.JSON`, never `json.Marshal`, which spells
+  `&`, `<` and `>` six times as long.
 - **UCP** (negotiation, the canonical checkout tools' wire shapes, the
   OpenRPC `schema` URL, `get_order`, order webhooks): the conventions are in
   `.claude/rules/ucp.md`, which loads with `internal/ucp/**`. Read it before

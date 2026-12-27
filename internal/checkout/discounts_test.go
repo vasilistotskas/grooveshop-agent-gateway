@@ -198,7 +198,9 @@ func TestApplyDiscountCodes(t *testing.T) {
 			require.NoError(t, ApplyDiscountCodes(t.Context(), dj, tn, s,
 				[]string{long}))
 			assert.Equal(t, []DiscountRejection{{Code: long,
-				Reason: DiscountCodeInvalid, Message: "Too long.",
+				Reason: DiscountCodeInvalid,
+				Message: "code is longer than the 40 characters the store " +
+					"takes.",
 			}}, s.RejectedDiscounts)
 		})
 

@@ -18,6 +18,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
@@ -96,7 +97,15 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		httpmw.WriteJSONError(w, status, messageFor(lang, key))
 	}
 
-	conv, err := s.store.Load(r.Context(), t.SchemaName, req.ConversationID)
+	refuse := func(retryAfter time.Duration) {
+		w.Header().Set("Retry-After",
+			strconv.Itoa(httpmw.RetryAfterSeconds(retryAfter)))
+		fail(http.StatusTooManyRequests, msgRateLimited)
+	}
+	visitor := httpmw.ClientBucket(r)
+
+	conv, err := s.store.Load(
+		r.Context(), t.SchemaName, req.ConversationID, visitor)
 	switch {
 	case errors.Is(err, ErrInvalidConversation):
 		fail(http.StatusBadRequest, msgBadRequest)
@@ -110,10 +119,27 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusServiceUnavailable, msgUnavailable)
 		return
 	}
+	// Redis keeps the conversation a day: one there is no room for is refused
+	// before it spends a turn. The room is kept while the turn runs: its model
+	// calls to their timeout, and a tool call under way then to its own.
+	release, err := s.store.Reserve(r.Context(), t.SchemaName, conv,
+		req.Message, s.cfg.ChatTurnTimeout+s.cfg.UpstreamTimeout)
+	if full, ok := errors.AsType[*room.FullError](err); ok {
+		s.log.InfoContext(r.Context(), "chat turn refused for room")
+		refuse(full.RetryAfter)
+		return
+	}
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "chat room check failed",
+			slog.String("error", err.Error()))
+		fail(http.StatusServiceUnavailable, msgUnavailable)
+		return
+	}
+	defer release()
 	// Counted only once the request and its conversation are valid, so
 	// rejected calls spend nothing; refused before any model call.
 	retryAfter, err := s.quota.Allow(r.Context(), t.SchemaName,
-		httpmw.ClientBucket(r), time.Now())
+		visitor, time.Now())
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "chat quota check failed",
 			slog.String("error", err.Error()))
@@ -122,9 +148,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if retryAfter > 0 {
 		s.log.InfoContext(r.Context(), "chat turn refused by quota")
-		w.Header().Set("Retry-After",
-			strconv.Itoa(httpmw.RetryAfterSeconds(retryAfter)))
-		fail(http.StatusTooManyRequests, msgRateLimited)
+		refuse(retryAfter)
 		return
 	}
 	verdict, err := s.budget.Allow(r.Context(), t.SchemaName)

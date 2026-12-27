@@ -27,6 +27,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Handler serves the merchant-side Agentic Checkout REST API. Platform
@@ -217,7 +218,13 @@ func upstreamError(w http.ResponseWriter, err error) {
 	var unknown *unknownItemError
 	var limit *django.CartLineLimitError
 	var refused *django.CartLinesRefusedError
+	var long *overlongError
 	switch {
+	case errors.As(err, &long):
+		writeError(w, http.StatusBadRequest, Error{
+			Type: "invalid_request", Code: "invalid",
+			Param: long.at(long.long.Parts[0]), Message: long.text(),
+		})
 	case errors.Is(err, checkout.ErrInvalidQuantity):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "invalid",
@@ -643,7 +650,8 @@ func (a *heldResponse) noteKept() {
 	}
 	e.Message += msgRefusalKept
 	a.body.Reset()
-	_ = json.NewEncoder(&a.body).Encode(e)
+	raw, _ := text.JSON(e) // strings always encode
+	a.body.Write(raw)
 }
 
 // statusCode is the status sent: net/http's 200 for an answer that wrote
@@ -681,7 +689,7 @@ var errClaimLapsed = errors.New(
 func (h *Handler) storeIdem(
 	r *http.Request, claim *checkout.Claim, scope string, rec idemRecord,
 ) error {
-	raw, err := json.Marshal(rec)
+	raw, err := text.JSON(rec)
 	if err != nil {
 		return err
 	}
@@ -733,40 +741,44 @@ func saveFailed(w http.ResponseWriter, err error) {
 
 // applyBuyer folds ACP buyer + fulfillment contact details onto the
 // session (ACP requires only the email; names may arrive on the
-// fulfillment contact instead).
+// fulfillment contact instead). It returns where the request holds each text
+// it took from there, by the name the store's order body gives it.
 func applyBuyer(
 	s *checkout.Session, b *Buyer, fd *FulfillmentDetails,
-) {
+) map[string]string {
+	take := func(held *string, sent string) bool {
+		sent = strings.TrimSpace(sent)
+		if sent != "" {
+			*held = sent
+		}
+		return sent != ""
+	}
 	if b != nil {
-		if b.FirstName != "" {
-			s.Buyer.FirstName = b.FirstName
-		}
-		if b.LastName != "" {
-			s.Buyer.LastName = b.LastName
-		}
-		if b.Email != "" {
-			s.Buyer.Email = b.Email
-		}
-		if b.PhoneNumber != "" {
-			s.Buyer.Phone = b.PhoneNumber
-		}
+		take(&s.Buyer.FirstName, b.FirstName)
+		take(&s.Buyer.LastName, b.LastName)
+		take(&s.Buyer.Email, b.Email)
+		take(&s.Buyer.Phone, b.PhoneNumber)
 	}
 	if fd == nil {
-		return
+		return nil
 	}
-	if s.Buyer.Phone == "" && fd.PhoneNumber != "" {
-		s.Buyer.Phone = fd.PhoneNumber
+	contact := map[string]string{}
+	if s.Buyer.Phone == "" && take(&s.Buyer.Phone, fd.PhoneNumber) {
+		contact["phone"] = "$.fulfillment_details.phone_number"
 	}
-	if s.Buyer.Email == "" && fd.Email != "" {
-		s.Buyer.Email = fd.Email
+	if s.Buyer.Email == "" && take(&s.Buyer.Email, fd.Email) {
+		contact["email"] = "$.fulfillment_details.email"
 	}
-	if s.Buyer.FirstName == "" && fd.Name != "" {
-		first, last, _ := strings.Cut(fd.Name, " ")
-		s.Buyer.FirstName = first
-		if s.Buyer.LastName == "" && last != "" {
-			s.Buyer.LastName = last
+	if s.Buyer.FirstName == "" {
+		first, last, _ := strings.Cut(strings.TrimSpace(fd.Name), " ")
+		if take(&s.Buyer.FirstName, first) {
+			contact["firstName"] = "$.fulfillment_details.name"
+		}
+		if s.Buyer.LastName == "" && take(&s.Buyer.LastName, last) {
+			contact["lastName"] = "$.fulfillment_details.name"
 		}
 	}
+	return contact
 }
 
 func applyFulfillment(
@@ -778,8 +790,8 @@ func applyFulfillment(
 		// line_one is the street line, its house number after the
 		// street, which Django splits; line_two what it does not hold.
 		a := fd.Address
-		f.Street = strings.TrimSpace(a.LineOne)
-		f.AddressLine2 = strings.TrimSpace(a.LineTwo)
+		f.Street = a.LineOne
+		f.AddressLine2 = a.LineTwo
 		f.City = a.City
 		f.Zipcode = a.PostalCode
 		f.CountryCode = a.Country
@@ -992,8 +1004,11 @@ func (h *Handler) createSession(
 		return refused(err)
 	}
 	s := checkout.NewSession(t.SchemaName, t.Domain, checkout.ProtocolACP, "")
-	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
+	contact := applyBuyer(s, req.Buyer, req.FulfillmentDetails)
 	applyFulfillment(s, req.FulfillmentDetails, nil)
+	if err := checkSubmitted(s, contact, req.Discounts); err != nil {
+		return refused(err)
+	}
 	if err := h.applyRegion(
 		r, t, s, req.FulfillmentDetails, nil); err != nil {
 		return refused(err)
@@ -1207,9 +1222,12 @@ func (h *Handler) updateSession(
 			return refusedBy(err)
 		}
 	}
-	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
+	contact := applyBuyer(s, req.Buyer, req.FulfillmentDetails)
 	applyFulfillment(s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions)
+	if err := checkSubmitted(s, contact, req.Discounts); err != nil {
+		return refusedBy(err)
+	}
 	if err := h.applyRegion(r, t, s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions); err != nil {
 		return refusedBy(err)
@@ -1363,7 +1381,10 @@ func (h *Handler) completeSession(
 	}
 
 	buyer, status := s.Buyer, s.Status
-	applyBuyer(s, req.Buyer, nil)
+	contact := applyBuyer(s, req.Buyer, nil)
+	if err := checkSubmitted(s, contact, nil); err != nil {
+		return fromSnapshot(func(w http.ResponseWriter) { upstreamError(w, err) })
+	}
 	s.Recompute()
 	// The buyer this call submitted is the latest word whether or not
 	// the call places the order. It is stored now, because a refused
@@ -1530,11 +1551,12 @@ func (h *Handler) lockSession(
 }
 
 // msgSessionGone answers an id no session is stored for. The id does not
-// say why: the session was never completed and expired, it placed an
+// say why: the session was never completed and expired, it was canceled, it placed an
 // order and is no longer kept, or the id is wrong. So the answer never
 // reads as "nothing happened, create another".
 const msgSessionGone = "No checkout session is held for this id. It " +
-	"may never have been completed, it may have placed an order and " +
+	"may never have been completed, it may have been canceled, it may " +
+	"have placed an order and " +
 	"no longer be kept, or the id may be wrong, so an order may " +
 	"exist: check for it (the order id complete returned, or the " +
 	"buyer's order confirmation) before creating another session."
@@ -1799,7 +1821,7 @@ func (h *Handler) encode(
 	w http.ResponseWriter, r *http.Request, s *checkout.Session,
 	payload *Session,
 ) ([]byte, bool) {
-	body, err := json.Marshal(payload)
+	body, err := text.JSON(payload)
 	if err != nil {
 		h.renderFailed(w, r, s, err)
 		return nil, false

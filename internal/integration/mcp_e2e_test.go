@@ -272,6 +272,7 @@ func startGatewayOn(t *testing.T, djangoH http.Handler) *httptest.Server {
 		OrderCreateRetryDelay: testOrderRetry.Delay,
 		RateLimitPerMin:       6000,
 		RateLimitBurst:        1000,
+		RedisRoomBytes:        testRoom,
 		UCPSignatureMaxAge:    5 * time.Minute,
 		UCPSignatureClockSkew: time.Minute,
 	}

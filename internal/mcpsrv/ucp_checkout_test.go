@@ -25,9 +25,14 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django/djangotest"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
+
+// testRoom is the room of the stores the tests make, as in production
+// (REDIS_ROOM_BYTES).
+const testRoom = 20 << 20
 
 const fixtureOrderUUID = "b9be45e5-6062-4976-ae7b-2c31eb2ad689"
 
@@ -158,7 +163,7 @@ func ucpHandlers(t *testing.T, dj *django.Client) *handlers {
 	})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return &handlers{deps: Deps{Site: testSite, Django: dj,
-		Profiles: profiles, Checkout: checkout.NewStore(rdb, dj.Timeout()),
+		Profiles: profiles, Checkout: checkout.NewStore(rdb, dj.Timeout(), room.New(rdb, testRoom, nil)),
 		AllowLocalWebhooks: true, Log: slog.New(slog.DiscardHandler)}}
 }
 
@@ -405,6 +410,7 @@ func TestAMissingCheckoutIsNotOnlyStartANewOne(t *testing.T) {
 				assert.Equal(t, "not_found", m.Code)
 				assert.Equal(t, "unrecoverable", m.Severity)
 				for _, part := range []string{
+					"it may have been canceled",
 					"an order may exist",
 					"do not start another checkout before checking",
 					"get_order or track_order",

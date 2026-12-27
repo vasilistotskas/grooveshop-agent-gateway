@@ -163,9 +163,10 @@ func TestPlacedSessionLifeCountsFromPlacement(t *testing.T) {
 		return &Session{Status: status, PlacedAt: now.Add(-age)}
 	}
 
-	// Open sessions live activeTTL from each save, and so does one just
-	// marked in progress: nothing was sent for it yet, and if nothing
-	// ever says what became of it, it must not claim an order for a day.
+	// Open sessions live activeTTL from each save, and so does one
+	// canceled without an order, and one just marked in progress: nothing
+	// was sent for it yet, and if nothing ever says what became of it, it
+	// must not claim an order for a day.
 	// One an order exists for, or was sent for, is kept terminalTTL:
 	// while it is held a caller is told what became of the checkout.
 	for status, want := range map[Status]time.Duration{
@@ -174,7 +175,7 @@ func TestPlacedSessionLifeCountsFromPlacement(t *testing.T) {
 		StatusCompleteInProgress: activeTTL,
 		StatusRequiresEscalation: terminalTTL,
 		StatusCompleted:          terminalTTL,
-		StatusCanceled:           terminalTTL,
+		StatusCanceled:           activeTTL,
 	} {
 		assert.Equal(t, want, life(&Session{Status: status}), status)
 	}
@@ -187,6 +188,10 @@ func TestPlacedSessionLifeCountsFromPlacement(t *testing.T) {
 	named := inProgress
 	named.OrderUUID = "b9be45e5-6062-4976-ae7b-2c31eb2ad689"
 	assert.Equal(t, terminalTTL, life(&named))
+	// Its order was canceled after it was placed.
+	canceled := placed(time.Hour, StatusCanceled)
+	canceled.OrderUUID = named.OrderUUID
+	assert.Equal(t, terminalTTL-time.Hour, life(canceled))
 	// A placed session ends terminalTTL after it was placed.
 	assert.Equal(t, terminalTTL-time.Hour,
 		life(placed(time.Hour, StatusRequiresEscalation)))

@@ -10,10 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 // Turn is one persisted conversation exchange. Only text is stored:
@@ -33,6 +37,9 @@ type Conversation struct {
 	CartID    string    `json:"cartId,omitempty"`
 	Turns     []Turn    `json:"turns"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Account is whose room the conversation takes in Redis: the visitor's
+	// who started it.
+	Account room.Account `json:"account"`
 }
 
 var (
@@ -48,32 +55,40 @@ var (
 // that silently loses history mid-shopping is worse than a clean error.
 type Store struct {
 	rdb      *redis.Client
+	room     *room.Ledger
 	ttl      time.Duration
 	maxTurns int
 }
 
-func NewStore(rdb *redis.Client, ttl time.Duration, maxTurns int) *Store {
-	return &Store{rdb: rdb, ttl: ttl, maxTurns: maxTurns}
+func NewStore(
+	rdb *redis.Client, ledger *room.Ledger, ttl time.Duration, maxTurns int,
+) *Store {
+	return &Store{rdb: rdb, room: ledger, ttl: ttl, maxTurns: maxTurns}
 }
 
+// key is versioned with how conversations are written, as a checkout's session
+// is: v2 ones carry the account their bytes are counted in, which a pod from
+// before it would drop as it saved one, leaving them counted for good.
 func key(schema, id string) string {
-	return "ag:" + schema + ":chat:" + id
+	return "ag:" + schema + ":chat:v2:" + id
 }
 
 // Load fetches a conversation, or starts a fresh one when id is empty or
 // unknown/expired (an expired chat restarting cleanly is the desired UX).
+// A fresh one takes visitor's room (httpmw.ClientBucket).
 func (s *Store) Load(
-	ctx context.Context, schema, id string,
+	ctx context.Context, schema, id, visitor string,
 ) (*Conversation, error) {
+	account := room.Account{Pool: room.Chat, Caller: visitor}
 	if id == "" {
-		return newConversation(), nil
+		return newConversation(account), nil
 	}
 	if err := uuid.Validate(id); err != nil {
 		return nil, ErrInvalidConversation
 	}
 	raw, err := s.rdb.Get(ctx, key(schema, id)).Result()
 	if errors.Is(err, redis.Nil) {
-		return newConversation(), nil
+		return newConversation(account), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("chat: load conversation: %w", err)
@@ -88,20 +103,47 @@ func (s *Store) Load(
 	return &c, nil
 }
 
+// Reserve keeps room for c with message added to it, for ttl at most, until the
+// release it returns is called; without room it is a *room.FullError. It comes
+// before the turn, whose answer Save then keeps however long it is.
+func (s *Store) Reserve(
+	ctx context.Context, schema string, c *Conversation, message string,
+	ttl time.Duration,
+) (release func(), err error) {
+	next := *c
+	next.Turns = append(slices.Clone(c.Turns), Turn{Role: "user", Text: message})
+	raw, err := text.JSON(next)
+	if err != nil {
+		return nil, fmt.Errorf("chat: encode conversation: %w", err)
+	}
+	reserved, err := s.room.Reserve(
+		ctx, c.Account, schema, key(schema, c.ID), raw, ttl)
+	if err != nil {
+		return nil, fmt.Errorf("chat: %w", err)
+	}
+	return func() {
+		// Best effort, whatever became of the caller: expiry covers a
+		// release that fails.
+		_ = reserved.Release(context.WithoutCancel(ctx))
+	}, nil
+}
+
 func (s *Store) Save(ctx context.Context, schema string, c *Conversation) error {
-	raw, err := json.Marshal(c)
+	raw, err := text.JSON(c)
 	if err != nil {
 		return fmt.Errorf("chat: encode conversation: %w", err)
 	}
-	if err := s.rdb.Set(ctx, key(schema, c.ID), raw, s.ttl).Err(); err != nil {
+	if err := s.room.Set(
+		ctx, c.Account, schema, key(schema, c.ID), raw, s.ttl); err != nil {
 		return fmt.Errorf("chat: save conversation: %w", err)
 	}
 	return nil
 }
 
-func newConversation() *Conversation {
+func newConversation(account room.Account) *Conversation {
 	return &Conversation{
 		ID:        uuid.NewString(),
 		CreatedAt: time.Now().UTC(),
+		Account:   account,
 	}
 }

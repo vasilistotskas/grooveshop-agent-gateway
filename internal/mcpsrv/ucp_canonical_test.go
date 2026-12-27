@@ -180,7 +180,7 @@ func TestCheckoutInApplyToReplacesTheBuyerAndTheDelivery(t *testing.T) {
 		delivered, err := decode(t, written).applyTo(s,
 			fulfillmentNegotiated(t, false))
 		require.NoError(t, err)
-		assert.False(t, delivered)
+		assert.Nil(t, delivered)
 		assert.Equal(t, checkout.Buyer{FirstName: "Άννα", Phone: "+30691"},
 			s.Buyer)
 		assert.Equal(t, held, s.Fulfillment)
@@ -189,52 +189,55 @@ func TestCheckoutInApplyToReplacesTheBuyerAndTheDelivery(t *testing.T) {
 
 	neg := fulfillmentNegotiated(t, true)
 	for name, tc := range map[string]struct {
-		raw  string
-		want checkout.Fulfillment
+		raw    string
+		want   checkout.Fulfillment
+		region string
 	}{
-		"a destination and an option": {written, checkout.Fulfillment{
+		"a destination and an option": {raw: written, want: checkout.Fulfillment{
 			Kind: checkout.FulfillmentHomeDelivery, ProviderCode: "elta",
 			CountryCode: "GR", City: "Αθήνα", Zipcode: "10434",
 			Street: "Πατησίων 5", AddressLine2: "2ος όροφος",
-			RegionID: "Αττική",
-		}},
-		"omitted: no delivery": {`{}`, checkout.Fulfillment{}},
-		"no option selected": {`{"fulfillment":{"methods":[{"type":` +
+		}, region: "Αττική"},
+		"omitted: no delivery": {raw: `{}`},
+		"no option selected": {raw: `{"fulfillment":{"methods":[{"type":` +
 			`"shipping","destinations":[{"street_address":"Πατησίων 5",` +
 			`"address_locality":"Αθήνα","postal_code":"10434",` +
 			`"address_country":"GR"}],"groups":[{"id":"parcel",` +
-			`"selected_option_id":null}]}]}}`, checkout.Fulfillment{
+			`"selected_option_id":null}]}]}}`, want: checkout.Fulfillment{
 			CountryCode: "GR", City: "Αθήνα", Zipcode: "10434",
 			Street: "Πατησίων 5",
 		}},
 		"a destination written without an id, selected by the id it " +
-			"is given": {`{"fulfillment":{"methods":[{"type":"shipping",` +
+			"is given": {raw: `{"fulfillment":{"methods":[{"type":"shipping",` +
 			`"selected_destination_id":"shipping_address","destinations":` +
 			`[{"street_address":"Πατησίων 5","address_locality":"Αθήνα",` +
 			`"postal_code":"10434","address_country":"GR"}]}]}}`,
-			checkout.Fulfillment{CountryCode: "GR", City: "Αθήνα",
+			want: checkout.Fulfillment{CountryCode: "GR", City: "Αθήνα",
 				Zipcode: "10434", Street: "Πατησίων 5"}},
-		"the destination given, by its id": {`{"fulfillment":{"methods":` +
+		"the destination given, by its id": {raw: `{"fulfillment":{"methods":` +
 			`[{"type":"shipping","selected_destination_id":` +
 			`"shipping_address","groups":[{"id":"parcel",` +
-			`"selected_option_id":"elta"}]}]}}`, withCarrier(held, "elta")},
-		"the destination given, no option": {`{"fulfillment":{"methods":` +
+			`"selected_option_id":"elta"}]}]}}`,
+			want: withCarrier(held, "elta"), region: "GR-14"},
+		"the destination given, no option": {raw: `{"fulfillment":{"methods":` +
 			`[{"type":"shipping","selected_destination_id":` +
-			`"shipping_address"}]}}`, withCarrier(held, "")},
+			`"shipping_address"}]}}`, want: withCarrier(held, ""),
+			region: "GR-14"},
 		// An update may name the method by the id the business gave it
 		// instead of its type.
-		"the method named by its id": {`{"fulfillment":{"methods":` +
+		"the method named by its id": {raw: `{"fulfillment":{"methods":` +
 			`[{"id":"shipping","line_item_ids":["410"],` +
 			`"selected_destination_id":"shipping_address","groups":` +
 			`[{"id":"parcel","selected_option_id":"elta"}]}]}}`,
-			withCarrier(held, "elta")},
+			want: withCarrier(held, "elta"), region: "GR-14"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := session()
 			delivered, err := decode(t, tc.raw).applyTo(s, neg)
 			require.NoError(t, err)
-			assert.True(t, delivered)
 			assert.Equal(t, tc.want, s.Fulfillment)
+			require.NotNil(t, delivered)
+			assert.Equal(t, tc.region, delivered.region)
 		})
 	}
 
@@ -271,9 +274,10 @@ func TestCheckoutInApplyToReplacesTheBuyerAndTheDelivery(t *testing.T) {
 	}
 }
 
-// withCarrier is f delivered home by carrier, or with no carrier chosen.
+// withCarrier is f delivered home by carrier, or with no carrier chosen, its
+// region still to be settled.
 func withCarrier(f checkout.Fulfillment, carrier string) checkout.Fulfillment {
-	f.Kind, f.ProviderCode = "", ""
+	f.Kind, f.ProviderCode, f.RegionID = "", "", ""
 	if carrier != "" {
 		f.Kind, f.ProviderCode = checkout.FulfillmentHomeDelivery, carrier
 	}
@@ -325,7 +329,7 @@ func TestCheckoutInApplyToChoosesThePickupMethod(t *testing.T) {
 			s := &checkout.Session{}
 			delivered, err := decode(t, tc.raw).applyTo(s, neg)
 			require.NoError(t, err)
-			assert.True(t, delivered)
+			assert.NotNil(t, delivered)
 			assert.Equal(t, tc.want, s.Fulfillment)
 		})
 	}
@@ -787,4 +791,57 @@ func TestCheckoutInLinesRefusesAnotherSaleBasis(t *testing.T) {
 	lines, err := line("C62").lines()
 	require.NoError(t, err)
 	assert.Equal(t, []checkout.Line{{ProductID: 5, Quantity: 2}}, lines)
+}
+
+// The white space around a text is no part of it: one as long as the store
+// takes is taken with it, and held without it.
+func TestTheSpaceAroundATextIsNotItsLength(t *testing.T) {
+	text := func(n int) string { return strings.Repeat("ώ", n) }
+	spaced := func(n int) string { return "  " + text(n) + " \n" }
+	in := UCPCheckoutIn{
+		Buyer: &UCPBuyerReqIn{FirstName: spaced(150), LastName: spaced(150),
+			Email: spaced(255), PhoneNumber: spaced(128)},
+		Fulfillment: &UCPFulfillmentIn{Methods: []UCPFulfillmentMethodIn{{
+			Type: ucp.FulfillmentMethodType,
+			Destinations: []UCPShippingDestinationIn{{
+				StreetAddress: spaced(255), ExtendedAddress: spaced(255),
+				AddressLocality: spaced(100), PostalCode: spaced(20),
+				AddressCountry: " gr ",
+			}},
+		}}},
+	}
+	s := &checkout.Session{}
+
+	_, err := in.applyTo(s, fulfillmentNegotiated(t, true))
+
+	require.NoError(t, err)
+	assert.Equal(t, checkout.Buyer{FirstName: text(150), LastName: text(150),
+		Email: text(255), Phone: text(128)}, s.Buyer)
+	assert.Equal(t, checkout.Fulfillment{Street: text(255),
+		AddressLine2: text(255), City: text(100), Zipcode: text(20),
+		CountryCode: "GR"}, s.Fulfillment)
+}
+
+// Every text a checkout holds of its buyer and delivery has a name in UCP's
+// requests, which its refusal says.
+func TestEveryLengthNamesItsMember(t *testing.T) {
+	long := strings.Repeat("x", 600)
+	s := &checkout.Session{
+		Buyer: checkout.Buyer{FirstName: long, LastName: long, Email: long,
+			Phone: long},
+		Fulfillment: checkout.Fulfillment{ProviderCode: long,
+			CountryCode: long, City: long, Zipcode: long, Street: long,
+			AddressLine2: long, AcsStationExternalID: long,
+			AcsStationBranch: long, BoxnowLockerID: long},
+	}
+	var parts *django.OverlongError
+	require.ErrorAs(t, s.CheckLengths(), &parts)
+	require.Len(t, parts.Parts, len(submittedAs)-1, "all but the codes")
+
+	refused := codeOf(t, overlongInput(parts), mcptool.CodeInvalid)
+
+	for _, o := range parts.Parts {
+		require.NotEmpty(t, submittedAs[o.Field], o.Field)
+		assert.Contains(t, refused.Hint, submittedAs[o.Field]+" is longer")
+	}
 }

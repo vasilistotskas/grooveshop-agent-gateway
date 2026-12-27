@@ -152,7 +152,10 @@ release that drops, loosens or retypes one of those properties.
   `contract:"undocumented"` (read but absent from Django's schema — e.g.
   the internal-only `aiProfile`). A sent value carries Django's declared
   format with `contract:"format=email|uri|double"` and Django's declared
-  pattern with `contract:"pattern=<regexp>"`, and its Go type must
+  pattern with `contract:"pattern=<regexp>"`, a text the
+  longest Django takes with `contract:"maxLength=<n>"` (`lengths.go`: the
+  client sends nothing past it, and a checkout is judged by it when it is
+  submitted, `docs/redis-room.md`), and its Go type must
   marshal to Django's JSON type (`targetPrice` is a `json.Number`, sent as
   a number). Never tag a field to silence a real break: fix the DTO or the
   call.
@@ -160,8 +163,8 @@ release that drops, loosens or retypes one of those properties.
   as `allOf`) and `--severity-levels contract/oasdiff-levels.txt`: removing
   an *optional* read property is an error too, and so is a request body
   property changing type or format. Informational only: enum values and
-  unions (Django's to grow), request lengths/ranges/enums (Go types cannot
-  state them), and query/path parameter types — parameters are declared as
+  unions (Django's to grow), a length Django sets where the contract
+  declares none, request ranges and enums (Go types cannot state them), and query/path parameter types — parameters are declared as
   strings on purpose, since that is what the URL carries and Django's
   integer parameters accept it. Check a pairing locally with:
 

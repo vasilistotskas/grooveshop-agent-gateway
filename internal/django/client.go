@@ -230,6 +230,10 @@ func (c *Client) do(ctx context.Context, r request) error {
 
 	var body io.Reader
 	if r.body != nil {
+		// Django would refuse it for its length, so it is not sent.
+		if err := CheckLengths(r.body); err != nil {
+			return err
+		}
 		raw, err := json.Marshal(r.body)
 		if err != nil {
 			return fmt.Errorf("django: encode body: %w", err)

@@ -210,18 +210,27 @@ type UCPPaymentChoice struct {
 	PayWayID int64 `json:"pay_way_id"`
 }
 
-// buyer converts the request buyer into the session shape: none when
-// the request carries none.
+// buyer converts the request buyer into the session shape, without the white
+// space around each text: none when the request carries none.
 func (c *UCPCheckoutIn) buyer() checkout.Buyer {
 	if c == nil || c.Buyer == nil {
 		return checkout.Buyer{}
 	}
 	return checkout.Buyer{
-		FirstName: c.Buyer.FirstName,
-		LastName:  c.Buyer.LastName,
-		Email:     c.Buyer.Email,
-		Phone:     c.Buyer.PhoneNumber,
+		FirstName: strings.TrimSpace(c.Buyer.FirstName),
+		LastName:  strings.TrimSpace(c.Buyer.LastName),
+		Email:     strings.TrimSpace(c.Buyer.Email),
+		Phone:     strings.TrimSpace(c.Buyer.PhoneNumber),
 	}
+}
+
+// submittedDelivery is a delivery as a request makes it.
+type submittedDelivery struct {
+	// to holds no region: the order's is the store's code for the one
+	// named.
+	to checkout.Fulfillment
+	// region names the address's region, by its code or its name.
+	region string
 }
 
 // delivery is the checkout's delivery as the request makes it, nil while
@@ -243,13 +252,13 @@ func (c *UCPCheckoutIn) buyer() checkout.Buyer {
 // destination id this business never gave.
 func (c *UCPCheckoutIn) delivery(
 	neg ucp.Negotiated, held checkout.Fulfillment,
-) (*checkout.Fulfillment, error) {
+) (*submittedDelivery, error) {
 	if !neg.Has(ucp.CapabilityFulfillment) {
 		return nil, nil
 	}
-	var f checkout.Fulfillment
+	var out submittedDelivery
 	if c == nil || c.Fulfillment == nil {
-		return &f, nil
+		return &out, nil
 	}
 	byType := map[string]int{}
 	types := make([]string, len(c.Fulfillment.Methods))
@@ -275,7 +284,7 @@ func (c *UCPCheckoutIn) delivery(
 	chosen := -1
 	switch len(byType) {
 	case 0:
-		return &f, nil
+		return &out, nil
 	case 1:
 		for _, i := range byType {
 			chosen = i
@@ -293,14 +302,19 @@ func (c *UCPCheckoutIn) delivery(
 			chosen = i
 		}
 		if chosen < 0 {
-			return &f, nil
+			return &out, nil
 		}
 	}
 	m := c.Fulfillment.Methods[chosen]
 	at := fmt.Sprintf("checkout.fulfillment.methods[%d]", chosen)
 	if types[chosen] == ucp.PickupMethodType {
-		return pickupDelivery(m, at, held)
+		to, err := pickupDelivery(m, at, held)
+		if err != nil {
+			return nil, err
+		}
+		return &submittedDelivery{to: to}, nil
 	}
+	f := &out.to
 	selected := ""
 	if m.SelectedDestinationID != nil {
 		selected = *m.SelectedDestinationID
@@ -320,16 +334,17 @@ func (c *UCPCheckoutIn) delivery(
 			return nil, invalidInput("%s.selected_destination_id %q is "+
 				"not the destination written (%q)", at, selected, id)
 		}
-		f.Street = strings.TrimSpace(d[0].StreetAddress)
-		f.AddressLine2 = strings.TrimSpace(d[0].ExtendedAddress)
-		f.City = strings.TrimSpace(d[0].AddressLocality)
-		f.Zipcode = strings.TrimSpace(d[0].PostalCode)
-		f.CountryCode = strings.TrimSpace(d[0].AddressCountry)
-		f.RegionID = strings.TrimSpace(d[0].AddressRegion)
+		f.Street = d[0].StreetAddress
+		f.AddressLine2 = d[0].ExtendedAddress
+		f.City = d[0].AddressLocality
+		f.Zipcode = d[0].PostalCode
+		f.CountryCode = d[0].AddressCountry
+		out.region = d[0].AddressRegion
 	case selected == ucp.DestinationID && !held.Pickup() &&
 		held.HasAddress():
-		f = held
-		f.Kind, f.ProviderCode = "", ""
+		*f = held
+		f.Kind, f.ProviderCode, f.RegionID = "", "", ""
+		out.region = held.RegionID
 	case selected != "":
 		return nil, invalidInput("%s.selected_destination_id %q names no "+
 			"destination of this checkout: write the address in %s."+
@@ -344,7 +359,7 @@ func (c *UCPCheckoutIn) delivery(
 		f.Kind = checkout.FulfillmentHomeDelivery
 		f.ProviderCode = *g[0].SelectedOptionID
 	}
-	return &f, nil
+	return &out, nil
 }
 
 // pickupDelivery is the delivery a chosen pickup method makes: to the
@@ -352,14 +367,14 @@ func (c *UCPCheckoutIn) delivery(
 // catalogue's word on a point the checkout already holds is kept.
 func pickupDelivery(
 	m UCPFulfillmentMethodIn, at string, held checkout.Fulfillment,
-) (*checkout.Fulfillment, error) {
+) (checkout.Fulfillment, error) {
 	f := checkout.Fulfillment{Kind: checkout.FulfillmentPickupPoint}
 	if m.SelectedDestinationID == nil || *m.SelectedDestinationID == "" {
-		return &f, nil
+		return f, nil
 	}
 	l, err := ucp.ParsePickupLocation(*m.SelectedDestinationID)
 	if err != nil {
-		return nil, invalidInput("%s.selected_destination_id %q is not a "+
+		return f, invalidInput("%s.selected_destination_id %q is not a "+
 			"pickup point of this store: select one of the pickup "+
 			"method's destinations, or a destinationId from "+
 			"find_pickup_points", at, *m.SelectedDestinationID)
@@ -375,7 +390,7 @@ func pickupDelivery(
 		held.ProviderCode == f.ProviderCode {
 		f.Point = held.Point
 	}
-	return &f, nil
+	return f, nil
 }
 
 // methodType is the type of the request's method i: its type, or the
@@ -537,41 +552,88 @@ func (c *UCPCheckoutIn) replacedDiscountCodes(
 }
 
 // applyTo copies the submitted buyer and delivery onto the session, and
-// reports whether it set the delivery. An update replaces the checkout,
-// so each is what the request carries, none included; the delivery only
-// while the fulfillment extension is negotiated (delivery).
+// returns the delivery when it set one: its region is applyRegion's to
+// settle. An update replaces the checkout, so each is what the request
+// carries, none included; the delivery only while the fulfillment extension
+// is negotiated (delivery).
+//
+// A text longer than the store takes is refused, before anything is looked up
+// or stored for the request.
 //
 // Payment is deliberately NOT applied here: resolving an instrument to a
 // pay-way needs the merchant's catalogue, so it happens where a client
 // is available.
 func (c *UCPCheckoutIn) applyTo(
 	s *checkout.Session, neg ucp.Negotiated,
-) (bool, error) {
+) (*submittedDelivery, error) {
 	// Decoded first, so a refused request applies nothing.
-	f, err := c.delivery(neg, s.Fulfillment)
+	delivered, err := c.delivery(neg, s.Fulfillment)
 	if err != nil {
-		return false, err
+		return nil, err
+	}
+	codes, _ := c.discountCodes(neg)
+	if err := checkout.CheckDiscountCodes(codes); err != nil {
+		return nil, overlongInput(err)
 	}
 	s.Buyer = c.buyer()
 	// The context is not in the response: one the request omits keeps
 	// the locality the checkout holds. It is a hint the business may
 	// ignore (the spec's "provisional, non-binding"): a country that is
-	// not two letters is ignored, never sent to the store as the buyer's.
+	// not two letters is ignored, never sent to the store as the buyer's,
+	// and so is a postal code longer than any.
 	if c != nil && c.Context != nil {
 		country := strings.TrimSpace(c.Context.AddressCountry)
 		if !checkout.IsCountryCode(country) {
 			country = ""
 		}
+		postalCode := strings.TrimSpace(c.Context.PostalCode)
+		if django.CheckLengths(
+			django.OrderCreate{Zipcode: postalCode}) != nil {
+			postalCode = ""
+		}
 		s.Locality = checkout.Locality{
 			CountryCode: strings.ToUpper(country),
-			PostalCode:  strings.TrimSpace(c.Context.PostalCode),
+			PostalCode:  postalCode,
 		}
 	}
-	if f == nil {
-		return false, nil
+	if delivered != nil {
+		s.Deliver(delivered.to)
 	}
-	s.Deliver(*f)
-	return true, nil
+	return delivered, overlongInput(s.CheckLengths())
+}
+
+// submittedAs names, in a request, what the store's order body calls by the
+// key. The order's region is none of a request's texts (submittedDelivery).
+var submittedAs = map[string]string{
+	"firstName":            "checkout.buyer.first_name",
+	"lastName":             "checkout.buyer.last_name",
+	"email":                "checkout.buyer.email",
+	"phone":                "checkout.buyer.phone_number",
+	"street":               "the destination's street_address",
+	"addressLine2":         "the destination's extended_address",
+	"city":                 "the destination's address_locality",
+	"zipcode":              "the destination's postal_code",
+	"countryId":            "the destination's address_country",
+	"shippingProviderCode": "the group's selected_option_id",
+	"acsStationExternalId": "the method's selected_destination_id",
+	"acsStationBranch":     "the method's selected_destination_id",
+	"boxnowLockerId":       "the method's selected_destination_id",
+	"codes":                "checkout.discounts.codes",
+}
+
+// overlongInput refuses a request for its texts that are longer than the
+// store takes (a *django.OverlongError), named as the request does; nil for
+// nil.
+func overlongInput(err error) error {
+	e, ok := errors.AsType[*django.OverlongError](err)
+	if !ok {
+		return err
+	}
+	texts := make([]string, 0, len(e.Parts))
+	for _, o := range e.Parts {
+		texts = append(texts, o.Text(submittedAs[o.Field]))
+	}
+	return invalidInput("%s", strings.Join(texts, " "))
 }
 
 // namesPayment reports whether the request selects a payment method: an

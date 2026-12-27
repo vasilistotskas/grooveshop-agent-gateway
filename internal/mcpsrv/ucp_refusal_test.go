@@ -1,6 +1,7 @@
 package mcpsrv
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django/djangotest"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/ucp"
 )
@@ -102,6 +105,34 @@ func TestARefusalSaysAllItsToolErrorDoes(t *testing.T) {
 	assert.Equal(t, "unrecoverable", r.messages[0].Severity)
 }
 
+// noneHeld is a Redis that answers every script 0: the ledger's "there is
+// room".
+type noneHeld struct{}
+
+func (noneHeld) ProcessHook(redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		cmd.(*redis.Cmd).SetVal(int64(0))
+		return nil
+	}
+}
+
+func (noneHeld) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (noneHeld) ProcessPipelineHook(
+	next redis.ProcessPipelineHook,
+) redis.ProcessPipelineHook {
+	return next
+}
+
+// emptyLedger has room for everything.
+func emptyLedger(t *testing.T) *room.Ledger {
+	t.Helper()
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	t.Cleanup(func() { _ = rdb.Close() })
+	rdb.AddHook(noneHeld{})
+	return room.New(rdb, testRoom, nil)
+}
+
 // createRefusedBy is create_checkout of two products against a store that
 // answers the cart's list with status and body.
 func createRefusedBy(
@@ -122,6 +153,7 @@ func createRefusedBy(
 	t.Cleanup(srv.Close)
 	h := ucpHandlers(t, django.New(srv.URL+"/api/v1", "api.example.test",
 		"secret", 5*time.Second, slog.New(slog.DiscardHandler), nil))
+	h.deps.Checkout = checkout.NewStore(nil, time.Second, emptyLedger(t))
 	_, out, err := h.createCheckout(platformCtx(t), nil, CreateCheckoutIn{
 		Meta: ucpMeta(t, ""),
 		Checkout: UCPCheckoutIn{LineItems: []UCPLineItemReqIn{

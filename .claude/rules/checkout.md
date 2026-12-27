@@ -1,6 +1,7 @@
 ---
 paths:
   - "internal/checkout/**"
+  - "internal/room/**"
   - "internal/acp/**"
   - "internal/mcpsrv/ucp_*.go"
   - "internal/mcpsrv/order.go"
@@ -13,8 +14,8 @@ paths:
 Loads when working on a checkout session on either surface, its completion, its order events or the cart it holds. These are the invariants that keep one checkout to one order. The code wins over this page.
 
 - **A checkout no session is stored for is not "nothing happened".**
-  The id does not say whether the checkout was never completed, placed
-  an order and is no longer kept (expiry, a flush or a restore, a
+  The id does not say whether the checkout was never completed, was
+  canceled, placed an order and is no longer kept (expiry, a flush or a restore, a
   release that changes the session key), or
   never existed. Every "no session" answer is `mcpsrv.errCheckoutGone`
   (UCP, `not_found`) or `acp.msgSessionGone` (ACP's 404): an order may exist, check
@@ -178,8 +179,13 @@ Loads when working on a checkout session on either surface, its completion, its 
     set by `Flow.place`), a day after that save. While it is held a
     caller is told what became of the checkout and a payment event
     finds it; afterwards its id is only "no session" (above). A
-    session only marked in progress keeps an open one's half hour. The
-    mark is written before Django is asked, and the save after the
+    session only marked in progress keeps an open one's half hour, and so
+    does one canceled without an order, counted from the cancel: UCP leaves
+    it to the business how long a canceled checkout is read, so a
+    `cancel_checkout` sent again is answered with the canceled checkout for
+    that half hour and as a missing one after it (a cancel's key keeps no
+    answer of its own, where the spec asks for 24 hours). The
+    in-progress mark is written before Django is asked, and the save after the
     answer can fail: a session Django refused the order of must not
     read "an order may exist" for a day because Redis failed twice
     (the second attempt sends the same revision, so a first that was
@@ -237,7 +243,8 @@ Loads when working on a checkout session on either surface, its completion, its 
     (`beforeTheView`: DRF throttles and checks permissions first), so
     it refuses a first send, but to a repeated send (any after the
     first, every send of a Resume) it says nothing about the order: it
-    is `ErrOrderOutcomeUnknown`, not sent again within the step.
+    is `ErrOrderOutcomeUnknown`, not sent again within the step. So it is
+    for an order the client did not send, for a text past its length.
     Django's answer names its checkout (`django.Order.AgentCheckout`);
     one that does not is logged at error, since a repeat of that
     store's orders would order twice.
@@ -344,7 +351,8 @@ Loads when working on a checkout session on either surface, its completion, its 
   `expires_at`. It never moves earlier than a value already published
   (a platform stops polling at it), and the session is kept at least
   until it (`keptUntil`). Each save sets it to the session's own end
-  (`Session.expire`): an open one's half hour, a placed one's day. A
+  (`Session.expire`): an open or canceled one's half hour, a placed one's
+  day. A
   checkout awaiting its payment is the exception: its expiry is its
   order's `paymentDecidedBy` (`Session.AwaitDecision`), when Django's
   sweep will have decided the order, or the session's end when nothing
@@ -517,6 +525,20 @@ Loads when working on a checkout session on either surface, its completion, its 
     by the whole-country zone and then refuses its order.
     What a checkout still needs is `Session.Missing`, a list of `Need`
     each surface words and places itself.
+- **A submission has the store's lengths, and open checkouts have a
+  limit** (`docs/redis-room.md`). `Session.CheckLengths` judges a
+  submission as soon as it is read, by the lengths the order body declares
+  (`django.OrderCreate`): a text a session keeps of its caller is a field
+  of that body, or has a bound of its own. `Session.Account` is whose room
+  a session takes in Redis. `Store.Reserve` keeps room for a submission
+  while its caller, its store and its kind of caller have some
+  (`*room.FullError`, UCP `throttled`), and every script that writes or
+  deletes a session keeps the ledgers in the same step (`room.Lua`). No
+  save is refused for room, so a surface reserves where a caller's own text
+  makes a session longer, before its first write anywhere: to Django's
+  cart, or to the checkout it replaces. It reserves for the discount codes
+  too, which the session takes only later (`WithDiscountCodes`). A session
+  with an order has no account.
 - **One live checkout holds a cart** (#141). Two sessions on one cart
   could each place an order, because Django keeps the cart of an order
   that awaits its online payment. The store keeps it to one:

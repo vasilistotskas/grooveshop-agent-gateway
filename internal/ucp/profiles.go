@@ -107,10 +107,7 @@ const (
 	// at most once a floor when a signature names a key it lacks
 	// (Refresh): two fetches a minute. The share is three times that,
 	// with a burst for a platform that brings a second profile (staging
-	// beside production) and its refresh. Production, 14 days to
-	// 2026-11-21: 276 POSTs to /mcp, at most 12 in any minute from every
-	// caller together, each of which may fetch a profile only when its
-	// cached one has expired.
+	// beside production) and its refresh.
 	callerFetchesPerMin = 6
 	callerFetchBurst    = 4
 )

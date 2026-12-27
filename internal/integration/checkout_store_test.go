@@ -17,7 +17,16 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
+
+// testRoom is the room of the stores the tests make, as in production
+// (REDIS_ROOM_BYTES).
+const testRoom = 20 << 20
+
+func testLedger(rdb *redis.Client) *room.Ledger {
+	return room.New(rdb, testRoom, nil)
+}
 
 // storeTimeout is the upstream timeout the store tests size their locks
 // and claims from.
@@ -26,7 +35,7 @@ const storeTimeout = 5 * time.Second
 func startStore(t *testing.T) (*checkout.Store, *redis.Client) {
 	t.Helper()
 	rdb := startRedis(t)
-	return checkout.NewStore(rdb, storeTimeout), rdb
+	return checkout.NewStore(rdb, storeTimeout, testLedger(rdb)), rdb
 }
 
 // newSession is a session on a cart of its own.
@@ -274,7 +283,8 @@ func TestSaveDoesNotTakeAnotherWritersTwinForItsOwn(t *testing.T) {
 }
 
 // How long a stored session lives, by what it is. An open one lives half
-// an hour from each save. One that may have an order, or is canceled, is
+// an hour from each save, and so does one canceled without an order. One
+// that may have an order is
 // kept a day: while it is held a caller is told what became of the
 // checkout and a payment event finds it, and once it is gone its id is
 // only "not found". A placed one ends a day after it was placed.
@@ -288,7 +298,7 @@ func TestSessionLifetimeByStatus(t *testing.T) {
 		checkout.StatusCompleteInProgress: halfHour,
 		checkout.StatusRequiresEscalation: day - time.Hour,
 		checkout.StatusCompleted:          day - time.Hour,
-		checkout.StatusCanceled:           day,
+		checkout.StatusCanceled:           halfHour,
 	} {
 		t.Run(string(status), func(t *testing.T) {
 			s := newSession()

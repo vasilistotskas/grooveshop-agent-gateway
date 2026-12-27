@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 )
 
 // Protocol names the surface that owns a session; readiness rules differ
@@ -250,6 +251,12 @@ type Session struct {
 	// surface reaches.
 	Platform string `json:"platform,omitempty"`
 
+	// Account is whose room the session takes in Redis: its creator's. The
+	// zero value for a session that placed its order, which orders never wait
+	// for, and for one of the store's own platform (ACP, which carries the
+	// store's token).
+	Account room.Account `json:"account,omitzero"`
+
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -331,6 +338,38 @@ func (s *Session) Show(p *Pricing) bool {
 	return true
 }
 
+// order is what the session's order says of its buyer and delivery.
+func (s *Session) order() django.OrderCreate {
+	return django.OrderCreate{
+		PayWayID:             s.PayWayID,
+		FirstName:            s.Buyer.FirstName,
+		LastName:             s.Buyer.LastName,
+		Email:                s.Buyer.Email,
+		Phone:                s.Buyer.Phone,
+		Street:               s.Fulfillment.Street,
+		AddressLine2:         s.Fulfillment.AddressLine2,
+		City:                 s.Fulfillment.City,
+		Zipcode:              s.Fulfillment.Zipcode,
+		CountryID:            s.Fulfillment.CountryCode,
+		RegionID:             s.Fulfillment.RegionID,
+		ShippingProviderCode: s.Fulfillment.ProviderCode,
+		ShippingKind:         s.Fulfillment.Kind,
+		PickupPoint:          s.Fulfillment.PickupPoint(),
+		// One order per checkout: a repeat is answered with it.
+		AgentCheckout: s.ID,
+	}
+}
+
+// CheckLengths is nil while every text the session holds of its buyer and
+// delivery fits the order it is for, else a *django.OverlongError. A surface
+// asks as soon as it has read a submission, before anything is looked up or
+// stored for it. What the session holds is judged, so a surface puts there
+// only what is stored: a buyer's texts trimmed, and never the region as it
+// was submitted, which may be a name (ResolveRegion).
+func (s *Session) CheckLengths() error {
+	return django.CheckLengths(s.order())
+}
+
 // Terminal reports whether the session can no longer change.
 func (s *Session) Terminal() bool {
 	return s.Status == StatusCompleted || s.Status == StatusCanceled
@@ -354,20 +393,24 @@ func (s *Session) MayHaveOrder() bool {
 		s.Status == StatusCompleted
 }
 
-// keptLong reports whether the session is kept terminalTTL: it is
-// terminal, or what the gateway knows says an order exists or was sent
-// (it awaits payment, it names its order, or its order went unanswered).
+// keptLong reports whether the session is kept terminalTTL: what the
+// gateway knows says an order exists or was sent (it is completed or awaits
+// payment, it names its order, or its order went unanswered).
 // A session merely marked in progress is not: nothing has been sent for
 // it yet. If its completion then dies, or Django refuses the order and
 // the save that says so fails, it must not claim an order for a day.
 func (s *Session) keptLong() bool {
-	return s.Terminal() || s.Status == StatusRequiresEscalation ||
+	return s.Status == StatusCompleted ||
+		s.Status == StatusRequiresEscalation ||
 		s.OrderUUID != "" || s.Unconfirmed
 }
 
 // keptUntil is when the session, saved at now, ends. Calls keep an open
-// session alive for activeTTL at a time, and a session just marked in
-// progress has that long too. One an order exists for, or may
+// session alive for activeTTL at a time. A session just marked in progress
+// has that long too, and so does one canceled without an order: there is
+// nothing to tell of it later, and UCP leaves it to the business how long a
+// canceled checkout is read (Checkout, "Get Checkout"). One an order exists
+// for, or may
 // (keptLong), is kept terminalTTL: while it is held, a caller is told
 // what became of the checkout (do not order again, the order, its
 // payment page), and a payment event finds it; once it is gone the id is
@@ -509,13 +552,20 @@ type Locality struct {
 }
 
 // Deliver sets the checkout's delivery, the one way every surface sets
-// it. Django knows a country only by its upper-case code (in any other
+// it. The address is held without the white space around each text, as
+// Django keeps it, so its length is judged as Django judges it
+// (CheckLengths). Django knows a country only by its upper-case code (in any other
 // case it has no regions, and refuses the order at the end), so the
 // country is stored so, and compared so: a destination the store refused
 // is refused no longer once the destination changes, and the same one
 // in another case is not another.
 func (s *Session) Deliver(f Fulfillment) {
-	f.CountryCode = strings.ToUpper(strings.TrimSpace(f.CountryCode))
+	for _, text := range []*string{
+		&f.Street, &f.AddressLine2, &f.City, &f.Zipcode, &f.CountryCode,
+	} {
+		*text = strings.TrimSpace(*text)
+	}
+	f.CountryCode = strings.ToUpper(f.CountryCode)
 	if !s.Fulfillment.sameDestination(f) {
 		s.DestinationRefused = nil
 	}

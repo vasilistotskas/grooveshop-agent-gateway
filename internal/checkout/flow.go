@@ -81,8 +81,12 @@ var ErrSessionNotSaved = errors.New(
 // beforeTheView reports whether Django refused a request before its view
 // ran: DRF throttles, authenticates and checks permissions first
 // (APIView.initial), so a 429, 401 or 403 to an order creation never
-// reached the lookup that answers a repeat with the checkout's order.
+// reached the lookup that answers a repeat with the checkout's order. Neither
+// did an order this client did not send, for a text longer than it takes.
 func beforeTheView(err error) bool {
+	if _, unsent := errors.AsType[*django.OverlongError](err); unsent {
+		return true
+	}
 	return errors.Is(err, django.ErrThrottled) ||
 		errors.Is(err, django.ErrUnauthorized) ||
 		errors.Is(err, django.ErrForbidden)
@@ -524,40 +528,23 @@ func (f *Flow) admit(
 func (f *Flow) place(
 	ctx context.Context, t *tenant.Tenant, s *Session, resumed bool,
 ) (Placement, error) {
-	order, repeated, err := f.createOrder(ctx, t, s, django.OrderCreate{
-		PayWayID:             s.PayWayID,
-		FirstName:            s.Buyer.FirstName,
-		LastName:             s.Buyer.LastName,
-		Email:                s.Buyer.Email,
-		Phone:                s.Buyer.Phone,
-		Street:               s.Fulfillment.Street,
-		AddressLine2:         s.Fulfillment.AddressLine2,
-		City:                 s.Fulfillment.City,
-		Zipcode:              s.Fulfillment.Zipcode,
-		CountryID:            s.Fulfillment.CountryCode,
-		RegionID:             s.Fulfillment.RegionID,
-		ShippingProviderCode: s.Fulfillment.ProviderCode,
-		ShippingKind:         s.Fulfillment.Kind,
-		PickupPoint:          s.Fulfillment.PickupPoint(),
-		// Every UCP and ACP checkout response links the store's terms
-		// and privacy policy for the platform to present to the buyer
-		// (storefront.Terms, storefront.Privacy); completing it is the
-		// buyer's acceptance. Django records it as an agent checkout,
-		// proven by the internal secret, with the versions of the texts
-		// the render that showed the total linked, and refuses an order
-		// whose versions are no longer in force (legal_document_changed).
-		TermsAccepted:  true,
-		LegalDocuments: s.Shown.documents(),
-		Attribution:    agentAttribution(s.Protocol),
-		// Django creates the order only at the total the buyer was
-		// shown, and answers another with django.ErrTotalChanged; only
-		// from the cart that total was quoted for, and answers another
-		// with django.ErrCartChanged.
-		ExpectedTotal:      s.Shown.Total,
-		ExpectedCartDigest: s.Shown.CartDigest,
-		// One order per checkout: a repeat is answered with it.
-		AgentCheckout: s.ID,
-	}, resumed)
+	body := s.order()
+	// Every UCP and ACP checkout response links the store's terms and
+	// privacy policy for the platform to present to the buyer
+	// (storefront.Terms, storefront.Privacy); completing it is the buyer's
+	// acceptance. Django records it as an agent checkout, proven by the
+	// internal secret, with the versions of the texts the render that
+	// showed the total linked, and refuses an order whose versions are no
+	// longer in force (legal_document_changed).
+	body.TermsAccepted = true
+	body.LegalDocuments = s.Shown.documents()
+	body.Attribution = agentAttribution(s.Protocol)
+	// Django creates the order only at the total the buyer was shown, and
+	// answers another with django.ErrTotalChanged; only from the cart that
+	// total was quoted for, and answers another with django.ErrCartChanged.
+	body.ExpectedTotal = s.Shown.Total
+	body.ExpectedCartDigest = s.Shown.CartDigest
+	order, repeated, err := f.createOrder(ctx, t, s, body, resumed)
 	if errors.Is(err, ErrOrderOutcomeUnknown) {
 		s.Unconfirmed = true
 		return OrderMayExist, err

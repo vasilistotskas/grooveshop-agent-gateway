@@ -468,7 +468,7 @@ func (stack ucpStack) bookkeeping(
 ) bookkeeping {
 	t.Helper()
 	ctx := t.Context()
-	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout)
+	store := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testLedger(stack.rdb))
 	s, err := store.LoadAnyProtocol(ctx, "demostore", id)
 	require.NoError(t, err)
 	out := bookkeeping{Session: s.Status, Key: keySpent}
@@ -770,7 +770,7 @@ func (stack ucpStack) storedSession(
 	t *testing.T, id string,
 ) *checkout.Session {
 	t.Helper()
-	s, err := checkout.NewStore(stack.rdb, ucpUpstreamTimeout).
+	s, err := checkout.NewStore(stack.rdb, ucpUpstreamTimeout, testLedger(stack.rdb)).
 		LoadAnyProtocol(t.Context(), "demostore", id)
 	require.NoError(t, err)
 	return s

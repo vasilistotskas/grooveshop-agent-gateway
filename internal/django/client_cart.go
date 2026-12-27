@@ -110,7 +110,7 @@ type cartItemUpdate struct {
 }
 
 type couponApply struct {
-	Code string `json:"code"`
+	Code string `json:"code" contract:"maxLength=40"`
 }
 
 // GetCart fetches the cart identified by cartID; with an empty id Django
@@ -336,6 +336,11 @@ func (c *Client) ApplyCoupon(
 	})
 	if err != nil {
 		err = cartRefusal(ctx, err)
+		if e, ok := errors.AsType[*OverlongError](err); ok {
+			return nil, &CouponRejectedError{
+				Reason: ReasonCouponInvalid, Detail: e.Error(),
+			}
+		}
 		apiErr, ok := errors.AsType[*APIError](err)
 		if !ok || !errors.Is(err, ErrValidation) {
 			return nil, err

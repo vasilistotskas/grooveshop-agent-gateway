@@ -57,7 +57,7 @@ func startFlowRetrying(
 	rdb := startRedis(t)
 	dj := django.New(djangoSrv.URL+"/api/v1", "api.example.test",
 		internalSecret, upstreamTimeout, quietLogger(), nil)
-	store := checkout.NewStore(rdb, upstreamTimeout)
+	store := checkout.NewStore(rdb, upstreamTimeout, testLedger(rdb))
 	return flowStack{
 		flow: checkout.NewFlow(dj, store, storefront.NewSite("el"),
 			retry, quietLogger()),
@@ -1054,6 +1054,25 @@ func TestResumeThatTheStoreRefusesLeavesTheCheckoutReady(t *testing.T) {
 	assert.Equal(t, checkout.StatusReadyForComplete, stored.Status)
 	assert.False(t, stored.Unconfirmed)
 	assert.Zero(t, f.faults.ordersPlaced.Load())
+}
+
+// An order that is not sent says nothing of the one sent before: a session
+// whose text is longer than this release sends is resumed to "unknown", never
+// to "nothing placed".
+func TestResumeThatSendsNoOrderSaysNothingOfTheEarlierOne(t *testing.T) {
+	f := startFlow(t, 5*time.Second)
+	s := f.unconfirmed(t, f.readySession(t), false)
+	s.Buyer.FirstName = strings.Repeat("Μ", 151)
+	sent := f.faults.orderCreates.Load()
+
+	placement, err := f.flow.Resume(t.Context(), f.tenant, s)
+
+	require.ErrorIs(t, err, checkout.ErrOrderOutcomeUnknown)
+	assert.Equal(t, checkout.OrderMayExist, placement)
+	assert.Equal(t, sent, f.faults.orderCreates.Load())
+	stored := f.stored(t, s)
+	assert.Equal(t, checkout.StatusCompleteInProgress, stored.Status)
+	assert.True(t, stored.Unconfirmed)
 }
 
 // Resume reads no pay way before it sends: staff may have switched the

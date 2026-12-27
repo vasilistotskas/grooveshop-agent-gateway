@@ -9,6 +9,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
 var (
@@ -51,8 +54,9 @@ const (
 	// way: the UCP order object requires `checkout_id` for
 	// reconciliation, and the store keeps sending order events (shipped,
 	// delivered) long after the session's 24h. The link must survive for
-	// as long as an agent might reasonably ask about an order. It is a
-	// few short strings per order, so retention costs almost nothing.
+	// as long as an agent might reasonably ask about an order. It holds two
+	// ids, the store's domain and two of the platform's URLs, each of a
+	// bounded length (ucp.ValidatePlatformURL), so a year of it is small.
 	orderLinkTTL = 365 * 24 * time.Hour
 
 	// lockSteps sizes the session lock, in upstream timeouts: the calls
@@ -90,16 +94,20 @@ type Store struct {
 	timeout  time.Duration
 	lockTTL  time.Duration
 	claimTTL time.Duration
+	// room judges what a caller's checkouts may hold in Redis.
+	room *room.Ledger
 }
 
 // NewStore sizes the lock and the idempotency claims from the Django
 // client's timeout: a claim covers what the lock covers and the write
 // that settles it afterwards.
-func NewStore(rdb *redis.Client, upstreamTimeout time.Duration) *Store {
+func NewStore(
+	rdb *redis.Client, upstreamTimeout time.Duration, ledger *room.Ledger,
+) *Store {
 	lockTTL := lockSteps * upstreamTimeout
 	return &Store{
 		rdb: rdb, timeout: upstreamTimeout,
-		lockTTL: lockTTL, claimTTL: lockTTL + upstreamTimeout,
+		lockTTL: lockTTL, claimTTL: lockTTL + upstreamTimeout, room: ledger,
 	}
 }
 
@@ -304,19 +312,31 @@ const (
 // written and the answer is 3. A lock that lapsed with no one after it does
 // not stop the write.
 //
+// KEYS[4] on are the ledgers of the session's Account, and ARGV[8] is "1"
+// while the session is to be counted in them. No save is refused for room:
+// Store.Reserve judged what a caller submitted.
+//
 // A lifetime of 0 or less is a placed session whose day has passed: it
 // is deleted, under the same check, and its cart's record with it.
 //
 // go-redis sends a command again when its reply was lost: the second run
 // finds the revision the first one stored, which no other save can have
 // written (or, after a delete, no session), and reports it done.
-var saveScript = redis.NewScript(`
+var saveScript = redis.NewScript(room.Lua + `
 local stored = redis.call('GET', KEYS[1])
 local holder = redis.call('GET', KEYS[2])
 local ended = tonumber(ARGV[4]) <= 0
 local revision = ''
+local accounts, had, from = {}, 0, 0
+for i = 4, #KEYS do
+  accounts[i - 3] = KEYS[i]
+end
 if stored then
   revision = cjson.decode(stored).revision
+  had = room_had(stored)
+  if had > 0 then
+    from = room_slot(KEYS[1])
+  end
 end
 if revision == ARGV[2] then
   return 1
@@ -345,9 +365,12 @@ if ended then
   if holder == ARGV[5] then
     redis.call('DEL', KEYS[2])
   end
+  room_move(accounts, from, had, 0, 0)
   return 1
 end
+local has = ARGV[8] == '1' and room_cost(ARGV[3]) or 0
 redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
+room_move(accounts, from, had, room_slot(KEYS[1]), has)
 if create or not holder then
   redis.call('SET', KEYS[2], ARGV[5], 'PX', ARGV[4])
 elseif holder == ARGV[5] then
@@ -445,7 +468,9 @@ func (st *Store) Create(
 	if !seen.Free() {
 		return ErrCartHeld
 	}
-	return st.store(ctx, s, "", newWrite(), seen.record, "")
+	return st.store(ctx, s, save{
+		write: newWrite(), holder: seen.record,
+	})
 }
 
 // write names one stored state of a session: its revision and the time
@@ -469,11 +494,45 @@ func (st *Store) Save(ctx context.Context, s *Session) error {
 	return st.put(ctx, s, s.Revision, newWrite())
 }
 
+// Reserve keeps room for s as it is to be stored, for a caller's submission,
+// until the release it returns is called; without room it is a
+// *room.FullError. A surface reserves before what it does elsewhere for the
+// submission (a cart made or written in Django, another checkout canceled), so
+// no later step is refused for room. An account of none always has room.
+func (st *Store) Reserve(
+	ctx context.Context, s *Session,
+) (release func(), err error) {
+	next := *s
+	// What the first save adds, which has its length already.
+	next.Revision = uuid.Nil.String()
+	if next.CartID == "" {
+		next.CartID = uuid.Nil.String()
+	}
+	raw, err := text.JSON(&next)
+	if err != nil {
+		return nil, fmt.Errorf("checkout: encode: %w", err)
+	}
+	reserved, err := st.room.Reserve(ctx, s.Account, s.Schema,
+		sessionKey(s.Schema, s.ID), raw, st.lockTTL)
+	if err != nil {
+		if errors.As(err, new(*room.FullError)) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return func() {
+		// Best effort: expiry covers a release that fails.
+		ctx, cancel := st.Settling(ctx)
+		defer cancel()
+		_ = reserved.Release(ctx)
+	}, nil
+}
+
 // put stores s as w, while stored is the revision Redis holds.
 func (st *Store) put(
 	ctx context.Context, s *Session, stored string, w write,
 ) error {
-	return st.store(ctx, s, stored, w, "", "")
+	return st.store(ctx, s, save{over: stored, write: w})
 }
 
 // wasStored reads s back after Redis failed put of w: when the stored
@@ -490,30 +549,45 @@ func (st *Store) wasStored(
 	return nil
 }
 
-// store is put, and a create's taking of the cart: holder is the
-// cart's record as the create's caller saw it. marker, when not "", is the
-// session lock's as its caller took it: another's is ErrLocked.
-func (st *Store) store(
-	ctx context.Context, s *Session, stored string, w write,
-	holder, marker string,
-) error {
+// save is how a session is stored: as write, while over is the revision
+// Redis holds.
+type save struct {
+	over  string
+	write write
+	// holder is, for a create, the cart's record as its caller saw it.
+	holder string
+	// marker, when not "", is the session lock's as the caller took it:
+	// another's is ErrLocked.
+	marker string
+}
+
+func (st *Store) store(ctx context.Context, s *Session, how save) error {
 	next := *s
-	next.Revision = w.revision
-	next.UpdatedAt = w.at
+	next.Revision = how.write.revision
+	next.UpdatedAt = how.write.at
 	next.expire(next.UpdatedAt)
+	if next.OrderUUID != "" {
+		next.Account = room.Account{}
+	}
 	keys := []string{
 		sessionKey(s.Schema, s.ID), cartKey(s.Schema, s.CartID),
 		lockKey(s.Schema, s.ID),
 	}
+	keys = append(keys, s.Account.Keys(s.Schema)...)
 	// Zero or less ends a placed session whose day has passed: the
 	// script deletes it, under the same check as a write.
 	ttl := next.keptUntil(next.UpdatedAt).Sub(next.UpdatedAt).Milliseconds()
-	raw, err := json.Marshal(&next)
+	raw, err := text.JSON(&next)
 	if err != nil {
 		return fmt.Errorf("checkout: encode: %w", err)
 	}
-	answer, err := saveScript.Run(ctx, st.rdb, keys,
-		stored, next.Revision, raw, ttl, s.ID, holder, marker).Int()
+	counted := "0"
+	if next.Account != (room.Account{}) {
+		counted = "1"
+	}
+	args := []any{how.over, next.Revision, raw, ttl, s.ID, how.holder,
+		how.marker, counted}
+	answer, err := saveScript.Run(ctx, st.rdb, keys, args...).Int()
 	if err != nil {
 		return fmt.Errorf("%w: save: %w", ErrUnavailable, err)
 	}
@@ -527,7 +601,7 @@ func (st *Store) store(
 		return ErrSessionChanged
 	}
 	s.Revision, s.UpdatedAt = next.Revision, next.UpdatedAt
-	s.ExpiresAt = next.ExpiresAt
+	s.ExpiresAt, s.Account = next.ExpiresAt, next.Account
 	return nil
 }
 
@@ -551,8 +625,18 @@ func (st *Store) Current(ctx context.Context, s *Session) error {
 }
 
 // discardScript deletes the session in KEYS[1], whose id is ARGV[1], and
-// its cart's record in KEYS[2] while that still names it.
-var discardScript = redis.NewScript(`
+// its cart's record in KEYS[2] while that still names it. The other keys are
+// the ledgers it is counted in.
+var discardScript = redis.NewScript(room.Lua + `
+local stored = redis.call('GET', KEYS[1])
+local had = room_had(stored)
+if had > 0 then
+  local accounts = {}
+  for i = 3, #KEYS do
+    accounts[i - 2] = KEYS[i]
+  end
+  room_move(accounts, room_slot(KEYS[1]), had, 0, 0)
+end
 redis.call('DEL', KEYS[1])
 if redis.call('GET', KEYS[2]) == ARGV[1] then
   redis.call('DEL', KEYS[2])
@@ -566,6 +650,7 @@ func (st *Store) Discard(ctx context.Context, s *Session) error {
 	keys := []string{
 		sessionKey(s.Schema, s.ID), cartKey(s.Schema, s.CartID),
 	}
+	keys = append(keys, s.Account.Keys(s.Schema)...)
 	if err := discardScript.Run(ctx, st.rdb, keys, s.ID).Err(); err != nil {
 		return fmt.Errorf("%w: discard: %w", ErrUnavailable, err)
 	}
@@ -668,8 +753,9 @@ func (st *Store) StoreShown(
 ) error {
 	if l, ok := ctx.Value(heldLock{}).(*SessionLock); ok &&
 		l.claim.key == lockKey(read.Schema, read.ID) {
-		return st.store(ctx, read, read.Revision, newWrite(), "",
-			l.claim.marker)
+		return st.store(ctx, read, save{
+			over: read.Revision, write: newWrite(), marker: l.claim.marker,
+		})
 	}
 	s, lock, err := st.LockSession(ctx, read.Schema, caller, read.ID)
 	if err != nil {
@@ -744,7 +830,7 @@ func placedKey(schema, id string) string {
 // session, kept as long as a placed session is. Each write is attempted
 // whatever became of the other.
 func (st *Store) IndexOrder(ctx context.Context, s *Session) error {
-	link, err := json.Marshal(OrderLink{
+	link, err := text.JSON(OrderLink{
 		CheckoutID: s.ID, Domain: s.Domain, WebhookURL: s.WebhookURL,
 		Platform: s.Platform,
 	})

@@ -980,6 +980,8 @@ var (
 //     the value always matches (a hash sent back as Django served it);
 //     oasdiff refuses a pattern added to, or changed on, a request
 //     property the contract declares without it.
+//   - maxLength=<n>: the longest text Django takes, which the gateway
+//     sends nothing past (lengths.go); oasdiff refuses a shorter one.
 type schemaGen struct {
 	t          *testing.T
 	names      map[string]string
@@ -1118,6 +1120,9 @@ func (g *schemaGen) fields(
 					pattern = pv
 					continue
 				}
+				if strings.HasPrefix(v, "maxLength=") {
+					continue // read below, as the client reads it
+				}
 				switch v {
 				case "optional":
 					optional = true
@@ -1156,6 +1161,9 @@ func (g *schemaGen) fields(
 					t, f.Name, pattern)
 			}
 			s["pattern"] = pattern
+		}
+		if most, ok := maxLength(f); ok {
+			s["maxLength"] = most
 		}
 		if nullable {
 			g.nullable(f.Type, s)
