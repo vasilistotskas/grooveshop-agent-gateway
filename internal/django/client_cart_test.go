@@ -196,7 +196,8 @@ func TestCartCallsRefuseAnotherCartServedForTheNamedOne(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			if strings.HasPrefix(r.URL.Path, "/api/v1/cart/item") {
+			if strings.HasPrefix(r.URL.Path, "/api/v1/cart/item") &&
+				r.Method+" "+r.URL.Path != "PUT /api/v1/cart/item" {
 				_, _ = w.Write(fixture(t, "cart_item_created.json"))
 				return
 			}
@@ -213,6 +214,8 @@ func TestCartCallsRefuseAnotherCartServedForTheNamedOne(t *testing.T) {
 	require.ErrorIs(t, err, ErrCartUnreachable)
 	_, err = c.UpdateCartItem(ctx, host, "el", other, 410, 2)
 	require.ErrorIs(t, err, ErrCartUnreachable)
+	require.ErrorIs(t, c.ReplaceCartLines(ctx, host, "el", other,
+		[]CartLine{{Product: 1, Quantity: 1}}, nil), ErrCartUnreachable)
 	_, err = c.ApplyCoupon(ctx, host, "el", other, "SAVE10")
 	require.ErrorIs(t, err, ErrCartUnreachable)
 	_, err = c.RemoveCoupon(ctx, host, "el", other)
@@ -269,4 +272,138 @@ func TestAddCartItemSendsAttribution(t *testing.T) {
 	_, err = c.AddCartItem(ctx, host, "el", fixtureCartID, 7, 2, nil)
 	require.NoError(t, err)
 	assert.NotContains(t, got, "attribution")
+}
+
+// refusingClient is a client of a Django that refuses every call with a
+// 400 and body.
+func refusingClient(t *testing.T, body []byte) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write(body)
+		}))
+	t.Cleanup(srv.Close)
+	return newTestClient(t, srv.URL)
+}
+
+// The list goes out whole, in one call, with the attribution an empty cart
+// takes as its source.
+func TestReplaceCartLinesSendsTheWholeList(t *testing.T) {
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "PUT /api/v1/cart/item", r.Method+" "+r.URL.Path)
+			assert.Equal(t, fixtureCartID, r.Header.Get("X-Cart-Id"))
+			var body map[string]any
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			got = append(got, body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(fixture(t, "cart_with_items.json"))
+		}))
+	defer srv.Close()
+
+	require.NoError(t, newTestClient(t, srv.URL).ReplaceCartLines(
+		t.Context(), "shop.example.test", "el", fixtureCartID,
+		[]CartLine{{Product: 7, Quantity: 2}, {Product: 3, Quantity: 1}},
+		&Attribution{AgentProtocol: "ucp"}))
+
+	assert.Equal(t, []map[string]any{{
+		"items": []any{
+			map[string]any{"product": float64(7), "quantity": float64(2)},
+			map[string]any{"product": float64(3), "quantity": float64(1)},
+		},
+		"attribution": map[string]any{"agentProtocol": "ucp"},
+	}}, got)
+}
+
+// Django names a refused line by its place, and the body's keys are not in
+// the list's order: "10" sorts before "2".
+func TestReplaceCartLinesNamesEveryRefusedLine(t *testing.T) {
+	c := refusingClient(t,
+		fixture(t, "cart_lines_refused.json"))
+	var lines []CartLine
+	for product := range int64(11) {
+		lines = append(lines, CartLine{Product: 100 + product, Quantity: 4})
+	}
+
+	err := c.ReplaceCartLines(t.Context(), "shop.example.test", "el",
+		fixtureCartID, lines, nil)
+
+	require.ErrorIs(t, err, ErrValidation)
+	var refused *CartLinesRefusedError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, []RefusedLine{
+		{Product: 101, Quantity: 4,
+			Code:   CodeProductUnavailable,
+			Detail: "Το προϊόν 'Κούπα' δεν είναι διαθέσιμο."},
+		{Product: 102, Quantity: 4,
+			Code: CodeInsufficientStock,
+			Detail: "Ανεπαρκές απόθεμα για 'Ζυμαρικά'. Διαθέσιμο: 3, " +
+				"Ζητήθηκε: 4"},
+		{Product: 110, Quantity: 4,
+			Code: CodeProductDoesNotExist,
+			Detail: `Μη έγκυρο pk "4611686018427387904" - το ` +
+				"αντικείμενο δεν υπάρχει."},
+	}, refused.Lines)
+}
+
+// A refusal that does not name lines of the list that was sent stays the
+// APIError it is: nothing is made up of it.
+func TestReplaceCartLinesKeepsARefusalOfNoLine(t *testing.T) {
+	const why = `[{"message": "No.", "code": "required"}]`
+	for name, fields := range map[string]string{
+		"the list itself":      `{"items": ` + why + `}`,
+		"another member":       `{"attribution": {"utmSource": ` + why + `}}`,
+		"a place past the end": `{"items": {"1": {"product": ` + why + `}}}`,
+		"no place":             `{"items": {"x": {"product": ` + why + `}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := refusingClient(t,
+				[]byte(`{"code": "required", "fields": `+fields+`}`),
+			).ReplaceCartLines(t.Context(), "shop.example.test", "el",
+				fixtureCartID, []CartLine{{Product: 1, Quantity: 1}}, nil)
+
+			var apiErr *APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, "required", apiErr.Code)
+		})
+	}
+}
+
+// Both writes that can meet a full cart say so with the store's limit.
+func TestAFullCartIsACartLineLimit(t *testing.T) {
+	const host = "shop.example.test"
+	calls := map[string]func(*Client) error{
+		"AddCartItem": func(c *Client) error {
+			_, err := c.AddCartItem(t.Context(), host, "el", fixtureCartID,
+				1, 1, nil)
+			return err
+		},
+		"ReplaceCartLines": func(c *Client) error {
+			return c.ReplaceCartLines(t.Context(), host, "el", fixtureCartID,
+				[]CartLine{{Product: 1, Quantity: 1}}, nil)
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			err := call(refusingClient(t,
+				fixture(t, "cart_line_limit.json")))
+			assert.Equal(t, &CartLineLimitError{Limit: 100,
+				Detail: "Το καλάθι σας χωράει έως 100 διαφορετικά προϊόντα.",
+			}, err)
+			require.ErrorIs(t, err, ErrValidation)
+
+			for _, body := range []string{
+				`{"code": "cart_line_limit", "detail": "Full."}`,
+				`{"code": "cart_line_limit", "detail": "Full.", "limit": "x"}`,
+			} {
+				err = call(refusingClient(t,
+					[]byte(body)))
+				require.ErrorContains(t, err, "decode cart_line_limit")
+				require.NotErrorIs(t, err, ErrValidation)
+			}
+		})
+	}
 }

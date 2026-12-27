@@ -627,6 +627,18 @@ var djangoContract = []contractCall{
 		},
 	},
 	{
+		fn: "ReplaceCartLines", method: http.MethodPut,
+		path: "/cart/item", status: http.StatusOK,
+		body: reflect.TypeFor[cartList](),
+		out:  reflect.TypeFor[cartServed](),
+		names: map[string]string{
+			"cartList":    "CartListRequest",
+			"CartLine":    "CartListLineRequest",
+			"Attribution": "OrderAttributionInputRequest",
+			"cartServed":  "Cart",
+		},
+	},
+	{
 		fn: "UpdateCartItem", method: http.MethodPut,
 		path: "/cart/item/{id}", status: http.StatusOK,
 		body: reflect.TypeFor[cartItemUpdate](),
