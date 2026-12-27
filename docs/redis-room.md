@@ -33,4 +33,4 @@ A new kind of value a caller can cause to be stored takes a `room.Account`, in o
 
 ## Sizing
 
-`REDIS_ROOM_BYTES` is 20 MiB by default. Redis rounds its allocations up, so three full pools take about 64 MiB of its memory. The rest of its `maxmemory` is for what is not counted: the catalog feeds, placed orders and their links, ACP's idempotency records, the signing keys. Raise `maxmemory` first and `REDIS_ROOM_BYTES` with it, before a pool comes near its limit: the refusals counter says when.
+`REDIS_ROOM_BYTES` is 20 MiB by default. Redis rounds its allocations up, by a quarter at some lengths, so three full pools can take 75 MiB of its memory. The rest of its `maxmemory` is for what is not counted: the catalog feeds, placed orders and their links, ACP's idempotency records, the signing keys. Raise `maxmemory` first and `REDIS_ROOM_BYTES` with it, before a pool comes near its limit: the refusals counter says when.
