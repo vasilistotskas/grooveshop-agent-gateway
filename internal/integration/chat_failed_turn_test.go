@@ -50,6 +50,9 @@ func modelFails(w http.ResponseWriter, _ *http.Request) {
 	http.Error(w, "model down", http.StatusInternalServerError)
 }
 
+// chatRedisKey is a conversation's key.
+func chatRedisKey(id string) string { return "ag:demostore:chat:v2:" + id }
+
 // storedConversation is the conversation as Redis holds it; nil when
 // none is stored under id.
 func storedConversation(
@@ -57,7 +60,7 @@ func storedConversation(
 ) map[string]any {
 	t.Helper()
 	raw, err := rdb.Get(t.Context(),
-		"ag:demostore:chat:"+id).Result()
+		chatRedisKey(id)).Result()
 	if errors.Is(err, redis.Nil) {
 		return nil
 	}
@@ -70,7 +73,7 @@ func storedConversation(
 func storedConversations(t *testing.T, rdb *redis.Client) []string {
 	t.Helper()
 	keys, err := rdb.Keys(t.Context(),
-		"ag:demostore:chat:????????-*").Result()
+		chatRedisKey("*")).Result()
 	require.NoError(t, err)
 	return keys
 }

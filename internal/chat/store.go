@@ -66,8 +66,11 @@ func NewStore(
 	return &Store{rdb: rdb, room: ledger, ttl: ttl, maxTurns: maxTurns}
 }
 
+// key is versioned with how conversations are written, as a checkout's session
+// is: v2 ones carry the account their bytes are counted in, which a pod from
+// before it would drop as it saved one, leaving them counted for good.
 func key(schema, id string) string {
-	return "ag:" + schema + ":chat:" + id
+	return "ag:" + schema + ":chat:v2:" + id
 }
 
 // Load fetches a conversation, or starts a fresh one when id is empty or
@@ -97,25 +100,32 @@ func (s *Store) Load(
 	if len(c.Turns) >= s.maxTurns {
 		return nil, ErrConversationFull
 	}
-	if c.Account == (room.Account{}) {
-		c.Account = account
-	}
 	return &c, nil
 }
 
-// Room is nil while c could be stored with message added to it, else a
-// *room.FullError. It is asked before the turn, whose answer Save then keeps
-// however long it is.
-func (s *Store) Room(
+// Reserve keeps room for c with message added to it, for ttl at most, until the
+// release it returns is called; without room it is a *room.FullError. It comes
+// before the turn, whose answer Save then keeps however long it is.
+func (s *Store) Reserve(
 	ctx context.Context, schema string, c *Conversation, message string,
-) error {
+	ttl time.Duration,
+) (release func(), err error) {
 	next := *c
 	next.Turns = append(slices.Clone(c.Turns), Turn{Role: "user", Text: message})
 	raw, err := text.JSON(next)
 	if err != nil {
-		return fmt.Errorf("chat: encode conversation: %w", err)
+		return nil, fmt.Errorf("chat: encode conversation: %w", err)
 	}
-	return s.room.Ask(ctx, c.Account, schema, key(schema, c.ID), raw)
+	reserved, err := s.room.Reserve(
+		ctx, c.Account, schema, key(schema, c.ID), raw, ttl)
+	if err != nil {
+		return nil, fmt.Errorf("chat: %w", err)
+	}
+	return func() {
+		// Best effort, whatever became of the caller: expiry covers a
+		// release that fails.
+		_ = reserved.Release(context.WithoutCancel(ctx))
+	}, nil
 }
 
 func (s *Store) Save(ctx context.Context, schema string, c *Conversation) error {

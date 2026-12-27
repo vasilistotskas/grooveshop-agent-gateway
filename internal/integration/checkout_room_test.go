@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,6 +54,19 @@ func guestSession(schema, address string) *checkout.Session {
 	return s
 }
 
+// createReserved stores a session as a create does: its room is reserved, it is
+// stored, and the reservation released.
+func createReserved(
+	ctx context.Context, store *checkout.Store, s *checkout.Session,
+) error {
+	release, err := store.Reserve(ctx, s)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return store.Create(ctx, s, checkout.CartHolder{})
+}
+
 // Whatever becomes of its checkouts (stored, changed, canceled, discarded,
 // ordered), an account's ledger holds exactly what the stored ones without an
 // order take, and what is counted is near what Redis uses for them.
@@ -67,7 +81,7 @@ func TestAnAccountHoldsWhatItsCheckoutsTake(t *testing.T) {
 	for range 400 {
 		if len(open) < 3 || random.IntN(3) == 0 {
 			s := guestSession("demostore", address)
-			require.NoError(t, store.Create(ctx, s, checkout.CartHolder{}))
+			require.NoError(t, createReserved(ctx, store, s))
 			open = append(open, s)
 			continue
 		}
@@ -89,7 +103,10 @@ func TestAnAccountHoldsWhatItsCheckoutsTake(t *testing.T) {
 			open = append(open[:i], open[i+1:]...)
 		default:
 			s.Buyer.FirstName = strings.Repeat("Μ", random.IntN(150))
-			require.NoError(t, store.SaveSubmitted(ctx, s))
+			release, err := store.Reserve(ctx, s)
+			require.NoError(t, err)
+			require.NoError(t, store.Save(ctx, s))
+			release()
 		}
 	}
 
@@ -139,7 +156,7 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 		for range 200 {
 			s := guestSession(schema, address)
 			s.Buyer.FirstName = strings.Repeat("Μ", 150)
-			err := store.Create(ctx, s, checkout.CartHolder{})
+			err := createReserved(ctx, store, s)
 			if err == nil {
 				stored = append(stored, s)
 				continue
@@ -148,7 +165,6 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 			require.ErrorAs(t, err, &full)
 			assert.Greater(t, full.RetryAfter, 29*time.Minute)
 			assert.LessOrEqual(t, full.RetryAfter, 35*time.Minute)
-			require.ErrorAs(t, store.Room(ctx, s), &full)
 			n, err := rdb.Exists(ctx, sessionRedisKey(s.ID)).Result()
 			require.NoError(t, err)
 			assert.Zero(t, n, "nothing is written")
@@ -165,13 +181,14 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 	last := first[0]
 	last.Buyer.FirstName = strings.Repeat("Μ", 5000)
 	var full *room.FullError
-	require.ErrorAs(t, store.SaveSubmitted(ctx, last), &full)
+	_, err := store.Reserve(ctx, last)
+	require.ErrorAs(t, err, &full)
 	require.NoError(t, store.Save(ctx, last),
 		"the gateway's own saves are never held up")
 	last.OrderUUID, last.Status = uuid.NewString(), checkout.StatusCompleted
 	require.NoError(t, store.Save(ctx, last))
-	require.NoError(t, store.Create(ctx,
-		guestSession("demostore", "203.0.113.1"), checkout.CartHolder{}),
+	require.NoError(t, createReserved(ctx, store,
+		guestSession("demostore", "203.0.113.1")),
 		"an order gives its room back")
 
 	// Other callers fill the store, then the pool over other stores.
@@ -182,7 +199,7 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 	for i := range 40 {
 		s := guestSession(fmt.Sprintf("store%d", i),
 			fmt.Sprintf("198.51.100.%d", i))
-		if store.Room(ctx, s) == nil {
+		if createReserved(ctx, store, s) == nil {
 			fill(t, s.Schema, s.Account.Caller)
 		}
 	}
@@ -191,14 +208,15 @@ func TestNoAccountHoldsMoreThanItsShare(t *testing.T) {
 	assert.LessOrEqual(t, ledger(t, rdb, "ag:room:guests"), int64(smallRoom))
 	late := guestSession("acme", "192.0.2.1")
 	late.Buyer.FirstName = strings.Repeat("Μ", 5000)
-	require.ErrorAs(t, store.Room(ctx, late), &full)
+	_, err = store.Reserve(ctx, late)
+	require.ErrorAs(t, err, &full)
 
 	customer := guestSession("demostore", "192.0.2.1")
 	customer.Account.Pool = room.Customers
-	require.NoError(t, store.Create(ctx, customer, checkout.CartHolder{}),
+	require.NoError(t, createReserved(ctx, store, customer),
 		"a customer's room is their own")
 	platform := newSession()
-	require.NoError(t, store.Create(ctx, platform, checkout.CartHolder{}),
+	require.NoError(t, createReserved(ctx, store, platform),
 		"the store's own platform takes none")
 }
 
@@ -218,7 +236,7 @@ func TestACanceledCheckoutTakesRoomNoLongerThanAnOpenOne(t *testing.T) {
 	var full *room.FullError
 	for {
 		s := next()
-		err := store.Create(ctx, s, checkout.CartHolder{})
+		err := createReserved(ctx, store, s)
 		if err != nil {
 			require.ErrorAs(t, err, &full)
 			break
@@ -232,7 +250,8 @@ func TestACanceledCheckoutTakesRoomNoLongerThanAnOpenOne(t *testing.T) {
 		require.NoError(t, store.Save(ctx, s))
 	}
 
-	require.ErrorAs(t, store.Room(ctx, next()), &full)
+	_, err := store.Reserve(ctx, next())
+	require.ErrorAs(t, err, &full)
 	assert.LessOrEqual(t, full.RetryAfter, 35*time.Minute)
 	ttl, err := rdb.TTL(ctx, "ag:room:guests").Result()
 	require.NoError(t, err)
@@ -252,12 +271,153 @@ func TestRoomComesBackWhenCheckoutsEnd(t *testing.T) {
 		require.NoError(t, rdb.HSet(ctx, key, slot, smallRoom).Err())
 	}
 
-	require.NoError(t, store.Create(ctx, s, checkout.CartHolder{}))
+	require.NoError(t, createReserved(ctx, store, s))
 
 	n, err := rdb.HExists(ctx, "ag:room:guests",
 		strconv.FormatInt(slot, 10)).Result()
 	require.NoError(t, err)
 	assert.False(t, n)
+}
+
+// Calls at the same moment never share the same room, and what they reserved is
+// given back whole.
+func TestReservationsAtTheSameMomentDoNotShareRoom(t *testing.T) {
+	ctx := t.Context()
+	rdb := startRedis(t)
+	store := checkout.NewStore(rdb, storeTimeout,
+		room.New(rdb, smallRoom, nil))
+	const calls, fits = 32, 8
+	next := func() *checkout.Session {
+		s := guestSession("demostore", "203.0.113.1")
+		s.Buyer.FirstName = strings.Repeat("a", smallRoom/6/fits-1500)
+		return s
+	}
+	releases := make(chan func(), calls)
+	refused := make(chan error, calls)
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Go(func() {
+			release, err := store.Reserve(ctx, next())
+			if err != nil {
+				refused <- err
+				return
+			}
+			releases <- release
+		})
+	}
+	wg.Wait()
+	close(refused)
+
+	assert.Len(t, releases, fits)
+	var full *room.FullError
+	for err := range refused {
+		require.ErrorAs(t, err, &full)
+	}
+	assert.LessOrEqual(t, ledger(t, rdb, "ag:room:guests:203.0.113.1"),
+		int64(smallRoom/6))
+	for range fits {
+		(<-releases)()
+	}
+	for _, key := range []string{"ag:room:guests:203.0.113.1",
+		"ag:demostore:room:guests", "ag:room:guests"} {
+		assert.Zero(t, ledger(t, rdb, key), key)
+	}
+	left, err := rdb.Keys(ctx, "ag:room:reserved:*").Result()
+	require.NoError(t, err)
+	assert.Empty(t, left)
+}
+
+// takeAllRoom leaves the guests' pool no room, as other callers' checkouts
+// would, for as long as the test runs.
+func (stack ucpStack) takeAllRoom(t *testing.T) {
+	t.Helper()
+	slot := time.Now().Add(20*time.Minute).UnixMilli() / (5 * 60 * 1000)
+	require.NoError(t, stack.rdb.HIncrBy(t.Context(), "ag:room:guests",
+		strconv.FormatInt(slot, 10), 20<<20).Err())
+}
+
+// A create that has its room is not refused for it later, whatever other
+// callers took meanwhile: no cart is left without a checkout, and no checkout
+// canceled without the one that takes its cart. One that has none does neither.
+func TestACreateHasItsRoomBeforeItWritesAnything(t *testing.T) {
+	ctx := t.Context()
+	lines := map[string]any{"line_items": []any{map[string]any{
+		"item": map[string]any{"id": "1"}, "quantity": 1,
+	}}}
+	t.Run("a cart of its own", func(t *testing.T) {
+		stack := startUCPGateway(t)
+		p := newPlatform(t, stack)
+		held := stack.hold(t, "GET /api/v1/cart", 1)
+		answer := make(chan createAnswer, 1)
+		go func() { answer <- p.create(ctx, "", lines) }()
+		await(t, held[0], "the cart")
+		stack.takeAllRoom(t)
+		held[0].open()
+
+		a := <-answer
+		assert.NotEmpty(t, a.id, a.refusal)
+
+		carts := stack.faults.cartCreates.Load()
+		a = p.create(ctx, "", lines)
+		assert.Contains(t, a.refusal, `"code":"throttled"`)
+		assert.Equal(t, carts, stack.faults.cartCreates.Load())
+	})
+	t.Run("another checkout's cart", func(t *testing.T) {
+		stack := startUCPGateway(t)
+		stack.faults.promotions.Store(true)
+		p := newPlatform(t, stack)
+		cart := stack.faults.carts.mint()
+		first := p.create(ctx, cart, nil)
+		require.NotEmpty(t, first.id, first.refusal)
+		stack.takeAllRoom(t)
+
+		a := p.create(ctx, cart, nil)
+
+		assert.Contains(t, a.refusal, `"code":"throttled"`)
+		assert.Equal(t, checkout.StatusIncomplete,
+			stack.storedSession(t, first.id).Status, "it is not canceled")
+	})
+}
+
+// An update is judged by all it submits, its discount codes too: one that
+// makes the checkout shorter is taken with no room left, and one that makes it
+// longer is refused before it writes to the cart.
+func TestAnUpdatesCodesCountForItsRoom(t *testing.T) {
+	stack := startUCPGateway(t)
+	stack.faults.promotions.Store(true)
+	p := newPlatform(t, stack)
+	codes := make([]any, 10)
+	for i := range codes {
+		codes[i] = fmt.Sprintf("CODE%d", i)
+	}
+	submit := func(name string, codes []any) map[string]any {
+		return map[string]any{
+			"line_items": []any{map[string]any{
+				"item": map[string]any{"id": "1"}, "quantity": 1,
+			}},
+			"buyer":     map[string]any{"first_name": name},
+			"discounts": map[string]any{"codes": codes},
+		}
+	}
+	created := p.create(t.Context(), "", submit("Μ", codes))
+	require.NotEmpty(t, created.id, created.refusal)
+	update := func(checkout map[string]any) *mcp.CallToolResult {
+		return callTool(t, p.session, "update_checkout", map[string]any{
+			"meta": p.meta(""), "id": created.id, "checkout": checkout,
+		})
+	}
+	stack.takeAllRoom(t)
+
+	res := update(submit("Μαρία", []any{}))
+	require.False(t, res.IsError, "%v", res.Content)
+	assert.Empty(t, stack.storedSession(t, created.id).DiscountCodes)
+
+	writes := stack.faults.cartWrites.Load()
+	res = update(submit("Μαρία", codes))
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text,
+		`"code":"throttled"`)
+	assert.Equal(t, writes, stack.faults.cartWrites.Load())
 }
 
 // from is an HTTP transport whose requests come from an address, as Traefik

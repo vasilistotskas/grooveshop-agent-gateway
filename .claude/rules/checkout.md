@@ -243,7 +243,8 @@ Loads when working on a checkout session on either surface, its completion, its 
     (`beforeTheView`: DRF throttles and checks permissions first), so
     it refuses a first send, but to a repeated send (any after the
     first, every send of a Resume) it says nothing about the order: it
-    is `ErrOrderOutcomeUnknown`, not sent again within the step.
+    is `ErrOrderOutcomeUnknown`, not sent again within the step. So it is
+    for an order the client did not send, for a text past its length.
     Django's answer names its checkout (`django.Order.AgentCheckout`);
     one that does not is logged at error, since a repeat of that
     store's orders would order twice.
@@ -529,13 +530,15 @@ Loads when working on a checkout session on either surface, its completion, its 
   submission as soon as it is read, by the lengths the order body declares
   (`django.OrderCreate`): a text a session keeps of its caller is a field
   of that body, or has a bound of its own. `Session.Account` is whose room
-  a session takes in Redis; `Store.Create` and `Store.SaveSubmitted` store
-  one only while its caller, its store and its kind of caller have room
+  a session takes in Redis. `Store.Reserve` keeps room for a submission
+  while its caller, its store and its kind of caller have some
   (`*room.FullError`, UCP `throttled`), and every script that writes or
-  deletes a session keeps the ledgers in the same step (`room.Lua`).
-  `Store.Save` and the flow's saves never wait for room: use
-  `SaveSubmitted` where a caller's own text makes the session longer. A
-  session with an order has no account.
+  deletes a session keeps the ledgers in the same step (`room.Lua`). No
+  save is refused for room, so a surface reserves where a caller's own text
+  makes a session longer, before its first write anywhere: to Django's
+  cart, or to the checkout it replaces. It reserves for the discount codes
+  too, which the session takes only later (`WithDiscountCodes`). A session
+  with an order has no account.
 - **One live checkout holds a cart** (#141). Two sessions on one cart
   could each place an order, because Django keeps the cart of an order
   that awaits its online payment. The store keeps it to one:

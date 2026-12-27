@@ -209,12 +209,13 @@ func (h *handlers) create(
 	}
 
 	// Every lookup and refusal before the first cart write, which here
-	// is creating the cart: a region or payment the store refuses leaves
-	// no cart behind. A line sync failing after it does.
-	s, err := h.newSession(ctx, t, &in.Checkout, neg)
+	// is creating the cart: a region or payment the store refuses, or no
+	// room, leaves no cart behind. A line sync failing after it does.
+	s, release, err := h.newSession(ctx, t, &in.Checkout, neg)
 	if err != nil {
 		return nil, zero, err
 	}
+	defer release()
 	c, err := h.deps.Django.GetCart(ctx, t.Domain, t.DefaultLocale, "")
 	if err != nil {
 		return nil, zero, upstreamErr(err, "the cart service is unavailable")
@@ -295,11 +296,12 @@ func notStored(err error) error {
 }
 
 // newSession is the session a create_checkout would store, with every
-// lookup and refusal settled and nothing written: it has no cart yet.
+// lookup and refusal settled and its room reserved until release is called:
+// it has no cart yet.
 func (h *handlers) newSession(
 	ctx context.Context, t *tenant.Tenant, in *UCPCheckoutIn,
 	neg ucp.Negotiated,
-) (*checkout.Session, error) {
+) (_ *checkout.Session, release func(), _ error) {
 	s := checkout.NewSession(
 		t.SchemaName, t.Domain, checkout.ProtocolUCP, "")
 	// The platform's order-event endpoint, from its profile's negotiated
@@ -312,22 +314,25 @@ func (h *handlers) newSession(
 	s.Account = accountOf(ctx)
 	delivered, err := in.applyTo(s, neg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := h.applyRegion(ctx, t, s, delivered); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := h.applyPoint(ctx, t, s); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := h.applyPayment(ctx, t, s, &in.UCPPaymentChoice, neg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Asked before a cart is made or another checkout canceled for it.
-	if err := h.deps.Checkout.Room(ctx, s); err != nil {
-		return nil, withHint(notStored(err), checkoutNotCreated)
+	// Reserved before a cart is made or another checkout canceled for it.
+	codes, _ := in.discountCodes(neg)
+	release, err = h.deps.Checkout.Reserve(ctx,
+		checkout.WithDiscountCodes(s, t, codes))
+	if err != nil {
+		return nil, nil, withHint(notStored(err), checkoutNotCreated)
 	}
-	return s, nil
+	return s, release, nil
 }
 
 // applyCodes writes a create's discount codes to its cart, and reports
@@ -394,10 +399,11 @@ func (h *handlers) createFromCart(
 		!errors.Is(err, checkout.ErrSessionChanged) {
 		return nil, zero, err
 	}
-	s, err := h.newSession(ctx, t, &in.Checkout, neg)
+	s, release, err := h.newSession(ctx, t, &in.Checkout, neg)
 	if err != nil {
 		return nil, zero, err
 	}
+	defer release()
 	s.CartID = cartID
 	s.Recompute()
 
@@ -415,7 +421,7 @@ func (h *handlers) createFromCart(
 	}
 	if hasCodes {
 		s.Recompute()
-		if err := h.deps.Checkout.SaveSubmitted(ctx, s); err != nil {
+		if err := h.deps.Checkout.Save(ctx, s); err != nil {
 			// Stored since by another create that took the cart, or
 			// the store failed: either way nobody was given s.
 			h.discard(ctx, s)
@@ -967,9 +973,15 @@ func (h *handlers) updateSession(
 	if err := h.deps.Checkout.Current(ctx, s); err != nil {
 		return refusedBy(saveFailed(err))
 	}
-	if err := h.deps.Checkout.Room(ctx, s); err != nil {
+	submitted := s
+	if hasCodes {
+		submitted = checkout.WithDiscountCodes(s, t, codes)
+	}
+	release, err := h.deps.Checkout.Reserve(ctx, submitted)
+	if err != nil {
 		return refusedBy(saveFailed(err))
 	}
+	defer release()
 	if err := checkout.SyncCartLines(
 		ctx, h.deps.Django, t, s.Protocol, s.CartID, lines,
 	); err != nil {
@@ -991,7 +1003,7 @@ func (h *handlers) updateSession(
 	// stored the checkout meanwhile, a completion included: this
 	// snapshot is then not written over it. The cart writes above are
 	// already made.
-	if err := h.deps.Checkout.SaveSubmitted(ctx, s); err != nil {
+	if err := h.deps.Checkout.Save(ctx, s); err != nil {
 		return refusedBy(withHint(saveFailed(err), checkoutNotUpdated))
 	}
 	return afterSave(func() (*mcp.CallToolResult, CheckoutResult, error) {

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
@@ -187,36 +188,92 @@ func (l *Ledger) Refusal(a Account, wait int64) error {
 	return &FullError{RetryAfter: time.Duration(wait) * time.Millisecond}
 }
 
-// askScript answers room_wait for ARGV[1] in place of the value in KEYS[1],
-// whose accounts the other keys are, with the limit of each.
-var askScript = redis.NewScript(Lua + `
+// reserveScript answers room_wait for ARGV[1] in place of the value in KEYS[1],
+// whose accounts the keys from the third on are, with the limit of each from
+// ARGV[3] on. When there is room it counts what the value grows by at once, and
+// notes that in KEYS[2] for ARGV[2] ms. A run whose reply was lost finds its
+// note, and counts nothing twice.
+var reserveScript = redis.NewScript(Lua + `
+if redis.call('EXISTS', KEYS[2]) == 1 then
+  return 0
+end
 local accounts, limits = {}, {}
-for i = 2, #KEYS do
-  accounts[i - 1], limits[i - 1] = KEYS[i], tonumber(ARGV[i])
+for i = 3, #KEYS do
+  accounts[i - 2], limits[i - 2] = KEYS[i], tonumber(ARGV[i])
 end
 local grow = room_cost(ARGV[1]) - room_had(redis.call('GET', KEYS[1]))
 if grow <= 0 then
   return 0
 end
-return room_wait(accounts, limits, grow)
+local wait = room_wait(accounts, limits, grow)
+if wait > 0 then
+  return wait
+end
+redis.call('SET', KEYS[2], grow, 'PX', ARGV[2])
+room_move(accounts, 0, 0, room_slot(KEYS[2]), grow)
+return 0
 `)
 
-// Ask is nil while a has room for value under key, in place of what key holds,
-// else a *FullError. It is for what is done before the value is written, so
-// that a call refused for room leaves nothing behind.
-func (l *Ledger) Ask(
+// releaseScript takes what KEYS[1] notes as reserved off the accounts the
+// other keys are.
+var releaseScript = redis.NewScript(Lua + `
+local held = redis.call('GET', KEYS[1])
+if not held then
+  return 0
+end
+local accounts = {}
+for i = 2, #KEYS do
+  accounts[i - 1] = KEYS[i]
+end
+room_move(accounts, room_slot(KEYS[1]), tonumber(held), 0, 0)
+redis.call('DEL', KEYS[1])
+return 1
+`)
+
+// Reservation is room kept for a value while its caller does the work it is
+// the result of. The value is then written, which counts it and is never
+// refused, and the reservation released.
+type Reservation struct {
+	rdb  *redis.Client
+	keys []string
+}
+
+// Reserve keeps room in a for value under key, in place of what key holds, for
+// ttl at most; without room it is a *FullError. It is the one place a value is
+// judged, before anything is done for it: a call refused for room leaves
+// nothing behind, and calls at the same moment never share the same room.
+func (l *Ledger) Reserve(
 	ctx context.Context, a Account, schema, key string, value []byte,
-) error {
+	ttl time.Duration,
+) (*Reservation, error) {
 	accounts := a.Keys(schema)
 	if accounts == nil {
+		return &Reservation{}, nil
+	}
+	note := "ag:room:reserved:" + uuid.NewString()
+	wait, err := reserveScript.Run(ctx, l.rdb,
+		append([]string{key, note}, accounts...),
+		append([]any{value, ttl.Milliseconds()}, l.Limits()...)...).Int64()
+	if err != nil {
+		return nil, fmt.Errorf("room: reserve: %w", err)
+	}
+	if err := l.Refusal(a, wait); err != nil {
+		return nil, err
+	}
+	return &Reservation{rdb: l.rdb, keys: append([]string{note}, accounts...)},
+		nil
+}
+
+// Release gives the room back. One never released is given back at the end of
+// its ttl's slot.
+func (r *Reservation) Release(ctx context.Context) error {
+	if r.keys == nil {
 		return nil
 	}
-	wait, err := askScript.Run(ctx, l.rdb, append([]string{key}, accounts...),
-		append([]any{value}, l.Limits()...)...).Int64()
-	if err != nil {
-		return fmt.Errorf("room: ask: %w", err)
+	if err := releaseScript.Run(ctx, r.rdb, r.keys).Err(); err != nil {
+		return fmt.Errorf("room: release: %w", err)
 	}
-	return l.Refusal(a, wait)
+	return nil
 }
 
 // setScript stores ARGV[1] in KEYS[1] for ARGV[2] ms and counts it in the
@@ -236,7 +293,7 @@ return 1
 `)
 
 // Set stores value, which carries a, under key for ttl and counts it. It
-// judges nothing: Ask did, before the work the value is the result of.
+// judges nothing: Reserve did, before the work the value is the result of.
 func (l *Ledger) Set(
 	ctx context.Context, a Account, schema, key string, value []byte,
 	ttl time.Duration,

@@ -120,8 +120,10 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Redis keeps the conversation a day: one there is no room for is refused
-	// before it spends a turn.
-	err = s.store.Room(r.Context(), t.SchemaName, conv, req.Message)
+	// before it spends a turn. The room is kept while the turn runs: its model
+	// calls to their timeout, and a tool call under way then to its own.
+	release, err := s.store.Reserve(r.Context(), t.SchemaName, conv,
+		req.Message, s.cfg.ChatTurnTimeout+s.cfg.UpstreamTimeout)
 	if full, ok := errors.AsType[*room.FullError](err); ok {
 		s.log.InfoContext(r.Context(), "chat turn refused for room")
 		refuse(full.RetryAfter)
@@ -133,6 +135,7 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusServiceUnavailable, msgUnavailable)
 		return
 	}
+	defer release()
 	// Counted only once the request and its conversation are valid, so
 	// rejected calls spend nothing; refused before any model call.
 	retryAfter, err := s.quota.Allow(r.Context(), t.SchemaName,

@@ -93,6 +93,42 @@ func heldCodes(codes []string) []string {
 	return held
 }
 
+// WithDiscountCodes is s as a submitted code list leaves it, as far as the
+// gateway decides (submitDiscounts): what the store says of the first code is
+// not in it. s is not changed.
+func WithDiscountCodes(
+	s *Session, t *tenant.Tenant, codes []string,
+) *Session {
+	next := *s
+	next.submitDiscounts(codes, t.Features.Promotions)
+	return &next
+}
+
+// submitDiscounts replaces the codes and the rejections the session holds by
+// those of a submission: every code of a store with promotions off, else every
+// one after the first.
+func (s *Session) submitDiscounts(codes []string, promotions bool) {
+	s.DiscountCodes = heldCodes(codes)
+	s.RejectedDiscounts = nil
+	for i, code := range s.DiscountCodes {
+		switch {
+		case !promotions:
+			s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
+				Code:    code,
+				Reason:  DiscountCodeInvalid,
+				Message: "This store is not accepting discount codes.",
+			})
+		case i > 0:
+			s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
+				Code:   code,
+				Reason: DiscountCodeCombinationDisallowed,
+				Message: "Only one discount code can be applied per order; " +
+					"the first code was used.",
+			})
+		}
+	}
+}
+
 // ApplyDiscountCodes reconciles the cart's coupon with a submitted code
 // list (replace semantics: the submission supersedes whatever was applied
 // before; an empty list clears). The store applies ONE coupon per cart, so
@@ -110,9 +146,8 @@ func ApplyDiscountCodes(
 	ctx context.Context, dj *django.Client, t *tenant.Tenant,
 	s *Session, codes []string,
 ) error {
-	codes = heldCodes(codes)
-	s.DiscountCodes = codes
-	s.RejectedDiscounts = nil
+	s.submitDiscounts(codes, t.Features.Promotions)
+	codes = s.DiscountCodes
 
 	// A store with promotions off takes no code. Django refuses one too,
 	// but with the plan flag off its coupon routes answer 404, which
@@ -122,13 +157,6 @@ func ApplyDiscountCodes(
 	// no discount while promotions are off, but would come back with
 	// them.
 	if !t.Features.Promotions {
-		for _, code := range codes {
-			s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
-				Code:    code,
-				Reason:  DiscountCodeInvalid,
-				Message: "This store is not accepting discount codes.",
-			})
-		}
 		_, _ = dj.RemoveCoupon(ctx, t.Domain, t.DefaultLocale, s.CartID)
 		return nil
 	}
@@ -139,15 +167,6 @@ func ApplyDiscountCodes(
 	}
 
 	first := codes[0]
-	for _, extra := range codes[1:] {
-		s.RejectedDiscounts = append(s.RejectedDiscounts, DiscountRejection{
-			Code:   extra,
-			Reason: DiscountCodeCombinationDisallowed,
-			Message: "Only one discount code can be applied per order; " +
-				"the first code was used.",
-		})
-	}
-
 	_, err := dj.ApplyCoupon(ctx, t.Domain, t.DefaultLocale, s.CartID, first)
 	if rejected, ok := errors.AsType[*django.CouponRejectedError](err); ok {
 		s.RejectedDiscounts = append([]DiscountRejection{{
