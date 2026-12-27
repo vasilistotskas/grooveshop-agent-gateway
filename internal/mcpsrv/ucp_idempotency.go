@@ -118,6 +118,25 @@ func (h *handlers) settleKey(
 func (h *handlers) keep(
 	ctx context.Context, c *call, res *mcp.CallToolResult, out CheckoutResult,
 ) error {
+	switch {
+	case c.placed:
+		return h.keepBy(ctx, c, res, out, c.key.Keep, room.Account{})
+	case c.canceled:
+		return h.keepBy(ctx, c, res, out, c.key.Keep, answersOf(ctx))
+	}
+	return h.keepBy(ctx, c, res, out, c.key.KeepUnchanged, answersOf(ctx))
+}
+
+// answersOf is whose room the answers kept for ctx's caller take.
+func answersOf(ctx context.Context) room.Account {
+	return room.Account{Pool: room.Answers, Caller: httpmw.ClientFrom(ctx)}
+}
+
+// keepBy keeps an answer by one of the key's ways to (checkout.HeldKey).
+func (h *handlers) keepBy(
+	ctx context.Context, c *call, res *mcp.CallToolResult, out CheckoutResult,
+	by func(context.Context, any, room.Account) error, account room.Account,
+) error {
 	result, err := text.JSON(out)
 	if err != nil {
 		return err
@@ -128,17 +147,7 @@ func (h *handlers) keep(
 			answer.Text = said.Text
 		}
 	}
-	account := room.Account{
-		Pool: room.Answers, Caller: httpmw.ClientFrom(ctx),
-	}
-	switch {
-	case c.placed:
-		err = c.key.Keep(ctx, answer, room.Account{})
-	case c.canceled:
-		err = c.key.Keep(ctx, answer, account)
-	default:
-		err = c.key.KeepUnchanged(ctx, answer, account)
-	}
+	err = by(ctx, answer, account)
 	if err != nil && !errors.Is(err, checkout.ErrNotKept) {
 		h.logUnsettled(ctx, c, err)
 	}

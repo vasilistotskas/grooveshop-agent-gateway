@@ -244,10 +244,13 @@ func refusedResult(c *call, err error) (CheckoutResult, bool) {
 
 // refusedToPlace answers a complete that placed no order, for its checkout
 // now, which is open: with the checkout, once the call's key keeps the
-// refusal. The key keeps the error response first, which shows no total,
-// and then the checkout in its place. So whatever fails between the two, no
-// total is stored that the same call, run again, would order at. A refusal there
-// is no room to keep shows none either, and is throttled: its key is free.
+// refusal. Rendering the checkout stores the total it shows, so the key is
+// fenced first (checkout.HeldKey.Fence), with the error response, which shows
+// none: whatever fails after it, the same call never runs again, to order at a
+// total nobody saw. Then the key keeps the checkout. The error response is given
+// when that cannot be rendered, or takes more room than there is: the key is
+// left with it. A refusal there is no room to fence is throttled: its key is
+// free, and nothing is shown.
 func (h *handlers) refusedToPlace(
 	ctx context.Context, c *call, now *checkout.Session, err error,
 ) (*mcp.CallToolResult, CheckoutResult, error) {
@@ -255,19 +258,34 @@ func (h *handlers) refusedToPlace(
 	if !ok || plain.again {
 		return nil, CheckoutResult{}, err
 	}
-	kept := h.keep(ctx, c, nil, plain)
-	if errors.Is(kept, checkout.ErrNotKept) {
+	fenced := h.keepBy(ctx, c, nil, plain, c.key.Fence, answersOf(ctx))
+	if errors.Is(fenced, checkout.ErrNotKept) {
 		return nil, CheckoutResult{}, errNotKept
 	}
 	c.settled = true
-	if kept == nil {
+	if fenced == nil {
 		res, shown, renderErr := h.withRefusal(ctx, c, now, err)
-		if renderErr == nil && h.keep(ctx, c, res, shown) == nil {
-			return res, shown, nil
+		if renderErr == nil {
+			kept := h.keep(ctx, c, res, shown)
+			if kept == nil {
+				return res, shown, nil
+			}
+			if !errors.Is(kept, checkout.ErrNotKept) {
+				return nil, CheckoutResult{}, errRefusalUnsettled
+			}
 		}
 	}
 	return nil, plain, nil
 }
+
+// errRefusalUnsettled answers a complete that placed no order and whose key may
+// hold the checkout it was to be shown, or only the fence: the write's reply was
+// lost. Neither is given, for the same call sent again is answered by the key.
+var errRefusalUnsettled = &mcptool.ToolError{Code: mcptool.CodeUnavailable,
+	RetryAfter: mcptool.UnavailableRetryAfter,
+	Hint: "no order was placed, and the store's checkout records did not " +
+		"confirm why. Send the same complete_checkout call again shortly, " +
+		"with the same meta.idempotency-key, to be told"}
 
 // errNotKept answers a complete that placed no order and whose refusal there is
 // no room to keep (checkout.ErrNotKept). It names no wait: only another refusal

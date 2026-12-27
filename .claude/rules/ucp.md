@@ -63,9 +63,10 @@ wins over this page.
     `legal_document_unavailable` are `unrecoverable` in either answer:
     nothing the platform sends changes them, and the text says what to do
     instead of the "retry with a new resource" that severity reads as;
-  - a refused complete shows its open checkout only once its key keeps the
-    refusal (`refusedToPlace`), since showing one stores the total the next
-    order is placed at. A refusal that frees the key (a `conflict`) is the
+  - a refused complete shows its open checkout only once its key is fenced
+    (`refusedToPlace`, `checkout.HeldKey.Fence`), since showing one stores the
+    total the next order is placed at. The key then keeps the answer that is
+    given, and is in use until it does. A refusal that frees the key (a `conflict`) is the
     error response while the checkout is open;
   - a refusal the key keeps ends by saying that a new attempt takes a new
     key (`checkout.RefusalKept`), except one no attempt can better;
