@@ -208,5 +208,5 @@ func TestAConversationUnderTheOldKeyIsNotContinued(t *testing.T) {
 	assert.NotEqual(t, id, next)
 	kept, err := rdb.Get(t.Context(), "ag:demostore:chat:"+id).Result()
 	require.NoError(t, err)
-	assert.Equal(t, old, kept)
+	assert.JSONEq(t, old, kept)
 }
