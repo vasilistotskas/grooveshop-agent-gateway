@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -116,6 +117,40 @@ func TestARefusedUpdatesMessagesAreTheSpecs(t *testing.T) {
 		assert.Nil(t, a.refused, name)
 		assert.NotNil(t, a.write, name)
 	}
+}
+
+// A session whose cart the store no longer serves is answered as one that
+// is not held, by a write and by a render: an order may exist, and no retry
+// reaches the cart again.
+func TestAGoneCartIsNotOnlyStartAnother(t *testing.T) {
+	gone := []error{
+		django.ErrCartUnreachable,
+		&django.APIError{Status: http.StatusForbidden},
+		&django.APIError{Status: http.StatusNotFound,
+			Code: django.CodeCartNotFound},
+	}
+	h := testHandler(t, unreachableRedis(t))
+	s := checkout.NewSession("demostore", "shop.test", checkout.ProtocolACP,
+		"29eb4495-e018-45e7-b59c-6646302bd4ef")
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, err := range gone {
+		for what, write := range map[string]func(http.ResponseWriter){
+			"a cart write": cartRefusedBy(err).write,
+			"a render": func(w http.ResponseWriter) {
+				h.renderFailed(w, req, s, fmt.Errorf("acp: pricing: %w", err))
+			},
+		} {
+			rec := httptest.NewRecorder()
+			write(rec)
+			said := specError(t, rec, http.StatusNotFound, "not_found")
+			assert.Equal(t, msgCartGone, said["message"], what)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	h.renderFailed(rec, req, s, django.ErrUpstreamDown)
+	specError(t, rec, http.StatusServiceUnavailable, "unavailable")
+	assert.Len(t, cartRefusedBy(fullCart).refused, 1)
 }
 
 // An id that is no product's is refused before the store is asked, with

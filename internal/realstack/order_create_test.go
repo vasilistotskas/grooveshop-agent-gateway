@@ -5,6 +5,7 @@ package realstack
 import (
 	"fmt"
 	"maps"
+	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -335,4 +336,27 @@ func TestARefusedListNamesItsProductsAndChangesNothing(t *testing.T) {
 		"item_unavailable":   "$.line_items",
 		"quantity_too_large": "$.line_items[0]",
 	}, said)
+}
+
+// A cart holds a limited number of different products (Django's
+// CART_MAX_LINES). A longer list is refused by its length, with the limit
+// the platform is told: the one member of that answer nothing else checks
+// against a real Django.
+func TestAListLongerThanACartNamesTheStoresLimit(t *testing.T) {
+	const limit = 100
+	s := connect(t, "")
+	lines := make([]any, 0, limit+1)
+	for id := 1; id <= limit+1; id++ {
+		lines = append(lines, map[string]any{
+			"item": map[string]any{"id": strconv.Itoa(id)}, "quantity": 1,
+		})
+	}
+
+	refused := ucpRefusal(t, call(t, s, "create_checkout", map[string]any{
+		"meta": meta(""), "checkout": map[string]any{"line_items": lines},
+	}))
+
+	assert.Contains(t, refused, `"code":"cart_line_limit"`)
+	assert.Contains(t, refused, fmt.Sprintf(
+		"A cart holds at most %d different products", limit))
 }

@@ -28,15 +28,20 @@ import (
 // and what comes of it is decided here, once for all five (refusalOf):
 //
 //   - an update or a cancel is answered with the checkout as it is stored,
-//     the refusal first among its messages (withRefusal);
+//     the refusal first among its messages (withRefusal), also when another
+//     call is at work on it (handlers.busy);
 //   - every other refusal, and one whose checkout cannot be rendered, is
 //     the spec's error response (refusedResult);
-//   - a protocol error stays the tool error it is, with its wait.
+//   - a protocol error stays the tool error it is, with its wait. So does
+//     what is refused before the platform is negotiated, whose capabilities
+//     an answer declares: a call without its profile or its key.
 //
-// A refused complete shows no checkout, though one is stored. Showing it
-// would store the total it shows (checkout.Session.Shown), and the key of
-// a complete that placed nothing is free: a platform that lost the answer
-// and sent the same call again would order at a total nobody saw.
+// A refused complete shows no checkout, though one is stored and the spec
+// has it returned. That departs from the spec. Showing it would store the
+// total it shows (checkout.Session.Shown), and the key of a complete that
+// placed nothing is free: a platform that lost the answer and sent the same
+// call again would order at a total nobody saw. The checkout can be shown
+// once the key keeps its refusal (gateway #336).
 
 // checkoutOp is what the opening steps and the refusals of a checkout tool
 // depend on.
@@ -109,8 +114,9 @@ func refusalOf(
 	switch te.Code {
 	case django.CodeCartLineLimit:
 		m.Path = pathLineItems
-	case django.CodeLegalDocumentUnavailable:
-		// The store's to correct: no change of the checkout does.
+	case django.CodeLegalDocumentUnavailable, mcptool.CodeCheckoutClosed:
+		// The store's to correct, or closed for good: nothing the platform
+		// sends changes it. The text says what to do instead.
 		m.Severity = severityUnrecoverable
 	}
 	return refusal{code: te.Code, messages: []ucp.Message{m}}, true
@@ -162,8 +168,8 @@ func refusalText(te *mcptool.ToolError) string {
 
 // refusedResult answers a refusal that shows no checkout: the spec's error
 // response. Its messages are recoverable while a checkout is stored that
-// the platform goes on with, and unrecoverable when there is none to act
-// on ("retry with new resource or inputs").
+// the platform can go on with, and unrecoverable when there is none to act
+// on ("retry with new resource or inputs") or it is closed (refusalOf).
 func refusedResult(
 	op checkoutOp, neg ucp.Negotiated, err error,
 ) (CheckoutResult, bool) {
@@ -197,16 +203,17 @@ func (h *handlers) withRefusal(
 		return nil, zero, err
 	}
 	r, _ := refusalOf(err, out.checkout.LineItems, severityRecoverable)
+	if errors.As(err, new(*django.CartLinesRefusedError)) {
+		// Where a ToolError's hint says it (linesNotSet): at the end.
+		r.messages[len(r.messages)-1].Text += " " + checkoutUnchanged
+	}
 	out.refusedAs = r.code
 	out.checkout.Messages = append(
 		slices.Clone(r.messages), out.checkout.Messages...)
 	if s.Open() {
 		out.checkout.Status = string(checkout.StatusIncomplete)
 	}
-	texts := make([]string, 0, len(r.messages)+1)
-	if errors.As(err, new(*django.CartLinesRefusedError)) {
-		texts = append(texts, checkoutUnchanged+".")
-	}
+	texts := make([]string, 0, len(r.messages))
 	for _, m := range r.messages {
 		texts = append(texts, m.Text)
 	}

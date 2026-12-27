@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -185,14 +186,14 @@ func TestEveryRefusedLineIsNamed(t *testing.T) {
 
 	require.NoError(t, err)
 	want := refusedLineMessages("recoverable", "$.line_items[0]")
-	assert.Equal(t, append(want, before.checkout.Messages...),
+	want[2].Text += " " + checkoutUnchanged
+	assert.Equal(t, slices.Concat(want, before.checkout.Messages),
 		out.checkout.Messages)
 	assert.Equal(t, before.checkout.LineItems, out.checkout.LineItems)
 	assert.Equal(t, "incomplete", out.checkout.Status)
 	assert.Equal(t, "invalid", out.RefusedAs())
-	assert.Equal(t, "Nothing of this update was applied: the checkout and "+
-		"its cart are as they were. "+want[0].Text+" "+want[1].Text+" "+
-		want[2].Text, resultText(res))
+	assert.Equal(t, want[0].Text+" "+want[1].Text+" "+want[2].Text,
+		resultText(res))
 	raw, err := json.Marshal(out)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "refusedAs")
@@ -217,7 +218,31 @@ func TestARefusalLeavesAClosedCheckoutsStatus(t *testing.T) {
 	assert.Equal(t, "canceled", out.checkout.Status)
 	require.NotEmpty(t, out.checkout.Messages)
 	assert.Equal(t, mcptool.CodeCheckoutClosed, out.checkout.Messages[0].Code)
-	assert.Equal(t, "recoverable", out.checkout.Messages[0].Severity)
+	assert.Equal(t, "unrecoverable", out.checkout.Messages[0].Severity)
+}
+
+// A closed checkout is closed for good, whichever tool finds it: nothing
+// the platform sends changes that. One whose order is being placed is not.
+func TestAClosedCheckoutIsUnrecoverable(t *testing.T) {
+	dj, _ := ucpDjango(t)
+	h := ucpHandlers(t, dj)
+	h.deps.Flow = checkout.NewFlow(dj, h.deps.Checkout, testSite,
+		testOrderRetry, slog.New(slog.DiscardHandler))
+	for status, severity := range map[checkout.Status]string{
+		checkout.StatusCanceled:           "unrecoverable",
+		checkout.StatusCompleted:          "unrecoverable",
+		checkout.StatusCompleteInProgress: "recoverable",
+	} {
+		s := checkout.NewSession("demostore", "shop.test",
+			checkout.ProtocolUCP, fixtureCartID)
+		s.Status, s.UpdatedAt = status, time.Now()
+
+		out, ok := refusedResult(opComplete, ucp.Negotiated{},
+			h.closedTo(t.Context(), s, "completed"))
+
+		require.True(t, ok, status)
+		assert.Equal(t, severity, out.failure.Messages[0].Severity, status)
+	}
 }
 
 // What a failed line write left behind: a refusal nothing, and an answer

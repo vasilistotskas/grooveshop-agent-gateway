@@ -430,8 +430,9 @@ func TestAnUpdatePastItsLockIsNotToldToStartOver(t *testing.T) {
 		require.Equal(t, "completed", surfaces["ucp"].complete(
 			ctx, other, uuid.NewString(), nil))
 
-		assert.Equal(t, "400 not_found",
-			surfaces["acp"].updateLines(ctx, ids["acp"]).refusal)
+		acpGone := surfaces["acp"].updateLines(ctx, ids["acp"])
+		assert.Equal(t, "404 not_found", acpGone.refusal)
+		assert.Contains(t, string(acpGone.errorBody), "an order may exist")
 		gone := surfaces["ucp"].updateLines(ctx, ids["ucp"]).refusal
 		assert.Contains(t, gone, "the checkout's cart no longer exists")
 	})

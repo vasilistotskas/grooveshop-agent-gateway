@@ -177,6 +177,18 @@ func (e *CartLinesRefusedError) Error() string {
 
 func (e *CartLinesRefusedError) Unwrap() error { return ErrValidation }
 
+// CartGone reports whether err says that Django no longer serves the cart a
+// call on a cart named: it served another (ErrCartUnreachable), answered
+// cart_not_found, or refused it (403). An outage is none of these. On a
+// call that is not a cart's a 403 means something else.
+func CartGone(err error) bool {
+	apiErr, _ := errors.AsType[*APIError](err)
+	return errors.Is(err, ErrCartUnreachable) ||
+		errors.Is(err, ErrForbidden) ||
+		(apiErr != nil && errors.Is(err, ErrNotFound) &&
+			apiErr.Code == CodeCartNotFound)
+}
+
 func (e *APIError) Unwrap() error {
 	switch {
 	case e.Status == 401:

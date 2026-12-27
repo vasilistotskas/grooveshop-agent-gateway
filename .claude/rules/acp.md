@@ -143,8 +143,12 @@ Loads when working on the ACP handler, or the routes that answer before it. The 
     same lines are one 400 at `$.line_items` that names each, under their
     code when they share one, else `invalid`, and the full cart is
     `cart_line_limit`. An item id that is no product's is `not_found`,
-    before the store is asked. An outage, a throttle and a cart that is
-    gone stay an `Error` on both.
+    before the store is asked. An outage and a throttle stay an `Error` on
+    both. A session whose cart Django no longer serves is 404 `not_found`,
+    as one that is not held: it says that an order may exist
+    (`msgCartGone`). A discount code the store refuses, one longer than any
+    code included, never fails an update: the session lists it
+    (`discounts.rejected`, `checkout.ApplyDiscountCodes`).
   - A create is rendered before it is saved: a create that failed (a
     5xx) leaves no session and no record, and one refused (a 4xx)
     leaves no session and its refusal as the key's answer. A

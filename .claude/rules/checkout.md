@@ -630,9 +630,11 @@ Loads when working on a checkout session on either surface, its completion, its 
     order emptied or a sign-in merged, so the shopper may have checked
     it out on the store's own site. The render of a checkout without
     an order reads its cart, so a cart Django no longer serves there
-    (`isCartGone`: another cart served, `cart_not_found`, or a 403) is
-    `errCheckoutCartGone`, `not_found` with `cartGone`, never "retry";
-    an outage stays `unavailable`. A `cart_id` create answers it with
+    (`django.CartGone`: another cart served, `cart_not_found`, or a 403) is
+    `errCheckoutCartGone`, `not_found` with `cartGone`, never "retry", and
+    on ACP 404 `not_found` with `msgCartGone` (`writeCartGone`), for a
+    render and for an update's cart writes alike; an outage stays
+    `unavailable`. A `cart_id` create answers it with
     `cartIDGone` and "No checkout was created" (`handlers.created`),
     and leaves nothing stored. Both say an order may exist and to
     check with the shopper before starting another checkout or cart:

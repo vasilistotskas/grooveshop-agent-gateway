@@ -49,21 +49,35 @@ wins over this page.
     checkout as it is stored, never with the snapshot the request was
     applied to (`withRefusal`, from `finish`): the refusal first among its
     messages, `recoverable`, and an open one `incomplete`. The spec
-    requires it for an update while the order is being placed;
+    requires it for an update while the order is being placed, when the
+    completion holds the lock: a call that finds the lock taken reads the
+    checkout without it (`busy`). An open checkout whose total changed
+    since cannot be shown then, because only the lock's holder may store
+    it, and is the error response;
   - every other refusal, and one whose checkout cannot be rendered, is the
     spec's error response (`refusedResult`, `ucp.Refused`):
     `unrecoverable` when no checkout is stored to go on with (a create, a
     missing checkout, one whose cart is gone), else `recoverable`;
-  - a refused `complete_checkout` shows no checkout. Showing one stores
-    its total, and the key of a complete that placed nothing is free: a
+  - `checkout_closed` (canceled, or its order placed) and
+    `legal_document_unavailable` are `unrecoverable` in either answer:
+    nothing the platform sends changes them, and the text says what to do
+    instead of the "retry with a new resource" that severity reads as;
+  - **a deviation: a refused `complete_checkout` shows no checkout**, where
+    the spec returns it (`incomplete` for a recoverable change). Showing
+    one stores its total, and the key of a complete that placed nothing is
+    free, where the spec has a duplicate return the cached response: a
     platform that lost the answer and sent the same call again would order
-    at a total nobody saw;
+    at a total nobody saw. #336 keeps the refusal against the key, then
+    shows the checkout;
   - each line the store refused is a message of its own, with UCP's
     standard code where it has one (`out_of_stock`, `item_unavailable`),
     at the line of the checkout shown that holds the product, else at
     `$.line_items`: a path is into the response, never the request;
-  - `unavailable`, `throttled` and `unauthorized` stay tool errors, with
-    `retryAfterSeconds`.
+  - tool errors are what is left: `unavailable`, `throttled` and
+    `unauthorized`, with `retryAfterSeconds` where a wait is known, and
+    what is refused before the platform is negotiated, whose capabilities
+    an answer declares (arguments the input schema refuses, a call without
+    its profile or its idempotency key).
 - **The discovery budget** (`internal/ucp/profiles.go`, `join` and
   `spend`): a fetch costs one token from the pod's shared budget
   (`fetchRate`, `fetchBurst`) and one from its caller's share

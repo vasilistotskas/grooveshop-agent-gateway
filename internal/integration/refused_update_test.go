@@ -10,8 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/checkout"
 )
 
 // shortLine is what both protocols say of the line the fake refuses for
@@ -52,7 +50,8 @@ func TestARefusedUpdateAnswersWithTheCheckoutAsItIs(t *testing.T) {
 		assert.Equal(t, []any{map[string]any{
 			"type": "error", "code": "out_of_stock",
 			"severity": "recoverable", "path": "$.line_items[0]",
-			"content": shortLine,
+			"content": shortLine + " Nothing of this update was applied: " +
+				"the checkout and its cart are as they were",
 		}}, out["messages"])
 		assert.NotEqual(t, otherBuyerEmail,
 			out["buyer"].(map[string]any)["email"])
@@ -104,30 +103,79 @@ func TestARefusedUpdateAnswersWithTheCheckoutAsItIs(t *testing.T) {
 
 // "If the Business receives a new Update Checkout request [while the order
 // is being placed], it MUST leave the Checkout unchanged and return the
-// current Checkout with a recoverable error Message."
+// current Checkout with a recoverable error Message." The completion really
+// runs here: it holds the checkout's lock while the store has the order, so
+// the call cannot take it. A cancel is answered the same way.
 func TestAnUpdateWhileTheOrderIsPlacedReturnsTheCheckout(t *testing.T) {
 	stack := startUCPGateway(t)
-	id := surfacesByName(t, stack)["ucp"].ready(t)
-	stack.become(t, id, func(s *checkout.Session) {
-		s.Status = checkout.StatusCompleteInProgress
-		s.UpdatedAt = time.Now()
-	})
-	before := stack.storedBytes(t, id)
+	ctx := t.Context()
+	surface := surfacesByName(t, stack)["ucp"]
+	id := surface.ready(t)
 	p := newPlatform(t, stack)
+	held := stack.hold(t, "POST /api/v1/order", 1)[0]
+	completed := make(chan surfaceAnswer, 1)
+	go func() {
+		completed <- surface.answer(ctx, id, uuid.NewString(), nil)
+	}()
+	await(t, held, "the completion's order")
+	before := stack.storedBytes(t, id)
 
-	res := callTool(t, p.session, "update_checkout", map[string]any{
-		"meta": p.meta(""), "id": id,
-		"checkout": map[string]any{"line_items": []any{map[string]any{
-			"item": map[string]any{"id": "1"}, "quantity": 3,
-		}}},
-	})
+	for tool, args := range map[string]map[string]any{
+		"update_checkout": {"meta": p.meta(""), "id": id,
+			"checkout": map[string]any{"line_items": []any{map[string]any{
+				"item": map[string]any{"id": "1"}, "quantity": 3,
+			}}}},
+		"cancel_checkout": {"meta": p.meta(uuid.NewString()), "id": id},
+	} {
+		res := callTool(t, p.session, tool, args)
 
-	out := structured(t, res)
+		refused := refusedCall(t, res)
+		assert.Equal(t, "conflict", refused.Code, tool)
+		assert.Equal(t, "recoverable", refused.Severity, tool)
+		assert.Contains(t, refused.Text, "in progress or unconfirmed", tool)
+		out := structured(t, res)
+		assert.Equal(t, id, out["id"], tool)
+		assert.Equal(t, "complete_in_progress", out["status"], tool)
+		assert.NotEmpty(t, out["line_items"], tool)
+	}
+	assert.Equal(t, before, stack.storedBytes(t, id))
+
+	held.open()
+	assert.Equal(t, "completed", (<-completed).status)
+}
+
+// An open checkout another request is at work on is shown too, and says
+// that the call did nothing. When its total changed since, which only the
+// lock's holder may store, there is no checkout to show.
+func TestAnUpdateOfABusyCheckoutReturnsIt(t *testing.T) {
+	stack := startUCPGateway(t)
+	id := surfacesByName(t, stack)["ucp"].ready(t)
+	p := newPlatform(t, stack)
+	require.NoError(t, stack.rdb.Set(t.Context(), lockRedisKey(id),
+		"another request", time.Minute).Err())
+	before := stack.storedBytes(t, id)
+	update := func() map[string]any {
+		res := callTool(t, p.session, "update_checkout", map[string]any{
+			"meta": p.meta(""), "id": id,
+			"checkout": map[string]any{"line_items": []any{map[string]any{
+				"item": map[string]any{"id": "1"}, "quantity": 3,
+			}}},
+		})
+		refused := refusedCall(t, res)
+		assert.Equal(t, "conflict", refused.Code)
+		assert.Contains(t, refused.Text, "this call did nothing")
+		return structured(t, res)
+	}
+
+	out := update()
 	assert.Equal(t, id, out["id"])
-	assert.Equal(t, "complete_in_progress", out["status"])
-	refused := refusedCall(t, res)
-	assert.Equal(t, "conflict", refused.Code)
-	assert.Equal(t, "recoverable", refused.Severity)
+	assert.Equal(t, "incomplete", out["status"])
+
+	stack.faults.codFee.Store(true)
+	t.Cleanup(func() { stack.faults.codFee.Store(false) })
+	out = update()
+	assert.Equal(t, "error", out["ucp"].(map[string]any)["status"])
+	assert.NotContains(t, out, "totals")
 	assert.Equal(t, before, stack.storedBytes(t, id))
 }
 

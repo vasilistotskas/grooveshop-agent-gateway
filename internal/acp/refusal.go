@@ -15,8 +15,11 @@ import (
 // (upstreamError). An update it refuses leaves the session as it was,
 // which the spec has answered with the session: "Use MessageError—not
 // Error—when you can return a valid CheckoutSession and the problem is
-// conversational (... out of stock → code "out_of_stock")". An outage or a
-// throttle is no refusal, and an Error on both.
+// conversational (... out of stock → code "out_of_stock")". The session is
+// as it was because the store refuses an update before it writes, or takes
+// its lines whole; a discount code it refuses is no failure of the update
+// but a rejection the session lists. An outage or a throttle is no refusal,
+// and an Error on both, and so is a cart that is gone (writeCartGone).
 
 // paramLineItems is a session's, and a request's, list of items.
 const paramLineItems = "$.line_items"
@@ -115,6 +118,15 @@ func rejectedText(err error) string {
 		return text.Sentence(apiErr.Detail)
 	}
 	return "The store rejected the request as invalid."
+}
+
+// cartRefusedBy is refusedBy for a call on the session's cart, which the
+// store may no longer serve.
+func cartRefusedBy(err error) answer {
+	if django.CartGone(err) {
+		return fromSnapshot(writeCartGone)
+	}
+	return refusedBy(err)
 }
 
 // refusedBy is the answer to an update the store refused with err: the

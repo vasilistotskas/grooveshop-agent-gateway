@@ -97,24 +97,29 @@ func TestApplyCouponRejectionSurfacesReason(t *testing.T) {
 	}
 }
 
+// A 400 that gives no reason and does not blame the code is not a verdict
+// on the coupon.
 func TestApplyCouponReasonlessBadRequestStaysAPIError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(
-		func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"code": ["This field is required."]}`))
-		}))
-	defer srv.Close()
-
-	c := newTestClient(t, srv.URL)
-	_, err := c.ApplyCoupon(t.Context(),
-		"shop.example.test", "el", fixtureCartID, "")
-	require.Error(t, err)
+	_, err := refusingClient(t, []byte(`{"detail": "No.", "code": "invalid"}`)).
+		ApplyCoupon(t.Context(), "shop.example.test", "el", fixtureCartID, "X")
 
 	var rejected *CouponRejectedError
 	assert.NotErrorAs(t, err, &rejected,
 		"a body without a reason must not map to a coupon rejection")
 	assert.ErrorIs(t, err, ErrValidation)
+}
+
+// Django refuses a code longer than it stores one by its form, on the field
+// and without a reason (cart/serializers/cart.py, CouponApplyRequestSerializer):
+// the code does not exist, and is refused as one that does not.
+func TestApplyCouponRefusesACodeNoCouponCanHave(t *testing.T) {
+	_, err := refusingClient(t, fixture(t, "coupon_code_too_long.json")).
+		ApplyCoupon(t.Context(), "shop.example.test", "el", fixtureCartID,
+			strings.Repeat("X", 41))
+
+	assert.Equal(t, &CouponRejectedError{Reason: "discount_code_invalid",
+		Detail: "Επιβεβαιώσατε ότι το πεδίο δεν έχει περισσότερους από 40 " +
+			"χαρακτήρες."}, err)
 }
 
 func TestRemoveCouponReturnsUpdatedCart(t *testing.T) {

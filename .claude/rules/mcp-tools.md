@@ -133,8 +133,10 @@ those answers have none.
   result, never with a tool error**: `refusalOf` turns either into the
   spec's messages, in one place for all five tools
   (`internal/mcpsrv/ucp_refusal.go`, `.claude/rules/ucp.md`, "A refusal is
-  a result"). Only `unavailable`, `throttled` and `unauthorized` stay tool
-  errors there. A refusal a result carries is logged and counted by its
+  a result"). What stays a tool error there is `unavailable`,
+  `throttled` and `unauthorized`, and what is refused before the platform is
+  negotiated: arguments the input schema refuses, and a call without its
+  profile or its idempotency key (`invalid`). A refusal a result carries is logged and counted by its
   code as a `ToolError`'s is (`mcptool.Refusal`). The codes, named as ACP's
   `Error` codes name the same state:
   - arguments the input schema cannot refuse: `invalid`

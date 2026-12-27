@@ -315,7 +315,9 @@ func (c *Client) RemoveCartItem(
 // ApplyCoupon attaches a discount code to the cart (the store keeps one
 // coupon per cart — a new code replaces the previous one) and returns the
 // updated cart. A refusal surfaces as *CouponRejectedError carrying the
-// machine-readable reason.
+// machine-readable reason. A code no coupon can have (longer than Django
+// stores one) is refused by its form, before any coupon is looked up: a
+// code that does not exist, like any other.
 func (c *Client) ApplyCoupon(
 	ctx context.Context, host, lang, cartID, code string,
 ) (*Cart, error) {
@@ -335,9 +337,19 @@ func (c *Client) ApplyCoupon(
 	if err != nil {
 		err = cartRefusal(ctx, err)
 		apiErr, ok := errors.AsType[*APIError](err)
-		if ok && errors.Is(err, ErrValidation) && apiErr.Reason != "" {
+		if !ok || !errors.Is(err, ErrValidation) {
+			return nil, err
+		}
+		if apiErr.Reason != "" {
 			return nil, &CouponRejectedError{
 				Reason: apiErr.Reason, Detail: apiErr.Detail,
+			}
+		}
+		for _, f := range apiErr.FieldErrors() {
+			if f.Path == "/code" {
+				return nil, &CouponRejectedError{
+					Reason: ReasonCouponInvalid, Detail: f.Message,
+				}
 			}
 		}
 		return nil, err

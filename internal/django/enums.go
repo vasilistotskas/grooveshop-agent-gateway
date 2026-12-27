@@ -75,6 +75,10 @@ const (
 	CodeQuantityTooLarge    = "quantity_too_large"
 )
 
+// ReasonCouponInvalid is the `reason` of Django's 400 for a coupon code it
+// does not have (promotion.enum, CouponRejectionReason.INVALID).
+const ReasonCouponInvalid = "discount_code_invalid"
+
 // CodeCartHasUnpaidOrder is the `code` of Django's 400 refusing an agent's
 // order from a cart whose earlier order still awaits its online payment
 // (order/views/order.py, CartHasUnpaidOrderError). CreateOrder reports it

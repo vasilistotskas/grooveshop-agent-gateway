@@ -1229,14 +1229,14 @@ func (h *Handler) updateSession(
 	}
 	if req.LineItems != nil {
 		if err := h.syncCart(r, t, s.CartID, lines); err != nil {
-			return refusedBy(err)
+			return cartRefusedBy(err)
 		}
 	}
 	if hasCodes {
 		if err := checkout.ApplyDiscountCodes(
 			r.Context(), h.dj, t, s, req.Discounts.Codes,
 		); err != nil {
-			return refusedBy(err)
+			return cartRefusedBy(err)
 		}
 	}
 	s.Recompute()
@@ -1535,6 +1535,23 @@ const msgSessionGone = "No checkout session is held for this id. It " +
 	"no longer be kept, or the id may be wrong, so an order may " +
 	"exist: check for it (the order id complete returned, or the " +
 	"buyer's order confirmation) before creating another session."
+
+// msgCartGone answers a session without an order whose cart the store no
+// longer serves. Django removes a guest cart that an order emptied or a
+// sign-in merged, so the buyer may have checked it out on the store's own
+// site: like msgSessionGone it never reads as "create another".
+const msgCartGone = "This session's cart no longer exists: the buyer may " +
+	"have checked it out on the store's site, so an order may exist. " +
+	"Check with the buyer, or for the store's order confirmation, before " +
+	"creating another session."
+
+// writeCartGone answers as for a session that is not held: it can be
+// neither read nor changed again.
+func writeCartGone(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, Error{
+		Type: "invalid_request", Code: "not_found", Message: msgCartGone,
+	})
+}
 
 func (h *Handler) sessionError(w http.ResponseWriter, err error) {
 	if errors.Is(err, checkout.ErrNotFound) {
@@ -1859,6 +1876,10 @@ func (h *Handler) renderFailed(
 		// the order, so it is answered as what it is, not as a session
 		// to read again until it renders.
 		h.writeCompletionPending(w, r, s)
+	case django.CartGone(err):
+		// Without an order the render reads the cart, and no retry
+		// reaches it again.
+		writeCartGone(w)
 	default:
 		writeUnavailable(w, "The session cannot be rendered right now.")
 	}
