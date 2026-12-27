@@ -101,9 +101,9 @@ func TestARefusedUpdatesMessagesAreTheSpecs(t *testing.T) {
 				codes = append(codes, m.Code)
 				assert.Equal(t, "recoverable", m.Resolution)
 				last := i == len(a.refused)-1
-				assert.Equal(t, last, len(m.Content) > len(msgRefusalKept) &&
-					m.Content[len(m.Content)-len(msgRefusalKept):] ==
-						msgRefusalKept)
+				assert.Equal(t, last, len(m.Content) > len(checkout.RefusalKept) &&
+					m.Content[len(m.Content)-len(checkout.RefusalKept):] ==
+						checkout.RefusalKept)
 			}
 			assert.Equal(t, tc.codes, codes)
 		})

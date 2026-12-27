@@ -188,13 +188,19 @@ func verifyWebhook(t *testing.T, hook receivedWebhook, jwk map[string]string) {
 
 // checkoutFaults injects upstream failures into the checkout fake.
 type checkoutFaults struct {
+	// openedAt is when the fake store opened. Its orders' payment times are
+	// counted from it, so an order read twice has the same ones, as Django's.
+	openedAt time.Time
+	// decidedLater has the store decide its orders a minute later than it
+	// said before.
+	decidedLater atomic.Bool
 	// paymentLink makes Viva's payment-session creation fail: the order
 	// exists, its payment link does not. paymentLinks counts the links
 	// asked for.
 	paymentLink  atomic.Bool
 	paymentLinks atomic.Int32
-	// orderPaid makes an online order answered to a repeated creation
-	// read as paid.
+	// orderPaid makes an online order read as paid, in a read of it and in
+	// the answer to a repeated creation.
 	orderPaid atomic.Bool
 	// orderCreate makes order creation answer 502 — an outcome the
 	// gateway cannot know.
@@ -309,6 +315,9 @@ type checkoutFaults struct {
 	// quotes asked.
 	quoteDown atomic.Bool
 	quotes    atomic.Int32
+	// cartEmpty makes the carts hold nothing, which Django refuses to quote
+	// (400 cart_empty). A whole list with no lines sets it.
+	cartEmpty atomic.Bool
 	// totalChanged makes order creation answer Django's 409
 	// total_changed: the amount due is no longer the expected total.
 	totalChanged atomic.Bool
@@ -443,6 +452,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 	inner := fakeDjangoMux(t)
 	carts := &fakeCarts{made: map[string]bool{}}
 	faults.carts = carts
+	faults.openedAt = time.Now().UTC()
 	outer.HandleFunc("GET /api/v1/agent/internal/order/{uuid}",
 		func(w http.ResponseWriter, r *http.Request) {
 			if faults.orderRead.Load() {
@@ -475,14 +485,7 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 			}
 			if online {
 				order["status"], order["paymentStatus"] = "PENDING", "PENDING"
-				now := time.Now().UTC()
-				hold := now.Add(30 * time.Minute)
-				if faults.holdPassed.Load() {
-					hold = now.Add(-time.Minute)
-				}
-				order["paymentHoldExpiresAt"] = hold.Format(time.RFC3339)
-				order["paymentDecidedBy"] = now.Add(
-					50 * time.Minute).Format(time.RFC3339)
+				faults.putPaymentTimes(order)
 				if faults.paymentProcessing.Load() {
 					order["paymentStatus"] = "PROCESSING"
 				}
@@ -492,6 +495,11 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					order["paymentDecidedBy"] = nil
 				}
 				order["paymentAwaitsReview"] = faults.orderAwaitsReview.Load()
+				if faults.orderPaid.Load() {
+					order["paymentStatus"] = django.PaymentStatusCompleted
+					order["paymentHoldExpiresAt"] = nil
+					order["paymentDecidedBy"] = nil
+				}
 			}
 			if canceled {
 				order["status"] = "CANCELED"
@@ -608,6 +616,13 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					`"code": "cart_not_found"}`))
 				return
 			}
+			if faults.cartEmpty.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"detail": "Cart is empty.", ` +
+					`"code": "cart_empty"}`))
+				return
+			}
 			quote(w, r)
 		})
 	// amountDue is Django's quote of an order with these choices now: its
@@ -720,8 +735,17 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					w.WriteHeader(status)
 					_, _ = w.Write([]byte(body))
 				}
+				empties := false
 				whole := r.Method == http.MethodPut &&
 					r.URL.Path == "/api/v1/cart/item"
+				if whole {
+					raw, err := io.ReadAll(r.Body)
+					assert.NoError(t, err)
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+					var list struct{ Items []any }
+					assert.NoError(t, json.Unmarshal(raw, &list))
+					empties = len(list.Items) == 0
+				}
 				switch {
 				// The cart went with its order: Django sets the list of
 				// the new guest cart it makes for the id
@@ -763,6 +787,10 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 						`{"non_field_errors": [{"message": "`+msg+
 						`", "code": "insufficient_stock"}]}}`)
 				default:
+					// Only a list the store takes changes the cart.
+					if whole {
+						faults.cartEmpty.Store(empties)
+					}
 					inner.ServeHTTP(w, r)
 				}
 			})
@@ -1069,6 +1097,21 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 	})
 }
 
+// putPaymentTimes gives an order that awaits its payment the end of its hold,
+// which is ahead unless holdPassed, and when the store will have decided it.
+func (f *checkoutFaults) putPaymentTimes(order map[string]any) {
+	hold := 30 * time.Minute
+	if f.holdPassed.Load() {
+		hold = -time.Minute
+	}
+	decided := 50 * time.Minute
+	if f.decidedLater.Load() {
+		decided += time.Minute
+	}
+	order["paymentHoldExpiresAt"] = f.openedAt.Add(hold).Format(time.RFC3339)
+	order["paymentDecidedBy"] = f.openedAt.Add(decided).Format(time.RFC3339)
+}
+
 // fakeOrder is an order the fake placed: whether it is paid online, and
 // when it was created.
 type fakeOrder struct {
@@ -1100,16 +1143,9 @@ func servePlacedOrder(
 	order["agentCheckout"] = checkoutID
 	order["createdAt"] = placed.at.Format(time.RFC3339Nano)
 	if placed.online {
-		now := time.Now().UTC()
-		hold := now.Add(30 * time.Minute)
-		if faults.holdPassed.Load() {
-			hold = now.Add(-time.Minute)
-		}
 		order["isOnlinePayment"] = true
 		order["status"], order["paymentStatus"] = "PENDING", "PENDING"
-		order["paymentHoldExpiresAt"] = hold.Format(time.RFC3339)
-		order["paymentDecidedBy"] = now.Add(
-			50 * time.Minute).Format(time.RFC3339)
+		faults.putPaymentTimes(order)
 		if faults.paymentProcessing.Load() {
 			order["paymentStatus"] = django.PaymentStatusProcessing
 			order["paymentDecidedBy"] = nil
@@ -1822,9 +1858,9 @@ func TestUCPEndToEnd(t *testing.T) {
 			assert.NotContains(t, delivered, internal)
 		}
 
-		// The session is now terminal; complete re-renders the outcome.
+		// The session is now terminal; a new complete renders the outcome.
 		res = callTool(t, session, "complete_checkout", map[string]any{
-			"meta":     meta("22222222-2222-2222-2222-222222222222"),
+			"meta":     meta(uuid.NewString()),
 			"id":       checkoutID,
 			"checkout": map[string]any{"payment": map[string]any{}},
 		})
@@ -1940,15 +1976,15 @@ func TestUCPEndToEnd(t *testing.T) {
 			require.Equal(t, "ready_for_complete", created["status"])
 			id := created["id"].(string)
 			orders := stack.faults.orderCreates.Load()
-			key := uuid.NewString()
 
-			placedNothing(t, complete(t, id, key, map[string]any{
+			placedNothing(t, complete(t, id, uuid.NewString(), map[string]any{
 				"payment": map[string]any{}, "pay_way_id": 2,
 			}), created, "payment_method_changed", orders)
 			assert.EqualValues(t, 1, stack.storedSession(t, id).PayWayID)
 
-			// The checkout's own method, under the same key.
-			res := complete(t, id, key, map[string]any{"payment": codInstrument})
+			// The checkout's own method is another payload: a new key.
+			res := complete(t, id, uuid.NewString(),
+				map[string]any{"payment": codInstrument})
 			require.False(t, res.IsError, "%v", res.Content)
 			assert.Equal(t, "completed", structured(t, res)["status"])
 		})
@@ -2121,9 +2157,8 @@ func TestUCPEndToEnd(t *testing.T) {
 			require.Equal(t, "incomplete", created["status"])
 			id := created["id"].(string)
 			orders := stack.faults.orderCreates.Load()
-			key := uuid.NewString()
 
-			said := placedNothing(t, complete(t, id, key,
+			said := placedNothing(t, complete(t, id, uuid.NewString(),
 				map[string]any{"payment": codInstrument}),
 				created, "payment_fee_added", orders)
 			assert.Contains(t, said, "a fee of 4.50 EUR")
@@ -2148,8 +2183,8 @@ func TestUCPEndToEnd(t *testing.T) {
 				"type": "total", "amount": float64(93386),
 			})
 
-			// The same key: the refused complete claimed nothing.
-			res = complete(t, id, key, map[string]any{"payment": codInstrument})
+			// The first key keeps its refusal: a new attempt, a new key.
+			res = complete(t, id, uuid.NewString(), map[string]any{"payment": codInstrument})
 			require.False(t, res.IsError, "%v", res.Content)
 			assert.Equal(t, "completed", structured(t, res)["status"])
 		})
@@ -2189,7 +2224,7 @@ func TestUCPEndToEnd(t *testing.T) {
 
 			stack.faults.paymentLink.Store(false)
 			// A read stores what it read from the order while the link is
-			// being minted: the order's decision has moved a second on.
+			// being minted: the store now decides the order later.
 			var read atomic.Bool
 			var readAnswer atomic.Pointer[mcp.CallToolResult]
 			var readStored atomic.Pointer[string]
@@ -2199,7 +2234,7 @@ func TestUCPEndToEnd(t *testing.T) {
 					!read.CompareAndSwap(false, true) {
 					return
 				}
-				time.Sleep(1100 * time.Millisecond)
+				setFault(t, &stack.faults.decidedLater)
 				res, err := session.CallTool(t.Context(),
 					&mcp.CallToolParams{Name: "get_checkout",
 						Arguments: map[string]any{
@@ -2251,8 +2286,8 @@ func TestUCPEndToEnd(t *testing.T) {
 		})
 
 	// The order lands and every answer to it is lost: the checkout says
-	// the store has not confirmed it. A later complete, under a new key,
-	// asks the store again with the checkout's id, which answers the
+	// the store has not confirmed it. A later complete, under a new key
+	// here, asks the store again with the checkout's id, which answers the
 	// order it placed: the checkout then awaits that order's payment,
 	// and no second order is placed.
 	t.Run("an unconfirmed order is the one a later complete finds",

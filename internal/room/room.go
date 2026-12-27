@@ -30,6 +30,10 @@ const (
 	Customers Pool = "customers"
 	// Chat holds the conversations of the stores' chat.
 	Chat Pool = "chat"
+	// Answers holds what the idempotency keys of guests and customers keep. It
+	// is kept a day and an open checkout half an hour, so in one pool with the
+	// checkouts a day's answers would hold up new ones.
+	Answers Pool = "answers"
 )
 
 // Account is whose room a value takes. A counted value is a JSON object that
@@ -164,7 +168,7 @@ type Ledger struct {
 // from the start, at zero, or the first ones would be no increase.
 func New(rdb *redis.Client, bytes int64, metrics *obs.Metrics) *Ledger {
 	if metrics != nil {
-		for _, pool := range []Pool{Guests, Customers, Chat} {
+		for _, pool := range []Pool{Guests, Customers, Chat, Answers} {
 			metrics.RoomRefusals.WithLabelValues(string(pool))
 		}
 	}
@@ -239,9 +243,10 @@ type Reservation struct {
 }
 
 // Reserve keeps room in a for value under key, in place of what key holds, for
-// ttl at most; without room it is a *FullError. It is the one place a value is
-// judged, before anything is done for it: a call refused for room leaves
-// nothing behind, and calls at the same moment never share the same room.
+// ttl at most; without room it is a *FullError. It judges a value
+// that is stored only after other work, before anything of that is done: a call
+// refused for room leaves nothing behind, and calls at the same moment never
+// share the same room.
 func (l *Ledger) Reserve(
 	ctx context.Context, a Account, schema, key string, value []byte,
 	ttl time.Duration,

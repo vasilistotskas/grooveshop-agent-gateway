@@ -57,7 +57,7 @@ func TestAnOrderAcceptsTheLegalTextsItsCheckoutLinked(t *testing.T) {
 			refused := surface.answer(ctx, id, uuid.NewString(), nil)
 			assert.Equal(t, placed, stack.faults.ordersPlaced.Load(),
 				"no order accepts a text the buyer was not linked")
-			assert.Empty(t, refused.status, "no checkout is shown")
+			assert.Empty(t, refused.status, "no order is placed")
 			switch surface.name {
 			case "ucp":
 				assert.Contains(t, refused.refusal, "legal_document_changed")
@@ -67,18 +67,14 @@ func TestAnOrderAcceptsTheLegalTextsItsCheckoutLinked(t *testing.T) {
 				assert.Equal(t, "400 legal_document_changed", refused.refusal)
 			}
 
-			// Completed again before a read: the versions Django refused
-			// are not sent again.
-			sent := stack.faults.orderCreates.Load()
-			again := surface.answer(ctx, id, uuid.NewString(), nil)
-			assert.Equal(t, sent, stack.faults.orderCreates.Load(),
-				"nothing is sent before the texts are linked again")
-			switch surface.name {
-			case "ucp":
-				assert.Contains(t, again.refusal, "missing")
-				assert.Contains(t, again.refusal,
-					"has not linked the store's terms of use")
-			case "acp":
+			// ACP's refusal shows no session: completed again before a
+			// read, the versions Django refused are not sent again. UCP's
+			// links the texts in force itself.
+			if surface.name == "acp" {
+				sent := stack.faults.orderCreates.Load()
+				again := surface.answer(ctx, id, uuid.NewString(), nil)
+				assert.Equal(t, sent, stack.faults.orderCreates.Load(),
+					"nothing is sent before the texts are linked again")
 				assert.Equal(t, "400 missing", again.refusal)
 			}
 
@@ -91,9 +87,29 @@ func TestAnOrderAcceptsTheLegalTextsItsCheckoutLinked(t *testing.T) {
 			assert.Equal(t,
 				legalDocumentsOf(editedTermsHash),
 				stack.faults.legalSent.Load(),
-				"the versions the read linked")
+				"the versions linked since")
 		})
 	}
+}
+
+// A UCP refusal for edited terms links the texts in force, and stores them. The
+// same call is refused again; a new one, with no read between, places the order
+// under them.
+func TestAUCPRefusalLinksTheTextsInForce(t *testing.T) {
+	stack := startUCPGateway(t)
+	surface := surfacesByName(t, stack)["ucp"]
+	ctx := t.Context()
+	id, key := surface.ready(t), uuid.NewString()
+	setFault(t, &stack.faults.termsEdited)
+	refused := surface.answer(ctx, id, key, nil)
+	require.Contains(t, refused.refusal, "legal_document_changed")
+	require.NotEmpty(t, refused.products)
+
+	assert.Equal(t, refused, surface.answer(ctx, id, key, nil))
+	assert.Equal(t, "completed",
+		surface.complete(ctx, id, uuid.NewString(), nil))
+	assert.Equal(t, legalDocumentsOf(editedTermsHash),
+		stack.faults.legalSent.Load())
 }
 
 // A read after the store edited its terms, which the buyer may never
@@ -117,7 +133,7 @@ func TestAReadAfterAnEditKeepsTheVersionsTheCheckoutLinkedFirst(t *testing.T) {
 				read.status)
 			placed := stack.faults.ordersPlaced.Load()
 			refused := surface.answer(ctx, id, uuid.NewString(), nil)
-			assert.Empty(t, refused.status, "no checkout is shown")
+			assert.Empty(t, refused.status, "no order is placed")
 			switch surface.name {
 			case "ucp":
 				assert.Contains(t, refused.refusal, "legal_document_changed")
@@ -160,6 +176,7 @@ func TestALegalTextTheStoreHasNoneOfPlacesNoOrder(t *testing.T) {
 						"legal_document_unavailable")
 					assert.Contains(t, answer.refusal,
 						"Do not complete again")
+					assert.NotEmpty(t, answer.products, "in the checkout")
 				case "acp":
 					assert.Equal(t, "400 legal_document_unavailable",
 						answer.refusal)

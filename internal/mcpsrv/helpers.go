@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -50,6 +51,16 @@ func (h *handlers) linksFor(
 func invalidInput(format string, args ...any) error {
 	return &mcptool.ToolError{Code: mcptool.CodeInvalid,
 		Hint: fmt.Sprintf(format, args...)}
+}
+
+// maxQuoted is how much of a text an answer quotes, in characters: more than
+// any id this business gives.
+const maxQuoted = 100
+
+// quoted is a text of the request as an answer names it. An id has no length
+// but the request's, and the answer may be kept (docs/idempotency.md).
+func quoted(s string) string {
+	return strconv.Quote(text.Ellipsize(s, maxQuoted))
 }
 
 // withHint adds a sentence to the hint of the ToolError err is, on a copy:

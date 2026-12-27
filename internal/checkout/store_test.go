@@ -19,8 +19,8 @@ const testRoom = 20 << 20
 // pod that still writes sessions unconditionally keeps its own, under
 // the unversioned key, and never shares one with a pod that fences them.
 func TestSessionKeyIsVersioned(t *testing.T) {
-	assert.Equal(t, "ag:alpha:cs:v9:id", sessionKey("alpha", "id"))
-	assert.Equal(t, "ag:alpha:cs:v9:id:lock", lockKey("alpha", "id"))
+	assert.Equal(t, "ag:alpha:cs:v10:id", sessionKey("alpha", "id"))
+	assert.Equal(t, "ag:alpha:cs:v10:id:lock", lockKey("alpha", "id"))
 }
 
 // The session that holds a cart is named in a key family of its own:
@@ -114,11 +114,8 @@ func TestAnIDNoSessionCanHaveTakesNoLock(t *testing.T) {
 	}
 }
 
-// A completion's idempotency key ends a Redis key. One outside the bound
-// is refused before any key is built from it: the store has no Redis
-// client here, so a claim attempt would panic.
-func TestAnIdempotencyKeyOutsideTheBoundWritesNothing(t *testing.T) {
-	const id = "6f1c2a52-3d8e-4c55-9a0f-0c6a2b9e1d11"
+// A UCP idempotency key ends a Redis key, so its form is bounded.
+func TestAnIdempotencyKeyIsVisibleASCIIWithinTheBound(t *testing.T) {
 	for _, key := range []string{
 		"6f1c2a52-3d8e-4c55-9a0f-0c6a2b9e1d11",
 		"Zk3pQ9wL2mX7vB4nR8tY1c",
@@ -128,7 +125,6 @@ func TestAnIdempotencyKeyOutsideTheBoundWritesNothing(t *testing.T) {
 		assert.True(t, ValidIdempotencyKey(key), key)
 	}
 
-	st := NewStore(nil, time.Second, room.New(nil, testRoom, nil))
 	for _, key := range []string{
 		"",
 		strings.Repeat("k", MaxIdempotencyKeyLen+1),
@@ -140,8 +136,6 @@ func TestAnIdempotencyKeyOutsideTheBoundWritesNothing(t *testing.T) {
 		"κλειδί",
 	} {
 		assert.False(t, ValidIdempotencyKey(key), key)
-		_, err := st.ClaimCompletion(t.Context(), "alpha", id, key)
-		assert.ErrorIs(t, err, ErrInvalidIdempotencyKey, key)
 	}
 }
 

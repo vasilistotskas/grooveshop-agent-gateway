@@ -53,11 +53,11 @@ Loads when working on a checkout session on either surface, its completion, its 
 - **A completion finishes without its caller.** `checkout.Flow.Complete`
   runs on the caller's context only until the order is about to be
   created. From the in-progress save on it is detached
-  (`context.WithoutCancel`) and bounded by three of the Django
-  client's timeouts (`completionSteps`), because Django has the order
-  whether or not the caller's context is still live. That context ends
-  when the platform disconnects (an ACP request's always; an MCP
-  tool's only for a client on protocol 2026-07-28 or later,
+  (`context.WithoutCancel`) and bounded by three of the Django client's
+  timeouts (`completionSteps`), because Django has the order whether or
+  not the caller's context is still live. That context ends when the
+  platform disconnects (an ACP request's always; an MCP tool's only for
+  a client on protocol 2026-07-28 or later,
   `PropagateRequestCancellation`), and on every surface and protocol
   when the server cuts its requests at the end of the shutdown drain
   (`serve.go`; an MCP tool's through `mcptool.Add`): the same three
@@ -65,27 +65,24 @@ Loads when working on a checkout session on either surface, its completion, its 
   whose context has ended before the detach places no order; after a
   placed order it is answered "order placed, read it again" without the
   upstream read, with an info log line. The process does not exit under
-  one: the shutdown's final window holds `checkout.CompletionTail`,
-  the budget and the key settle and lock release after it
-  (`completionTail`, `cmd/gateway`). `Flow.Complete` alone stores
-  the session and the order link from the in-progress save on, and
-  returns a `checkout.Placement`: `OrderMayExist` (the zero value)
-  spends UCP's completion claim, `NothingPlaced` releases it; ACP's key
-  follows its answer (`keptAgainstKey`, `.claude/rules/acp.md`). A
-  completion refused before the in-progress save stores nothing. So
-  the ACP handler and the UCP tool store what the call itself
-  submitted before they call it, so that a refused call keeps the
-  buyer's latest choice, and only for a session that is still open
-  (`Session.Open`): ACP's buyer, and on UCP the payment method a
-  complete names first, for a checkout that holds none, when it
-  leaves the total as the checkout showed it. A UCP complete is a
-  command: one that would change the method the checkout holds, or
-  add a fee, is answered `incomplete` before any claim, and stores
-  nothing (`.claude/rules/ucp.md`). After the flow they
-  only map the error and settle their own key (UCP's completion claim
-  by the placement, ACP's record by the answer once it is rendered),
-  on a context the caller cannot cancel, bounded by the Django
-  client's timeout; neither saves the session again.
+  one: the shutdown's final window holds `checkout.CompletionTail`, the
+  budget and the key settle and lock release after it (`completionTail`,
+  `cmd/gateway`). `Flow.Complete` alone stores the session and the order
+  link from the in-progress save on, and returns a `checkout.Placement`:
+  `OrderMayExist` (the zero value) or `NothingPlaced`. The idempotency
+  key follows the answer, on both surfaces (below). A completion refused
+  before the in-progress save stores nothing. So the ACP handler and the
+  UCP tool store what the call itself submitted before they call it, so
+  that a refused call keeps the buyer's latest choice, and only for a
+  session that is still open (`Session.Open`): ACP's buyer, and on UCP
+  the payment method a complete names first, for a checkout that holds
+  none, when it leaves the total as the checkout showed it. A UCP
+  complete is a command: one that would change the method the checkout
+  holds, or add a fee, is refused, `incomplete`, and stores nothing
+  (`.claude/rules/ucp.md`). After the flow they only map the error and
+  settle their key by the answer once it is rendered, on a context the
+  caller cannot cancel, bounded by the Django client's timeout; neither
+  saves the session again.
 - **One completion places a session's order, and no guard that expires
   decides which** (#84). Every guard on a checkout expires while its
   holder may still be working, because Django can take longer than any
@@ -162,6 +159,41 @@ Loads when working on a checkout session on either surface, its completion, its 
     that lost its claim answers by what it did (the order it placed,
     the session it saved): the session, not the key, tells the next
     holder.
+  - **An idempotency key keeps every final answer, a refusal included,
+    and is freed by one that asks for the same call again**
+    (`internal/checkout/idempotency.go`: `TakeKey`, `HeldKey.Keep`,
+    `HeldKey.Free`). One record and one rule for both surfaces, each
+    with one mapping of its own answers (`acp.keptAgainstKey`,
+    `mcpsrv.nextAfter`). `docs/idempotency.md` is the table of cases,
+    each held by a test: change it first, then the code. A key is
+    taken before the session is read or locked, and is scoped to the
+    caller (surface, signing platform), the operation and, unless a
+    platform signed, the session.
+  - **What the keys keep for a caller has a limit.** An answer that
+    placed no order is counted in the caller's room among the answers
+    (`HeldKey.Keep`, `room.Answers`): a pool of its own, because answers
+    are kept a day and an open checkout half an hour, so in one pool they
+    would hold up new checkouts. One checkout's keys keep `mostKept`
+    answers to calls that changed nothing (`HeldKey.KeepUnchanged`). Past
+    either (`checkout.ErrNotKept`) a refused complete is `throttled`, its
+    key freed and nothing shown (`errNotKept`). It names no wait: an order
+    needs no room, and a checkout ends long before the answers do. Every
+    other answer, a cancel's included, is given and its key freed. A text of the
+    request with no length of its own is quoted in an answer with
+    `mcpsrv.quoted`. A kept answer is never
+    dropped to make room: its call would run again. An answer that placed
+    an order takes no room and waits for none, and neither does ACP's.
+  - **A call that could still run never shows an open checkout it was
+    refused an order for.** Showing one stores its total, and the next
+    order is placed at it: a platform that lost the answer and sent the
+    same call again would order at a total nobody saw. So a refused UCP
+    complete renders the checkout, keeps that answer against its key, and
+    only then stores what it shows (`refusedToPlace`): one write to the
+    key, and a failure anywhere before leaves the total last shown. When
+    Redis does not confirm the key's write, or another call has the key
+    by then, nothing is shown or stored: `unavailable`, and the same call
+    again is told (`errRefusalUnsettled`). One whose key is freed shows
+    no checkout.
   - go-redis sends a command again when its reply was lost, so each
     script reports its own earlier run as done: a claim finds its own
     token, a save its own revision, a settle the value it wrote.
@@ -181,10 +213,9 @@ Loads when working on a checkout session on either surface, its completion, its 
     finds it; afterwards its id is only "no session" (above). A
     session only marked in progress keeps an open one's half hour, and so
     does one canceled without an order, counted from the cancel: UCP leaves
-    it to the business how long a canceled checkout is read, so a
-    `cancel_checkout` sent again is answered with the canceled checkout for
-    that half hour and as a missing one after it (a cancel's key keeps no
-    answer of its own, where the spec asks for 24 hours). The
+    it to the business how long a canceled checkout is read. The same
+    cancel sent again is answered by its key for 24 hours, whether or not
+    the checkout is still held. The
     in-progress mark is written before Django is asked, and the save after the
     answer can fail: a session Django refused the order of must not
     read "an order may exist" for a day because Redis failed twice
@@ -204,32 +235,30 @@ Loads when working on a checkout session on either surface, its completion, its 
     is. A session being placed is "in flight" only until
     `Flow.CompletionDeadline`, which for one stored unconfirmed is the
     save that said so.
-  - **Past that deadline a complete resumes it** (#83;
-    `Flow.Resumable`, `Flow.Resume`, called by both surfaces before
-    they answer a session that is not open). Django keeps one order per
-    agent checkout: every order call names the session
-    (`django.OrderCreate.AgentCheckout`, believed beside the internal
-    secret only), and a repeat is answered 201 with the order the
-    checkout placed, before its view judges anything else. So Resume
-    judges and reads nothing again either (the order may exist, its
-    cart gone with it, its pay way switched off since): it runs the
-    completion from the in-progress save on, as Complete does, and the
-    order Django answers says how it is paid (`isOnlinePayment`, for
-    Complete too). That save is the fence again, so of the calls that
-    loaded one resumable session one sends the order. Its outcome is
-    stored as a completion's: placed, ready again for a refusal,
-    unconfirmed again for an order still unanswered. An online order
-    answered to a repeated send may be one placed earlier, so it is
-    followed as it stands (`Flow.follow`: paid completes the checkout,
-    canceled cancels it, and a link is minted only where
-    `ResumePayment` would mint one), never handed a link blindly. UCP
-    takes no completion claim for it, and ACP's key does not keep its
-    502. The UCP complete that left the outcome unknown spent its key,
-    which reads the checkout back once a Resume is refused: its hint
-    says to complete with a new key. A reader whose clock runs ahead
-    can resume while the completion still runs; the order is then sent
-    twice and Django answers both with the one order, and the two
-    saves are ordered by the compare-and-set.
+  - **Past that deadline a complete resumes it** (#83; `Flow.Resumable`,
+    `Flow.Resume`, called by both surfaces before they answer a session
+    that is not open). Django keeps one order per agent checkout: every
+    order call names the session (`django.OrderCreate.AgentCheckout`,
+    believed beside the internal secret only), and a repeat is answered
+    201 with the order the checkout placed, before its view judges
+    anything else. So Resume judges and reads nothing again either (the
+    order may exist, its cart gone with it, its pay way switched off
+    since): it runs the completion from the in-progress save on, as
+    Complete does, and the order Django answers says how it is paid
+    (`isOnlinePayment`, for Complete too). That save is the fence again,
+    so of the calls that loaded one resumable session one sends the
+    order. Its outcome is stored as a completion's: placed, ready again
+    for a refusal, unconfirmed again for an order still unanswered. An
+    online order answered to a repeated send may be one placed earlier,
+    so it is followed as it stands (`Flow.follow`: paid completes the
+    checkout, canceled cancels it, and a link is minted only where
+    `ResumePayment` would mint one), never handed a link blindly. The
+    answer "unknown" frees the key that got it, on both surfaces: the
+    same call sent again resumes the completion, as UCP requires of a
+    retry ("MUST NOT use a new idempotency key for that retry"). A
+    reader whose clock runs ahead can resume while the completion still
+    runs; the order is then sent twice and Django answers both with the
+    one order, and the two saves are ordered by the compare-and-set.
   - **Within one completion the order is sent again while Django
     leaves the outcome unknown** (not `refused`): `Flow.createOrder`,
     up to `OrderRetry.Attempts` sends, `OrderRetry.Delay` apart
@@ -269,18 +298,18 @@ Loads when working on a checkout session on either surface, its completion, its 
     turns one into a response, so a way out added later is a `return`
     of one too.
     - `fromSnapshot` (UCP also `refusedBy`) is an answer made from the
-      loaded session or from what Django said on its behalf: a
-      refusal, a render, UCP's replayed key, ACP's retry of a change
-      the session already holds. `finish` reads the stored
-      session and gives it only while the revision is the loaded one.
-      A refused update (and UCP's refused cancel) is answered with that stored
-      session and why, never with the snapshot, on which the request may
-      have been applied (`.claude/rules/ucp.md`, `.claude/rules/acp.md`).
-      Otherwise the request is answered by what is stored, through the
-      function that answers that state everywhere else
-      (`completeClosed`, `refuseChange`; `closedTo`, `cancelClosed`);
-      "changed by another request" for a session still open; the
-      missing-session answer; or unavailable when it cannot be read.
+      loaded session or from what Django said on its behalf: a refusal,
+      a render, a retry of a change the session already holds. `finish`
+      reads the stored session and gives it only while the revision is
+      the loaded one. A refused update (and UCP's refused complete and
+      cancel) is answered with that stored session and why, never with
+      the snapshot, on which the request may have been applied
+      (`.claude/rules/ucp.md`, `.claude/rules/acp.md`). Otherwise the
+      request is answered by what is stored, through the function that
+      answers that state everywhere else (`completeClosed`,
+      `refuseChange`; `closedTo`, `cancelClosed`); "changed by another
+      request" for a session still open; the missing-session answer; or
+      unavailable when it cannot be read.
     - `afterSave` is the answer of a request whose own save was just
       accepted, which proves its snapshot was the stored session: an
       update or cancel that stored, a completion past the in-progress
@@ -325,7 +354,7 @@ Loads when working on a checkout session on either surface, its completion, its 
       warn and answered 204, and the session is left as it is: a
       session is never completed without its order. The record
       `Flow.place` writes beside the session (`Store.IndexOrder`:
-      `ag:{schema}:cs:v9:{id}:order`, the order's uuid) is for calls on
+      `ag:{schema}:cs:v10:{id}:order`, the order's uuid) is for calls on
       the session, not events: it can be lost (a flush or a
       restore);
     - the event's order status and payment status set the status
@@ -397,20 +426,22 @@ Loads when working on a checkout session on either surface, its completion, its 
     store does not ship that way or the cart outgrew
     (`shipping_unavailable`, `shipping_region_unavailable`,
     `shipping_weight_exceeded`, `shipping_parcel_too_large`), or a pay
-    way not offered for the delivery or gone (`pay_way_unavailable`, `pay_way_not_found`), is
-    left out and the rest quoted again (`Pricing.DeliveryRefused`,
-    `PayWayRefused`). An attached coupon the order would be refused for
-    (`Quote.BlockingCoupon`) is named too (`Pricing.CouponRefused`:
-    remove it); the quote already leaves its discount out. Any other
-    refusal of the checkout's data (an email
-    the store does not take) leaves only the cart to price
-    (`Pricing.InputRefused`), and an empty cart prices nothing. A home
-    address names its region in the quote, before its carrier is chosen
-    and after one was refused (`QuoteRequest`; only a region the store
-    refuses as data is left out), so the options and their prices are
-    those of the region's shipping zone. With no carrier delivering to it
-    (`Pricing.RegionUnreached`) the refusal is named at the region, not at
-    the option, chosen or not yet. An open
+    way not offered for the delivery or gone (`pay_way_unavailable`,
+    `pay_way_not_found`), is left out and the rest quoted again
+    (`Pricing.DeliveryRefused`, `PayWayRefused`). An attached coupon the
+    order would be refused for (`Quote.BlockingCoupon`) is named too
+    (`Pricing.CouponRefused`: remove it); the quote already leaves its
+    discount out. Any other refusal of the checkout's data (an email the
+    store does not take) leaves only the cart to price
+    (`Pricing.InputRefused`), and an empty cart prices nothing
+    (`Pricing.CartEmpty`: the open checkout is not ready, `missing` at
+    `$.line_items` on both surfaces, and a complete is refused before
+    its order). A home address names its region in the quote, before its
+    carrier is chosen and after one was refused (`QuoteRequest`; only a
+    region the store refuses as data is left out), so the options and
+    their prices are those of the region's shipping zone. With no
+    carrier delivering to it (`Pricing.RegionUnreached`) the refusal is
+    named at the region, not at the option, chosen or not yet. An open
     checkout is then rendered not ready, with an error naming what to
     correct (UCP `incomplete`, ACP `not_ready_for_payment`).
   - **A quote that cannot be read is an error**, never a total without
@@ -456,21 +487,20 @@ Loads when working on a checkout session on either surface, its completion, its 
     (`django.ErrCartChanged`), then only at exactly that amount due, and
     answers another with 409 `total_changed` (`django.ErrTotalChanged`).
     Either way nothing was created, the checkout is stored ready again,
-    and the answer shows no total (UCP the error response, its claim
-    released; ACP 400 with the code, kept against its key): the next
-    read shows, and stores, the total and cart now. So no order is ever
-    placed at a total or from a cart its checkout did not show, a
-    same-key retry included. That covers the cart writes of an update
-    that outlived its lock under a running completion (#142): they
-    change the cart after the render whose digest the completion sends.
-    The digest holds no pay way, so a UCP complete that names a
+    and the key keeps the refusal: UCP's shows, and stores, the total
+    and cart now; ACP's 400 shows none, and the next read does. So no
+    order is ever placed at a total or from a cart its checkout did not
+    show, a same-key retry included. That covers the cart writes of an
+    update that outlived its lock under a running completion (#142):
+    they change the cart after the render whose digest the completion
+    sends. The digest holds no pay way, so a UCP complete that names a
     checkout's first payment method is placed from the cart it showed
     too.
   - **The order accepts the legal texts the checkout linked first**
-    (django-api #1140). A render of an open checkout without an
-    order (`checkout.Present`, which both surfaces render through)
-    whose session holds no versions an order can accept
-    (`Shown.accepted`) reads the store's terms and privacy pages
+    (django-api #1140). A render of an open checkout without an order
+    (`checkout.Present`, which both surfaces render through) whose
+    session holds no versions an order can accept (`Shown.accepted`)
+    reads the store's terms and privacy pages
     (`django.CheckoutConsentSlugs`) in the checkout's language, the
     store's default that the links and the order use, and records each
     page's `contentHashes` entry for it in `Shown.Legal`, read when the
@@ -478,32 +508,33 @@ Loads when working on a checkout session on either surface, its completion, its 
     no read moves what the order accepts, so one the buyer may never
     have been shown (an agent's background read) cannot make the order
     accept a text edited since the buyer was. The edit is Django's to
-    refuse, below. A page Django does not have (404), or has
-    no text of in that language, is recorded without a version, which
-    no order accepts, so the next render reads it again; one
-    that cannot be read, or is served without `contentHashes`, fails the
-    render (unavailable). `Flow.admit` refuses a checkout whose stored
-    render recorded no versions (`ErrTermsNotShown`, which is
-    `ErrNotReady`: read it, then complete), and one recorded without a
-    version (`django.ErrLegalDocumentUnavailable`: the store can take no
-    order, which no retry corrects). `Flow.place` sends the recorded
-    versions as `legalDocuments`, always a list. Django answers versions
-    no longer in force with 409 `legal_document_changed`
-    (`django.ErrLegalDocumentChanged`) and a text gone from the
-    language with 409 `legal_document_unavailable`
-    (`django.ErrLegalDocumentUnavailable`), nothing created. The checkout
-    is stored ready again without its recorded versions, so no complete
-    sends them again: one before a read is `ErrTermsNotShown`, and the
-    next read presents, and stores, the texts in force. UCP answers the
-    error response with Django's code (`legalChangedErr`, the claim
-    released; `legalUnavailableErr`, do not complete again), ACP 400
-    `invalid_request` with the code (`completeError`). The pages are read
-    concurrently (`django.Client.ContentPages`), each recorded in its
-    slug's place. What a link leads to is the storefront's cached page:
-    for the short window after an edit before Django's purge of the
-    storefront cache lands (the `page_config` cache surface), a buyer can
-    read the old text while the render records, and the order accepts,
-    the new one. The gateway cannot close that window.
+    refuse, below. A page Django does not have (404), or has no text of
+    in that language, is recorded without a version, which no order
+    accepts, so the next render reads it again; one that cannot be read,
+    or is served without `contentHashes`, fails the render
+    (unavailable). `Flow.admit` refuses a checkout whose stored render
+    recorded no versions (`ErrTermsNotShown`, which is `ErrNotReady`:
+    read it, then complete), and one recorded without a version
+    (`django.ErrLegalDocumentUnavailable`: the store can take no order,
+    which no retry corrects). `Flow.place` sends the recorded versions
+    as `legalDocuments`, always a list. Django answers versions no
+    longer in force with 409 `legal_document_changed`
+    (`django.ErrLegalDocumentChanged`) and a text gone from the language
+    with 409 `legal_document_unavailable`
+    (`django.ErrLegalDocumentUnavailable`), nothing created. The
+    checkout is stored ready again without its recorded versions, so no
+    complete sends them again: one before a render is
+    `ErrTermsNotShown`, and the next render presents, and stores, the
+    texts in force. UCP's refusal is that render, with Django's code
+    first (`legalChangedErr`; `legalUnavailableErr`, do not complete
+    again), ACP 400 `invalid_request` with the code (`completeError`).
+    The pages are read concurrently (`django.Client.ContentPages`), each
+    recorded in its slug's place. What a link leads to is the
+    storefront's cached page: for the short window after an edit before
+    Django's purge of the storefront cache lands (the `page_config`
+    cache surface), a buyer can read the old text while the render
+    records, and the order accepts, the new one. The gateway cannot
+    close that window.
   - **A destination Django refuses is the platform's to correct.** A
     home delivery's order carries its one street line
     (`Fulfillment.Street`, the house number after the street) and its
@@ -634,26 +665,25 @@ Loads when working on a checkout session on either surface, its completion, its 
   - Redis can lose the record while the session lives (a flush or a
     restore). Every load of a session touches its cart's record
     (`Store.Load`, `Store.LoadAnyProtocol`), and a session's next save
-    writes a lost record again. A session nobody reads or saves, such as one
-    left awaiting its payment, can still lose it, and the cart can
+    writes a lost record again. A session nobody reads or saves, such as
+    one left awaiting its payment, can still lose it, and the cart can
     then get a second checkout: the gateway cannot close that alone.
-    What holds whatever Redis lost is Django, which refuses an
-    agent's order from a cart whose earlier order still awaits its
-    online payment (django-api #693). Its `code` is named once,
+    What holds whatever Redis lost is Django, which refuses an agent's
+    order from a cart whose earlier order still awaits its online
+    payment (django-api #693). Its `code` is named once,
     `django.CodeCartHasUnpaidOrder`, and `CreateOrder` reports it as
-    `django.ErrCartHasUnpaidOrder` (still Django's `*APIError`, so
-    a refusal: nothing placed, the session left `ready_for_complete`;
-    UCP's completion claim is released, ACP's key keeps the refusal
-    like any other). Both surfaces branch on that sentinel. UCP
-    answers Django's code and sentence with its own hint
+    `django.ErrCartHasUnpaidOrder` (still Django's `*APIError`, so a
+    refusal: nothing placed, the session left `ready_for_complete`; the
+    key keeps the refusal like any other). Both surfaces branch on that
+    sentinel. UCP answers Django's code and sentence with its own hint
     (`cartOrderUnpaidErr`): this checkout placed no order, start no
     other checkout, and once the store cancels that order unpaid this
     checkout can be completed (once the buyer pays it, Django empties
-    the cart and the next complete is refused `cart_empty`); the
-    counter reads it as `refused`. ACP answers 400 `invalid_request`, code
-    `cart_has_unpaid_order`, with the gateway's own message of the
-    same meaning (`completeError`). Neither names an order: Django
-    names none.
+    the cart and the next complete is refused `cart_empty`); the counter
+    reads it as `refused`. ACP answers 400 `invalid_request`, code
+    `cart_has_unpaid_order`, with the gateway's own message of the same
+    meaning (`completeError`). Neither names an order: Django names
+    none.
   - **A cart Django no longer serves is gone, not a render to retry,
     and not "nothing happened".** Django removes a guest cart that an
     order emptied or a sign-in merged, so the shopper may have checked
@@ -675,22 +705,24 @@ Loads when working on a checkout session on either surface, its completion, its 
 
 ## Session key version
 
-A checkout session is `ag:{schema}:cs:v9:{id}`, its lock that plus
+A checkout session is `ag:{schema}:cs:v10:{id}`, its lock that plus
 `:lock`, the order it placed that plus `:order`. The version is of how
-sessions are written, not only of their shape: bump it whenever an older pod writing the key its own way could
-undo what a newer one relies on (v1 pods wrote sessions unconditionally;
-v2 pods saved one without keeping its cart's record alive; v3 pods
-know nothing of the platform that signed a session's creation, and
-their save drops it; v4 pods know nothing of the expiry a session
-published, and their save drops it; v5 pods know nothing of the total
-a session showed, which its order is placed at; v6 pods send an order
-without its checkout's id, so a resume of their session would order
-again; v7 pods know nothing of the cart digest a session showed, a
-delivery's address line 2 or a pickup point without an address, and
-their save drops them; v8 pods know nothing of the legal-text versions
-a session linked, and their save drops them, nor send them with its
-order),
-so the two never share a session; a session under an older key is not
-found. `TestSessionKeyIsVersioned` pins it. The session that holds a
-cart is named in `ag:{schema}:checkoutcart:{cartId}` (`cartKey`), a
-family of its own: every key under `cs:` belongs to one session.
+sessions are written, not only of their shape: bump it whenever an older
+pod writing the key its own way could undo what a newer one relies on
+(v1 pods wrote sessions unconditionally; v2 pods saved one without
+keeping its cart's record alive; v3 pods know nothing of the platform
+that signed a session's creation, and their save drops it; v4 pods know
+nothing of the expiry a session published, and their save drops it; v5
+pods know nothing of the total a session showed, which its order is
+placed at; v6 pods send an order without its checkout's id, so a resume
+of their session would order again; v7 pods know nothing of the cart
+digest a session showed, a delivery's address line 2 or a pickup point
+without an address, and their save drops them; v8 pods know nothing of
+the legal-text versions a session linked, and their save drops them, nor
+send them with its order; v9 pods read no UCP key that keeps a refusal,
+so a complete refused by a newer pod, and shown the total now, would
+order at it when the same call reached them), so the two never share a
+session; a session under an older key is not found.
+`TestSessionKeyIsVersioned` pins it. The session that holds a cart is
+named in `ag:{schema}:checkoutcart:{cartId}` (`cartKey`), a family of
+its own: every key under `cs:` belongs to one session.

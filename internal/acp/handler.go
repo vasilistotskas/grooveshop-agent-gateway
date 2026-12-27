@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +23,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/mcptool"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/room"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/storefront"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
@@ -303,7 +302,7 @@ func readBody(
 	}
 	var hash string
 	if err == nil {
-		hash, err = fingerprint(raw)
+		hash, err = checkout.Fingerprint(raw)
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, Error{
@@ -317,72 +316,15 @@ func readBody(
 
 // --- Idempotency -----------------------------------------------------------
 
-// idemRecord is what a settled key answered: the response that was sent,
-// which every replay of the key answers byte for byte, whatever has
-// become of the session since (spec §6.3: "the original response with
+// keptAnswer is what a key keeps (checkout.HeldKey.Keep): the response that
+// was sent, which every replay of the key answers byte for byte, whatever
+// has become of the session since (spec §6.3: "the original response with
 // the same HTTP status code").
-type idemRecord struct {
-	BodyHash string `json:"bodyHash"`
-	Status   int    `json:"status"`
-	Body     string `json:"body"`
+type keptAnswer struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
 	// Allow is the header a 405 was sent with, which may be empty.
 	Allow *string `json:"allow,omitempty"`
-}
-
-const (
-	// idemRecordTTL is the spec's minimum retention of a settled key.
-	idemRecordTTL = 24 * time.Hour
-	// idemVersion versions how every operation's key is recorded: bump it
-	// when the record's shape or the body's fingerprint changes, so a
-	// record an older pod wrote is a miss, never misread.
-	idemVersion = "v3"
-)
-
-// The operations a key is scoped to.
-const (
-	opCreate   = "create"
-	opUpdate   = "update"
-	opComplete = "complete"
-	opCancel   = "cancel"
-)
-
-// idemScope scopes a key to one endpoint: "create.v3", or an operation
-// on one session ("complete.v3:<id>"). The spec scopes keys per endpoint,
-// and a key reused on another session is a new request, not a replay of
-// the first session's response.
-func idemScope(op, id string) string {
-	if id == "" {
-		return op + "." + idemVersion
-	}
-	return op + "." + idemVersion + ":" + id
-}
-
-func idemRedisKey(schema, scope, key string) string {
-	return "ag:" + schema + ":acp:idem:" + scope + ":" + key
-}
-
-// fingerprint identifies a body under the spec's request equivalence
-// (§6.2: "semantic JSON equality of the request body only"). Decoded into
-// plain values and encoded again, an object's members come out sorted
-// and every number as a double, so key order and "1.0" against "1" make
-// no difference, while null stays apart from an absent member and an
-// array keeps its order. RFC 8785, which the spec suggests, compares
-// numbers as doubles too. A body that is absent (nil) has a fingerprint
-// of its own.
-func fingerprint(raw []byte) (string, error) {
-	canonical := raw
-	if raw != nil {
-		var v any
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return "", err
-		}
-		var err error
-		if canonical, err = json.Marshal(v); err != nil {
-			return "", err
-		}
-	}
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // maxIdempotencyKeyLen is the spec's bound on an Idempotency-Key:
@@ -457,12 +399,8 @@ func (h *Handler) writeCompletionPending(
 // keyed is a POST whose Idempotency-Key this request holds. Its answer is
 // written to rec, and held there until the key is settled by it.
 type keyed struct {
-	claim *checkout.Claim
-	scope string
-	hash  string
-	// mark names this request in the session it changes
-	// (checkout.Session.AppliedBy): its endpoint, key and body.
-	mark string
+	held *checkout.HeldKey
+	call checkout.KeyedCall
 	rec  *heldResponse
 	// orderUnsettled: see keptAgainstKey.
 	orderUnsettled bool
@@ -473,13 +411,15 @@ func (k *keyed) outcome(a answer) {
 	k.orderUnsettled = a.orderUnsettled
 }
 
-// claimKey implements POST idempotency, before anything else the request
-// reads or writes: the first caller claims the key, a replay answers the
-// stored response, a concurrent attempt gets 409, and a different body
-// under the same key gets 422. It returns the key when this request holds
-// it, and otherwise has answered.
+// claimKey takes the request's key (checkout.Store.TakeKey) before anything
+// else the request reads or writes: the first caller holds the key, a
+// replay answers the stored response, a concurrent attempt gets 409, and a
+// different body under the same key gets 422. It returns the key when this
+// request holds it, and otherwise has answered. session is empty for a
+// create.
 func (h *Handler) claimKey(
-	w http.ResponseWriter, r *http.Request, schema, scope, hash string,
+	w http.ResponseWriter, r *http.Request, t *tenant.Tenant,
+	operation, session, hash string,
 ) (*keyed, bool) {
 	key := r.Header.Get("Idempotency-Key")
 	if key == "" {
@@ -493,48 +433,41 @@ func (h *Handler) claimKey(
 		writeError(w, http.StatusBadRequest, errKeyForm)
 		return nil, false
 	}
-	claim, settled, err := h.store.Claim(r.Context(),
-		idemRedisKey(schema, scope, key))
+	call := checkout.KeyedCall{
+		Schema: t.SchemaName, Caller: acpCaller, Operation: operation,
+		Session: session, Key: key, Fingerprint: hash,
+	}
+	taken, err := h.store.TakeKey(r.Context(), call)
+	var kept keptAnswer
+	if err == nil && taken.State == checkout.KeyAnswered {
+		err = json.Unmarshal(taken.Answer, &kept)
+	}
 	if err != nil {
 		writeUnavailable(w, msgRecordsUnavailable)
 		return nil, false
 	}
-	if claim != nil {
+	switch taken.State {
+	case checkout.KeyTaken:
 		w.Header().Set("Idempotency-Key", key)
 		return &keyed{
-			claim: claim, scope: scope, hash: hash,
-			mark: requestMark(scope, key, hash), rec: newHeldResponse(),
+			held: taken.Held, call: call, rec: newHeldResponse(),
 		}, true
-	}
-	// Held by another request, or settled with something that is not a
-	// record: in flight either way.
-	var rec idemRecord
-	if settled == "" || json.Unmarshal([]byte(settled), &rec) != nil ||
-		rec.Status == 0 {
-		writeInFlight(w, idemRetryAfter, msgKeyInFlight)
-		return nil, false
-	}
-	if rec.BodyHash != hash {
+	case checkout.KeyReused:
 		writeError(w, http.StatusUnprocessableEntity, Error{
 			Type: "invalid_request", Code: "idempotency_conflict",
 			Message: "This Idempotency-Key was used with a different body.",
 		})
-		return nil, false
+	case checkout.KeyAnswered:
+		w.Header().Set("Idempotency-Key", key)
+		if kept.Allow != nil {
+			w.Header().Set("Allow", *kept.Allow)
+		}
+		w.Header().Set("Idempotent-Replayed", "true")
+		writeBody(w, kept.Status, []byte(kept.Body))
+	case checkout.KeyBusy:
+		writeInFlight(w, idemRetryAfter, msgKeyInFlight)
 	}
-	w.Header().Set("Idempotency-Key", key)
-	if rec.Allow != nil {
-		w.Header().Set("Allow", *rec.Allow)
-	}
-	w.Header().Set("Idempotent-Replayed", "true")
-	writeBody(w, rec.Status, []byte(rec.Body))
 	return nil, false
-}
-
-// requestMark is what a session keeps of the keyed request that changed
-// it. The key is the platform's, so it is stored hashed.
-func requestMark(scope, key, hash string) string {
-	sum := sha256.Sum256([]byte(scope + "\n" + key + "\n" + hash))
-	return hex.EncodeToString(sum[:])
 }
 
 // keptAgainstKey reports whether a key keeps the answer its request was
@@ -577,11 +510,16 @@ func keptAgainstKey(orderUnsettled bool, status int) bool {
 }
 
 // settle stores the held answer against its key, or frees the key for an
-// answer that is not kept. It returns storeIdem's error.
+// answer that is not kept. It returns nil when the key holds the answer or
+// was to be freed. checkout.ErrClaimLapsed: the claim lapsed and another request took
+// the key, so nothing was written. Any other error: the answer may or may
+// not be stored.
 func (h *Handler) settle(r *http.Request, k *keyed) error {
 	status := k.rec.statusCode()
 	if !keptAgainstKey(k.orderUnsettled, status) {
-		h.releaseIdem(r, k.claim, k.scope)
+		if err := k.held.Free(r.Context()); err != nil {
+			h.logUnsettled(r, k, err)
+		}
 		return nil
 	}
 	// A refusal only. The two 5xx answers a completion keeps say not to
@@ -590,13 +528,15 @@ func (h *Handler) settle(r *http.Request, k *keyed) error {
 		status < http.StatusInternalServerError {
 		k.rec.noteKept()
 	}
-	rec := idemRecord{
-		BodyHash: k.hash, Status: status, Body: k.rec.body.String(),
-	}
+	answer := keptAnswer{Status: status, Body: k.rec.body.String()}
 	if allow, ok := k.rec.header["Allow"]; ok && len(allow) > 0 {
-		rec.Allow = &allow[0]
+		answer.Allow = &allow[0]
 	}
-	return h.storeIdem(r, k.claim, k.scope, rec)
+	err := k.held.Keep(r.Context(), answer, room.Account{})
+	if err != nil {
+		h.logUnsettled(r, k, err)
+	}
+	return err
 }
 
 // settleAndSend settles the key by the held answer, then sends it. A key
@@ -634,21 +574,14 @@ func (a *heldResponse) Write(p []byte) (int, error) {
 	return a.body.Write(p)
 }
 
-// msgRefusalKept ends the message of a refusal its key keeps. Its
-// message may name a condition that changes (stock, an unpaid order,
-// missing data), and the same request sent again with the same key is
-// answered this refusal whatever has changed since.
-const msgRefusalKept = " This Idempotency-Key keeps this answer for " +
-	"24 hours: send a new attempt with a new key."
-
-// noteKept adds msgRefusalKept to the Error the answer holds, before the
+// noteKept adds checkout.RefusalKept to the Error the answer holds, before the
 // key stores it, so the first answer and every replay say it.
 func (a *heldResponse) noteKept() {
 	var e Error
 	if json.Unmarshal(a.body.Bytes(), &e) != nil || e.Message == "" {
 		return
 	}
-	e.Message += msgRefusalKept
+	e.Message += checkout.RefusalKept
 	a.body.Reset()
 	raw, _ := text.JSON(e) // strings always encode
 	a.body.Write(raw)
@@ -666,65 +599,12 @@ func (a *heldResponse) send(w http.ResponseWriter) {
 	_, _ = w.Write(a.body.Bytes())
 }
 
-// settling is the context a claimed key is recorded or released on
-// (checkout.Store.Settling). It outlives the request's own (a platform
-// that hung up, a shutdown): a key left in flight answers the retry 409
-// until its claim lapses.
-func (h *Handler) settling(r *http.Request) (
-	context.Context, context.CancelFunc,
-) {
-	return h.store.Settling(r.Context())
-}
-
-// errClaimLapsed is logged for a key its request could not record: the
-// request ran past its claim, and another request holds the key or has
-// settled it.
-var errClaimLapsed = errors.New(
-	"the claim lapsed and another request has the key")
-
-// storeIdem records what a claimed key did, and returns nil when the key
-// holds that record. errClaimLapsed: the claim lapsed and another
-// request took the key, so nothing was written. Any other error: the
-// record may or may not be stored.
-func (h *Handler) storeIdem(
-	r *http.Request, claim *checkout.Claim, scope string, rec idemRecord,
-) error {
-	raw, err := text.JSON(rec)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := h.settling(r)
-	defer cancel()
-	recorded, err := claim.Settle(ctx, string(raw), idemRecordTTL)
-	if err == nil && !recorded {
-		err = errClaimLapsed
-	}
-	if err != nil {
-		h.logUnsettled(r, scope, "record", err)
-	}
-	return err
-}
-
-// releaseIdem frees a claimed key after a failed attempt.
-func (h *Handler) releaseIdem(
-	r *http.Request, claim *checkout.Claim, scope string,
-) {
-	ctx, cancel := h.settling(r)
-	defer cancel()
-	if err := claim.Release(ctx); err != nil {
-		h.logUnsettled(r, scope, "release", err)
-	}
-}
-
 // logUnsettled reports a key left as its claim wrote it, in flight until
 // the claim lapses, which answers the platform's retry 409 until then;
 // or a key that became another request's.
-func (h *Handler) logUnsettled(
-	r *http.Request, scope, action string, err error,
-) {
+func (h *Handler) logUnsettled(r *http.Request, k *keyed, err error) {
 	h.log.ErrorContext(r.Context(), "acp: idempotency key not settled",
-		slog.String("scope", scope), slog.String("action", action),
-		slog.String("error", err.Error()))
+		slog.Any("call", k.call), slog.String("error", err.Error()))
 }
 
 // saveFailed answers a session that could not be stored: one that
@@ -945,7 +825,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	k, ok := h.claimKey(w, r, t.SchemaName, idemScope(opCreate, ""), hash)
+	k, ok := h.claimKey(w, r, t, checkout.OperationCreate, "", hash)
 	if !ok {
 		return
 	}
@@ -954,7 +834,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil, s == nil:
 		k.rec.send(w)
-	case !errors.Is(err, errClaimLapsed):
+	case !errors.Is(err, checkout.ErrClaimLapsed):
 		// Whether the key holds this response is not known, so the
 		// session is not handed out: answered 201 without its record, a
 		// retry of the key would create a second one. It is not
@@ -1066,7 +946,7 @@ func (h *Handler) createSession(
 // gave to nobody, on a context the caller cannot end. Discarding one
 // that was not stored removes nothing.
 func (h *Handler) discard(r *http.Request, s *checkout.Session) {
-	ctx, cancel := h.settling(r)
+	ctx, cancel := h.store.Settling(r.Context())
 	defer cancel()
 	if err := h.store.Discard(ctx, s); err != nil {
 		h.log.ErrorContext(r.Context(),
@@ -1181,15 +1061,15 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	k, ok := h.claimKey(w, r, t.SchemaName, idemScope(opUpdate, id), hash)
+	k, ok := h.claimKey(w, r, t, checkout.OperationUpdate, id, hash)
 	if !ok {
 		return
 	}
 	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
 		defer lock.Release()
 		r := r.WithContext(lock.Held(r.Context()))
-		a := h.updateSession(r, t, s, req, k.mark)
-		h.finish(k.rec, r, t, s, a, k.mark,
+		a := h.updateSession(r, t, s, req, k.call.Mark())
+		h.finish(k.rec, r, t, s, a, k.call.Mark(),
 			func(w http.ResponseWriter, now *checkout.Session) bool {
 				return h.refuseChange(w, r, now, updateAllow, "change")
 			})
@@ -1289,7 +1169,7 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
 	// The key first, whatever the session is: a replay of a completion is
 	// answered what that completion was, and a complete without a key is
 	// refused on every session.
-	k, ok := h.claimKey(w, r, t.SchemaName, idemScope(opComplete, id), hash)
+	k, ok := h.claimKey(w, r, t, checkout.OperationComplete, id, hash)
 	if !ok {
 		return
 	}
@@ -1477,15 +1357,15 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	k, ok := h.claimKey(w, r, t.SchemaName, idemScope(opCancel, id), hash)
+	k, ok := h.claimKey(w, r, t, checkout.OperationCancel, id, hash)
 	if !ok {
 		return
 	}
 	if s, lock, ok := h.lockSession(k.rec, r, t, id); ok {
 		defer lock.Release()
 		r := r.WithContext(lock.Held(r.Context()))
-		a := h.cancelSession(r, t, s, k.mark)
-		h.finish(k.rec, r, t, s, a, k.mark,
+		a := h.cancelSession(r, t, s, k.call.Mark())
+		h.finish(k.rec, r, t, s, a, k.call.Mark(),
 			func(w http.ResponseWriter, now *checkout.Session) bool {
 				return h.refuseChange(w, r, now, "", "be canceled")
 			})
@@ -1694,14 +1574,17 @@ func (h *Handler) completeError(
 	case errors.Is(err, checkout.ErrSessionNotSaved):
 		writePlacedUnsaved(w, s.OrderUUID)
 	// ErrCartHeld is a create's, and is answered as create answers it:
-	// a cart made for a session is never another checkout's.
+	// a cart made for a session is never another checkout's. ErrNotKept is
+	// a key's whose answers take room, which the store's own platform's
+	// do not.
 	case errors.Is(err, checkout.ErrUnavailable),
-		errors.Is(err, checkout.ErrCartHeld):
+		errors.Is(err, checkout.ErrCartHeld),
+		errors.Is(err, checkout.ErrNotKept):
 		writeUnavailable(w, msgRecordsUnavailable)
-	// ErrInvalidIdempotencyKey is UCP's completion claim's, and is
-	// answered as claimKey answers a header out of its bound.
-	case errors.Is(err, checkout.ErrInvalidIdempotencyKey):
-		writeError(w, http.StatusBadRequest, errKeyForm)
+	// ErrClaimLapsed is a key's, and is answered as claimKey answers one
+	// another request holds.
+	case errors.Is(err, checkout.ErrClaimLapsed):
+		writeInFlight(w, idemRetryAfter, msgKeyInFlight)
 	case errors.Is(err, checkout.ErrPayWayUnavailable),
 		errors.Is(err, checkout.ErrPaymentMethodUnsupported):
 		writeError(w, http.StatusBadRequest, Error{

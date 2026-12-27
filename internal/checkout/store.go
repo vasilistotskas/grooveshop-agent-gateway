@@ -40,11 +40,6 @@ var (
 		"checkout: a completion of this checkout is in progress or " +
 			"unconfirmed; check its status shortly instead of starting " +
 			"another")
-	// ErrInvalidIdempotencyKey marks an idempotency key outside
-	// ValidIdempotencyKey. Nothing was written.
-	ErrInvalidIdempotencyKey = fmt.Errorf(
-		"checkout: an idempotency key is 1 to %d visible ASCII "+
-			"characters, such as a UUID", MaxIdempotencyKeyLen)
 )
 
 const (
@@ -65,7 +60,7 @@ const (
 	// (its quote, its pay way), reads the pay ways and
 	// reserves the stock, and then the completion's own budget runs. A
 	// UCP complete that names a checkout's first method prices it once
-	// more first (firstMethodFee), and a slow Django can outlast the lock
+	// more first (firstMethodTaken), and a slow Django can outlast the lock
 	// there too.
 	// Django cuts each call at one timeout, so a request that holds the
 	// lock longer has had a call retried (a GET, after a 5xx or a
@@ -78,11 +73,6 @@ const (
 	// for a checkout it admits: one quote (a refused choice quotes again,
 	// and is refused), the pay way.
 	admitPricingSteps = 2
-
-	// claimDone is the value of a completion key whose order was placed,
-	// kept for the session's terminal lifetime so a retried key renders
-	// the final state instead of placing a second order.
-	claimDone = "done"
 )
 
 // Store persists sessions in Redis. Checkout fails closed without Redis:
@@ -141,8 +131,12 @@ func NewStore(
 //     it linked with its total, and its order accepts only those (a v8
 //     pod knows nothing of them, and its save drops them, so the session
 //     would place no order until it is read again).
+//   - v10: a refused UCP complete shows its checkout, with the total now,
+//     once its key keeps the refusal (KeyedCall). A v9 pod reads no such
+//     record: the same call sent to it, by a platform that lost the
+//     answer, would order at a total nobody saw.
 func sessionKey(schema, id string) string {
-	return "ag:" + schema + ":cs:v9:" + id
+	return "ag:" + schema + ":cs:v10:" + id
 }
 
 func lockKey(schema, id string) string {
@@ -188,10 +182,6 @@ func ValidIdempotencyKey(key string) bool {
 		}
 	}
 	return true
-}
-
-func idemKey(schema, id, key string) string {
-	return "ag:" + schema + ":idem:" + id + ":" + key
 }
 
 func orderLinkKey(schema, orderUUID string) string {
@@ -772,35 +762,6 @@ func (st *Store) StoreShown(
 	}
 	s.Shown = read.Shown
 	return st.Save(ctx, s)
-}
-
-// ClaimCompletion makes complete idempotent: the first caller for a key
-// gets its claim and places the order; a caller whose key has placed an
-// order gets no claim and renders the session's current state; a caller
-// whose key another attempt still holds gets ErrCompletionInProgress. A
-// key outside ValidIdempotencyKey is ErrInvalidIdempotencyKey, and
-// nothing is written for it.
-func (st *Store) ClaimCompletion(
-	ctx context.Context, schema, id, idempotencyKey string,
-) (*Claim, error) {
-	if !ValidIdempotencyKey(idempotencyKey) {
-		return nil, ErrInvalidIdempotencyKey
-	}
-	claim, settled, err := st.Claim(ctx,
-		idemKey(schema, id, idempotencyKey))
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("checkout: idempotency: %w", err)
-	case claim == nil && settled != claimDone:
-		return nil, ErrCompletionInProgress
-	}
-	return claim, nil
-}
-
-// MarkCompleted spends a completion claim after its order was placed,
-// and reports whether the key is spent.
-func (st *Store) MarkCompleted(ctx context.Context, c *Claim) (bool, error) {
-	return c.Settle(ctx, claimDone, terminalTTL)
 }
 
 // OrderLink ties an order placed through a checkout to what outlives

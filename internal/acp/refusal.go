@@ -213,6 +213,6 @@ func refusedBy(err error) answer {
 	}
 	// The answer is a 200, which its key keeps: noteKept speaks for the
 	// 4xx.
-	messages[len(messages)-1].Content += msgRefusalKept
+	messages[len(messages)-1].Content += checkout.RefusalKept
 	return answer{refused: messages}
 }

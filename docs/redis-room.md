@@ -14,19 +14,21 @@ Django's schema gives most lengths. It gives none for an order's email (255) and
 
 ## Checkouts and conversations have a limit
 
-The gateway's Redis drops nothing to make room (`noeviction`). So a checkout, and a conversation of the chat, is counted from the write that stores it to the end of its life, by its bytes and 384 more for its keys. There are three pools, each with `REDIS_ROOM_BYTES` of its own that the others cannot take:
+The gateway's Redis drops nothing to make room (`noeviction`). So a checkout, an answer an idempotency key keeps for a caller, and a conversation of the chat are counted from the write that stores it to the end of its life, by its bytes and 384 more for its keys. There are four pools, each with `REDIS_ROOM_BYTES` of its own that the others cannot take:
 
 | Pool | What it holds |
 |---|---|
 | `guests` | The checkouts of callers without a sign-in |
 | `customers` | The checkouts of customers whose sign-in was verified. A platform's signature makes no caller a customer: any platform can sign |
 | `chat` | The chat's conversations, by the visitor who started each |
+| `answers` | The answers UCP's idempotency keys keep that placed no order, by the caller. They are kept 24 hours and an open checkout half an hour, so in one pool a day's answers would hold up new checkouts |
 
 One caller, and one store, may hold only a part of a pool (`internal/room`), so neither takes it from the others.
 
 - **A checkout.** A new one, or an update that makes one longer, has its room reserved before anything is done for it, the cart it would make or write and the checkout it would replace included (`checkout.Store.Reserve`). Without room the answer is `throttled` with `retryAfterSeconds`, and nothing was written; with it, no later step is refused for room. What is stored already goes on: a read, a cancel and a complete never wait for room, and a checkout that placed its order is counted no more. A checkout of the store's own platform (ACP, which carries the store's token) is not counted.
+- **An answer a key keeps** ([idempotency.md](idempotency.md)) for 24 hours is counted when it placed no order: a refused complete, a cancel, a read-back. It is stored only while there is room, and one checkout's keys keep at most 20 to calls that changed nothing. A complete refused past either is `throttled` without a wait, and its key is free: a complete that places its order needs no room, so the platform reads the checkout, settles what it says and completes at once. A cancel there is no room to keep the answer of is done all the same, and its key is free. The answer to a complete that placed its order waits for no room and takes none.
 - **A chat turn** reserves room for the shopper's message in the conversation, before it spends a turn or calls the model, and is refused as every limit of the chat is: 429 `rate_limited` with `Retry-After`. The answer it leads to is stored however long it is.
-- **A reservation** (`room.Ledger.Reserve`) is the one place a value is judged. It counts at once what the value will grow by, so calls at the same moment never share the same room, and is given back when the value is stored or the call fails; one whose pod died ends by itself. The write itself is counted and never refused.
+- **A reservation** (`room.Ledger.Reserve`) judges what is stored only after other work: a checkout, a chat turn. It counts at once what the value will grow by, so calls at the same moment never share the same room, and is given back when the value is stored or the call fails; one whose pod died ends by itself. The write itself is counted and never refused. A kept answer comes after its call's work, so the script that stores it judges it (`checkout.HeldKey.Keep`).
 - **The ledger** is kept by the script that writes the value, in the same step (`room.Lua`), so every pod counts in one place, by Redis's clock. It is a hash of five-minute slots to the bytes that end in them. A value carries its account, so whoever writes it next takes it off the right one.
 - **`gateway_room_refusals_total{pool}`** counts the refusals. Django's own throttle of a tool has the same `throttled` outcome in `gateway_tool_calls_total`, and the call limiter counts on `gateway_rate_limited_total`.
 
@@ -34,4 +36,4 @@ A new kind of value a caller can cause to be stored takes a `room.Account`, in o
 
 ## Sizing
 
-`REDIS_ROOM_BYTES` is 20 MiB by default. Redis rounds its allocations up, by a quarter at some lengths, so three full pools can take 75 MiB of its memory. The rest of its `maxmemory` is for what is not counted: the catalog feeds, placed orders and their links, ACP's idempotency records, the signing keys. Raise `maxmemory` first and `REDIS_ROOM_BYTES` with it, before a pool comes near its limit: the refusals counter says when.
+`REDIS_ROOM_BYTES` is 20 MiB by default. Redis rounds its allocations up, by a quarter at some lengths, so four full pools can take 100 MiB of its memory. The rest of its `maxmemory` is for what is not counted: the catalog feeds, placed orders and their links, ACP's idempotency records, the signing keys. Raise `maxmemory` first and `REDIS_ROOM_BYTES` with it, before a pool comes near its limit: the refusals counter says when.

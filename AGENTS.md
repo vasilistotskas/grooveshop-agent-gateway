@@ -130,7 +130,7 @@ config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront
 | `internal/ucp` | UCP profile, negotiation, order link, webhooks, signing keys | `ucp.md` |
 | `internal/httpsig` | RFC 9421 message signatures with RFC 9530 `Content-Digest` | `ucp.md` |
 | `internal/checkout` | Checkout sessions, their completion and the cart each holds | `checkout.md` |
-| `internal/room` | The limit on what callers leave in Redis (checkouts, chat conversations): pools, shares, the ledger script | `checkout.md`, `chat-sse-contract.md` |
+| `internal/room` | The limit on what callers leave in Redis (checkouts, the answers idempotency keys keep, chat conversations): pools, shares, the ledger script | `checkout.md`, `chat-sse-contract.md` |
 | `internal/feeds` | Product feeds, cached in Redis | `feeds.md` |
 | `internal/identity` | The bearer verification both MCP servers share | `identity.md` |
 | `internal/mcptool` | What the tools of all three MCP servers answer with, and `Add` | `mcp-tools.md` |
@@ -152,13 +152,13 @@ one for an area before changing it, and always from elsewhere.
 
 - Hand-written minimal DTOs (camelCase tags); decode with `UseNumber()`,
   money as `json.Number` → integer cents internally, format at the edge.
-- **A tool's failure is a `CallToolResult{IsError: true}` with actionable
-  text**, a `mcptool.ToolError` rendered as JSON; never a
-  `*jsonrpc.Error` for a business condition (UCP discovery is the one
-  exception). The UCP checkout tools answer a refusal with a result, as
-  their spec has it (`.claude/rules/ucp.md`, "A refusal is a result").
-  The codes, the cart and checkout refusals and each server's
-  `upstreamErr`: `.claude/rules/mcp-tools.md`.
+- **A tool's failure is a `CallToolResult{IsError: true}` with
+  actionable text**, a `mcptool.ToolError` rendered as JSON; never a
+  `*jsonrpc.Error` for a business condition (UCP discovery and a reused
+  idempotency key are the exceptions). The UCP checkout tools answer a
+  refusal with a result, as their spec has it (`.claude/rules/ucp.md`,
+  "A refusal is a result"). The codes, the cart and checkout refusals
+  and each server's `upstreamErr`: `.claude/rules/mcp-tools.md`.
 - **ACP errors are the spec's**, every one checked against the vendored
   `Error` schema, those answered before the handler included:
   `.claude/rules/acp.md`.
@@ -169,12 +169,14 @@ one for an area before changing it, and always from elsewhere.
   session's order, and no guard that expires decides which; an order
   Django left unanswered is sent again with the checkout's id, which
   Django keeps one order per, and the next complete resumes one still
-  unanswered; no answer
-  hands out a new checkout while an order for the old one may exist; one
-  live checkout holds a cart; its totals are Django's checkout quote,
-  and its order is placed only at the total it showed, from the cart it
-  showed, accepting the versions of the terms and privacy policy it
-  linked first.
+  unanswered; no answer hands out a new checkout while an order for the
+  old one may exist; one live checkout holds a cart; its totals are
+  Django's checkout quote, and its order is placed only at the total it
+  showed, from the cart it showed, accepting the versions of the terms
+  and privacy policy it linked first.
+- **Idempotency keys** (`internal/checkout/idempotency.go`): one record and
+  one rule for UCP and ACP. `docs/idempotency.md` is the table of cases,
+  each held by a test; change it before the code.
 - **A buyer's fields have the store's lengths, and what callers leave in
   Redis has a limit** (`internal/room`): `docs/redis-room.md`. A new text of
   a caller's gets its length before it is stored, judged as it is kept
@@ -197,25 +199,25 @@ one for an area before changing it, and always from elsewhere.
 - **Links into the storefront** are built in `internal/storefront`, never
   with a `"https://" + domain + path` literal
   (`.claude/rules/storefront-links.md`).
-- Redis keys: `ag:{schema}:…`. A family whose records a pod of
-  another release could misread carries a version in its key, bumped
-  when its shape or the way pods write it changes; the rule for its
-  code says which and why, as for the tenant cache
-  `ag:tenant:<version>:{host}` (`.claude/rules/tenant.md`, "Cache key
-  version") and a checkout session `ag:{schema}:cs:<version>:{id}`
-  (`.claude/rules/checkout.md`, "Session key version"). A store's UCP
-  signing key is `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed
-  (see `.claude/rules/ucp.md`): no Redis key holds a secret in clear.
-  The gateway's Redis is its own instance, `redis-gateway` (database 0),
-  shared with no other service, with `maxmemory-policy noeviction` and AOF persistence (the
-  infrastructure repository's manifests): a record without a TTL (the
-  signing keys) or with a long one (the order links, a year) is never
-  evicted. A full Redis refuses writes instead of dropping records.
-  What the code does for a record that is gone (a session's cart record
-  written again, a missing order link) stays: a flush or a restore can
-  still lose one.
-  A Redis write that depends
-  on what the key holds is a script (`redis.NewScript`), never a read
+- Redis keys: `ag:{schema}:…`. A family whose records a pod of another
+  release could misread carries a version in its key, bumped when its
+  shape or the way pods write it changes; the rule for its code says
+  which and why, as for the tenant cache `ag:tenant:<version>:{host}`
+  (`.claude/rules/tenant.md`, "Cache key version"), a checkout session
+  `ag:{schema}:cs:<version>:{id}` (`.claude/rules/checkout.md`, "Session
+  key version") and an idempotency key `ag:{schema}:idem:<version>:…`
+  (`docs/idempotency.md`, "The record"). A store's UCP signing key is
+  `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed (see
+  `.claude/rules/ucp.md`): no Redis key holds a secret in clear. The
+  gateway's Redis is its own instance, `redis-gateway` (database 0),
+  shared with no other service, with `maxmemory-policy noeviction` and
+  AOF persistence (the infrastructure repository's manifests): a record
+  without a TTL (the signing keys) or with a long one (the order links,
+  a year) is never evicted. A full Redis refuses writes instead of
+  dropping records. What the code does for a record that is gone (a
+  session's cart record written again, a missing order link) stays: a
+  flush or a restore can still lose one. A Redis write that depends on
+  what the key holds is a script (`redis.NewScript`), never a read
   followed by a write.
 - No tenant label on Prometheus metrics (unbounded cardinality) — tenant
   goes in logs.

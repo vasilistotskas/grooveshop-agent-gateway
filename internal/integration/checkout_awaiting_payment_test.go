@@ -51,8 +51,7 @@ func TestACheckoutAwaitingItsPaymentFollowsItsOrder(t *testing.T) {
 		func(t *testing.T) {
 			id := awaitingPayment(t, ucpSurface)
 			before := stack.storedSession(t, id).ExpiresAt
-			// The fake's decision moves with the clock, by the second.
-			time.Sleep(1100 * time.Millisecond)
+			setFault(t, &stack.faults.decidedLater)
 			var down atomic.Bool
 			down.Store(true)
 			stack.rdb.AddHook(redisStep(func(cmd redis.Cmder) error {
@@ -77,6 +76,18 @@ func TestACheckoutAwaitingItsPaymentFollowsItsOrder(t *testing.T) {
 
 		assert.Equal(t, "canceled", ucpSurface.read(ctx, id).status)
 		assert.Equal(t, checkout.StatusCanceled,
+			stack.storedSession(t, id).Status, "stored as it read")
+	})
+
+	// Its payment event reached a pod that does not read this release's
+	// sessions, or was lost: the read asks Django itself.
+	t.Run("a read finds its order paid", func(t *testing.T) {
+		id := awaitingPayment(t, ucpSurface)
+		stack.faults.orderPaid.Store(true)
+		t.Cleanup(func() { stack.faults.orderPaid.Store(false) })
+
+		assert.Equal(t, "completed", ucpSurface.read(ctx, id).status)
+		assert.Equal(t, checkout.StatusCompleted,
 			stack.storedSession(t, id).Status, "stored as it read")
 	})
 

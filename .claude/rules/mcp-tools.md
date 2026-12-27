@@ -158,57 +158,59 @@ those answers have none.
   - a payment method the delivery or this surface cannot take:
     `unsupported`;
   - not enough stock: `out_of_stock`;
-  - a total that changed since the checkout showed it:
-    `total_changed`, and a cart that changed since, at the same total or
-    not: `cart_changed` (read the checkout, which shows it now, see
+  - a total that changed since the checkout showed it: `total_changed`,
+    and a cart that changed since, at the same total or not:
+    `cart_changed` (the refusal's checkout shows it now, see
     `.claude/rules/ucp.md`); legal texts changed since the checkout
-    linked them: `legal_document_changed` (read it and present its links
-    again), and a store with no text of one in the checkout's language:
-    `legal_document_unavailable` (no retry corrects it);
+    linked them: `legal_document_changed` (present the links of the
+    refusal's checkout again), and a store with no text of one in the
+    checkout's language: `legal_document_unavailable` (no retry corrects
+    it);
   - an order placed whose checkout was not saved or not rendered:
     `order_placed`; an order the store has not confirmed:
     `order_outcome_unknown`, whose text says how long to wait and to
-    complete the same checkout again (`checkout.Flow.Resume`); an order
-    whose payment link could not be made: `payment_link_failed`. Each
-    hint says not to start another checkout.
+    send the same call again, its key included (`checkout.Flow.Resume`);
+    an order whose payment link could not be made:
+    `payment_link_failed`. Each hint says not to start another checkout.
 
-  A cart tool's failure goes through `handlers.cartErr`,
-  or `handlers.cartGoneErr` for a call on the cart itself (a line's or a
+  A cart tool's failure goes through `handlers.cartErr`, or
+  `handlers.cartGoneErr` for a call on the cart itself (a line's or a
   product's 404 stays theirs). There a 404 with Django's code
   `cart_not_found` (`django.CodeCartNotFound`) or a 403 is the cart
   gone; a bare 404 is a feature gate's, answered `not_found` with
   `featureOff` on both surfaces. A cart the store no longer serves
   (`django.ErrCartUnreachable`, or the cart gone) is `not_found` on
-  `/mcp`, whose agent owns its cart id and is told to
-  create another with `create_cart` (`mcpCartGone`, for a call on
-  the cart itself, and `add_to_cart`'s own wording).
-  `update_cart_item` and `remove_cart_item` are `not_found` there
-  too, but keep their own hint, "that cart line was not found;
-  fetch the cart with get_cart" (`cartErr` with the line's
-  not-found). In the chat it is the shopper's
+  `/mcp`, whose agent owns its cart id and is told to create another
+  with `create_cart` (`mcpCartGone`, for a call on the cart itself, and
+  `add_to_cart`'s own wording). `update_cart_item` and
+  `remove_cart_item` are `not_found` there too, but keep their own hint,
+  "that cart line was not found; fetch the cart with get_cart"
+  (`cartErr` with the line's not-found). In the chat it is the shopper's
   own browser cart, which a cart the model created would never replace
   and which the chat serves no `create_cart` for, so it is
   `cart_unreachable`: nothing changed, tell the shopper to reload the
   page and try again (`shopperCartUnreachable`, the same answer as a
-  refused cart token). A checkout write that failed after
-  another landed says so on top of its cause's hint (`withHint`). A list
-  with nothing in it is `[]`, never `null`
+  refused cart token). A checkout write that failed after another landed
+  says so on top of its cause's hint (`withHint`). A list with nothing
+  in it is `[]`, never `null`
   (`TestToolOutputsListNothingAsEmptyArrays`), and every output schema
   declares a list an `array`, not `["null","array"]`, on /mcp, the chat
   and /mcp/admin (`mcptool.OutputSchema`, which `mcptool.Add` gives a
   tool without a schema of its own): the SDK checks each result against
   it. No object in one is closed: a client checks results against the
-  tool list it holds, which may be a release behind the pod that answers.
-  `find_pickup_points` reads Django's 400 from BOX NOW's nearest lookup
-  as no locker found: Django answers every BOX NOW refusal with it.
-  Each point it finds carries its `destinationId`
+  tool list it holds, which may be a release behind the pod that
+  answers. `find_pickup_points` reads Django's 400 from BOX NOW's
+  nearest lookup as no locker found: Django answers every BOX NOW
+  refusal with it. Each point it finds carries its `destinationId`
   (`ucp.PickupLocation.DestinationID`), naming the point's own country
   (a BOX NOW locker BOX NOW gives none for is left out, as Django's
-  locker sync leaves it out), which a UCP checkout's pickup
-  method takes as `selected_destination_id`.
-  Returning a plain Go error from a typed tool handler is fine — the
-  SDK wraps it into exactly that; only a `*jsonrpc.Error` becomes a
-  protocol error, so never return one for a business condition. The single exception is UCP discovery: a platform
+  locker sync leaves it out), which a UCP checkout's pickup method takes
+  as `selected_destination_id`. Returning a plain Go error from a typed
+  tool handler is fine — the SDK wraps it into exactly that; only a
+  `*jsonrpc.Error` becomes a protocol error, so never return one for a
+  business condition. The exceptions are the spec's own protocol errors:
+  an idempotency key used for other arguments (`-32000`,
+  `idempotency_conflict`, `errKeyReused`), and UCP discovery: a platform
   profile that cannot be fetched, validated or version-matched is the
   spec's transport error `-32001`, and a spent discovery budget (the
   shared one or the caller's share) is its retryable `-32000`, with

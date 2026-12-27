@@ -456,6 +456,9 @@ func TestComputePricingRefusedData(t *testing.T) {
 		assert.Zero(t, p.Total)
 		assert.Equal(t, "EUR", p.Currency)
 		assert.Equal(t, []PricedLine{}, p.Lines, "lists no line")
+		want := &Refusal{Code: django.CodeCartEmpty, Detail: "Cart is empty."}
+		assert.Equal(t, want, p.CartEmpty)
+		assert.Equal(t, want, p.Refused(), "nothing can be ordered")
 	})
 	t.Run("a quote in another currency than the store's", func(t *testing.T) {
 		dj, _ := quoteDjango(t,

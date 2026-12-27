@@ -16,7 +16,7 @@ import (
 )
 
 // What the gateway keeps in Redis is spelled as it was sent, never escaped for
-// an HTML page: the checkouts, an order's link, the answers of ACP's keys.
+// an HTML page: the checkouts, an order's link, the answers both surfaces' keys keep.
 func TestWhatRedisHoldsIsSpelledAsItWasSent(t *testing.T) {
 	stack := startUCPGateway(t)
 	sink := httptest.NewServer(newWebhookSink().handler())
@@ -65,13 +65,15 @@ func TestWhatRedisHoldsIsSpelledAsItWasSent(t *testing.T) {
 		raw, err := stack.rdb.Get(t.Context(), key).Result()
 		require.NoError(t, err)
 		assert.NotContains(t, raw, `\u00`, key)
-		for _, family := range []string{":orderlink:", ":acp:idem:", ":cs:"} {
+		for _, family := range []string{
+			":orderlink:", ":cs:", ":idem:v4:acp:", ":idem:v4:ucp:"} {
 			if strings.Contains(key, family) && strings.Contains(raw, "&") {
 				spelled[family] = true
 			}
 		}
 	}
 	assert.Equal(t, map[string]bool{
-		":orderlink:": true, ":acp:idem:": true, ":cs:": true,
+		":orderlink:": true, ":cs:": true,
+		":idem:v4:acp:": true, ":idem:v4:ucp:": true,
 	}, spelled)
 }

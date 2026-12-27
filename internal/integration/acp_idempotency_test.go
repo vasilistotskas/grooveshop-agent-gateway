@@ -125,7 +125,7 @@ func TestACreateWhoseRecordIsNotConfirmedHandsOutNoSession(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			key := uuid.NewString()
-			record := "ag:demostore:acp:idem:create.v3:" + key
+			record := idemRecord("acp:create", key)
 			var scripts atomic.Int32
 			stack.rdb.AddHook(redisAround(
 				func(cmd redis.Cmder, send func() error) error {
@@ -320,14 +320,14 @@ func TestACPIdempotencyKeys(t *testing.T) {
 	t.Run("an older pod's records are not read", func(t *testing.T) {
 		key := uuid.NewString()
 		require.NoError(t, stack.rdb.Set(ctx,
-			"ag:demostore:acp:idem:create.v2:"+key,
+			"ag:demostore:acp:idem:create.v3:"+key,
 			`{"bodyHash":"x","status":201,"body":"{}"}`, time.Hour).Err())
 		resp, body := create(t, key, createBody)
 		assertFresh(t, resp, body)
 
 		id := acpReady(t, base)
 		require.NoError(t, stack.rdb.Set(ctx,
-			"ag:demostore:acp:idem:update:"+id+":"+key,
+			"ag:demostore:acp:idem:update.v3:"+id+":"+key,
 			`{"bodyHash":"x"}`, time.Hour).Err())
 		resp, body = acpRaw(t, acpRequest(t, http.MethodPost, base+"/"+id,
 			map[string]any{"buyer": map[string]any{
@@ -346,7 +346,7 @@ func TestACPIdempotencyKeys(t *testing.T) {
 			resp, body := create(t, key, createBody)
 			assertFresh(t, resp, body)
 			ttl, err := stack.rdb.TTL(ctx,
-				"ag:demostore:acp:idem:create.v3:"+key).Result()
+				idemRecord("acp:create", key)).Result()
 			require.NoError(t, err)
 			assert.InDelta(t, (24 * time.Hour).Seconds(), ttl.Seconds(), 60)
 
@@ -379,7 +379,7 @@ func TestACPIdempotencyKeys(t *testing.T) {
 				t.Fatal("the order was never sent to the store")
 			}
 			ttl, err = stack.rdb.TTL(ctx,
-				"ag:demostore:acp:idem:complete.v3:"+id+":"+completeKey).Result()
+				idemRecord("acp:complete:"+id, completeKey)).Result()
 			require.NoError(t, err)
 			assert.Positive(t, ttl, "a claim must expire")
 			assert.InDelta(t, (9 * ucpUpstreamTimeout).Seconds(),
@@ -655,7 +655,7 @@ func TestAnACPKeyIsFreedForARetry(t *testing.T) {
 	}
 	assertFreeThenKept := func(t *testing.T, id, key string) {
 		t.Helper()
-		assertFree(t, "ag:demostore:acp:idem:update.v3:"+id+":"+key)
+		assertFree(t, idemRecord("acp:update:"+id, key))
 		resp, body := update(id, key)
 		assert.Equal(t, http.StatusOK, resp.StatusCode, "%v", body)
 		assert.Empty(t, resp.Header.Get("Idempotent-Replayed"))
@@ -688,7 +688,7 @@ func TestAnACPKeyIsFreedForARetry(t *testing.T) {
 		require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 		assert.Equal(t, "rate_limited", body["code"])
 		stack.faults.orderThrottle.Store(false)
-		assertFree(t, "ag:demostore:acp:idem:complete.v3:"+id+":"+key)
+		assertFree(t, idemRecord("acp:complete:"+id, key))
 
 		resp, body = complete()
 		assert.Equal(t, http.StatusOK, resp.StatusCode, "%v", body)
@@ -743,7 +743,7 @@ func TestAnACPKeyIsFreedForARetry(t *testing.T) {
 		saved := stack.storedSession(t, id)
 		require.Equal(t, checkout.StatusCanceled, saved.Status)
 		stack.faults.quoteDown.Store(false)
-		assertFree(t, "ag:demostore:acp:idem:cancel.v3:"+id+":"+key)
+		assertFree(t, idemRecord("acp:cancel:"+id, key))
 
 		resp, body = cancel(key)
 		assert.Equal(t, http.StatusOK, resp.StatusCode, "%v", body)

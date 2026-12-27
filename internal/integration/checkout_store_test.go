@@ -412,7 +412,7 @@ func TestACommandSentTwiceIsAnsweredAsDone(t *testing.T) {
 		var err error
 		twice.during(t, func() {
 			claim, _, err = store.Claim(ctx,
-				"ag:demostore:acp:idem:test:claim-twice")
+				"ag:demostore:idem:test:claim-twice")
 		})
 		require.NoError(t, err)
 		assert.NotNil(t, claim, "the claim's own first run held the key")
@@ -420,15 +420,13 @@ func TestACommandSentTwiceIsAnsweredAsDone(t *testing.T) {
 
 	t.Run("a settled claim", func(t *testing.T) {
 		claim, _, err := store.Claim(ctx,
-			"ag:demostore:acp:idem:test:settle-twice")
+			"ag:demostore:idem:test:settle-twice")
 		require.NoError(t, err)
 		require.NotNil(t, claim)
-		var recorded bool
 		twice.during(t, func() {
-			recorded, err = claim.Settle(ctx, "record", time.Minute)
+			err = claim.Settle(ctx, "record", time.Minute)
 		})
 		require.NoError(t, err)
-		assert.True(t, recorded)
 	})
 }
 
@@ -471,7 +469,7 @@ func TestLock(t *testing.T) {
 func TestClaim(t *testing.T) {
 	ctx := t.Context()
 	store, rdb := startStore(t)
-	const prefix = "ag:demostore:acp:idem:test:"
+	const prefix = "ag:demostore:idem:test:"
 	// held reports who has key: a claim, a settled value, or neither.
 	held := func(t *testing.T, key string) (bool, string) {
 		t.Helper()
@@ -493,9 +491,7 @@ func TestClaim(t *testing.T) {
 		assert.False(t, claimed, "a second request claimed a held key")
 		assert.Empty(t, settled)
 
-		recorded, err := claim.Settle(ctx, "record", time.Hour)
-		require.NoError(t, err)
-		assert.True(t, recorded)
+		require.NoError(t, claim.Settle(ctx, "record", time.Hour))
 		claimed, settled = held(t, key)
 		assert.False(t, claimed)
 		assert.Equal(t, "record", settled)
@@ -523,20 +519,16 @@ func TestClaim(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, holder)
 
-			recorded, err := lapsed.Settle(ctx, "lapsed", time.Hour)
-			require.NoError(t, err)
-			assert.False(t, recorded)
+			require.ErrorIs(t, lapsed.Settle(ctx, "lapsed", time.Hour),
+				checkout.ErrClaimLapsed)
 			claimed, settled := held(t, key)
 			assert.False(t, claimed)
 			assert.Empty(t, settled, "the holder's claim was written over")
 
 			// Nor its record, once the holder settled.
-			recorded, err = holder.Settle(ctx, "holder", time.Hour)
-			require.NoError(t, err)
-			require.True(t, recorded)
-			recorded, err = lapsed.Settle(ctx, "lapsed", time.Hour)
-			require.NoError(t, err)
-			assert.False(t, recorded)
+			require.NoError(t, holder.Settle(ctx, "holder", time.Hour))
+			require.ErrorIs(t, lapsed.Settle(ctx, "lapsed", time.Hour),
+				checkout.ErrClaimLapsed)
 			require.NoError(t, lapsed.Release(ctx))
 			_, settled = held(t, key)
 			assert.Equal(t, "holder", settled)
@@ -566,9 +558,7 @@ func TestClaim(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, rdb.Del(ctx, key).Err())
 
-		recorded, err := lapsed.Settle(ctx, "late", time.Hour)
-		require.NoError(t, err)
-		assert.True(t, recorded)
+		require.NoError(t, lapsed.Settle(ctx, "late", time.Hour))
 		_, settled := held(t, key)
 		assert.Equal(t, "late", settled)
 	})
