@@ -633,7 +633,9 @@ Loads when working on a checkout session on either surface, its completion, its 
     (`django.CartGone`: another cart served, `cart_not_found`, or a 403) is
     `errCheckoutCartGone`, `not_found` with `cartGone`, never "retry", and
     on ACP 404 `not_found` with `msgCartGone` (`writeCartGone`), for a
-    render and for an update's cart writes alike; an outage stays
+    render and for an update's cart writes alike. A complete is answered
+    the same on both (`checkout.ErrCartGone`, from `Flow.admit`, and from
+    the order call by Django's `cart_not_found`, which a Resume meets); an outage stays
     `unavailable`. A `cart_id` create answers it with
     `cartIDGone` and "No checkout was created" (`handlers.created`),
     and leaves nothing stored. Both say an order may exist and to

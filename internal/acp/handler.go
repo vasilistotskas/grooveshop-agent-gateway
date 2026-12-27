@@ -1611,6 +1611,8 @@ func (h *Handler) completeError(
 		})
 	case errors.Is(err, checkout.ErrNotFound):
 		h.sessionError(w, err)
+	case errors.Is(err, checkout.ErrCartGone):
+		writeCartGone(w)
 	case errors.Is(err, checkout.ErrLocked):
 		writeInFlight(w, idemRetryAfter, msgSessionBusy)
 	case errors.Is(err, checkout.ErrSessionChanged):

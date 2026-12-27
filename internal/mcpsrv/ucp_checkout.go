@@ -135,7 +135,9 @@ func (h *handlers) onSession(
 // this is the answer to an update sent while the order is being placed,
 // for which the spec requires the checkout as it is, with a recoverable
 // error (Checkout, "Accepted completion"). So an operation that shows the
-// checkout when it refuses reads it without the lock.
+// checkout when it refuses reads it without the lock. One that closes while
+// it is rendered is shown closed beside "send it again shortly": the next
+// call says it is closed.
 func (h *handlers) busy(
 	ctx context.Context, t *tenant.Tenant, op checkoutOp,
 	neg ucp.Negotiated, id string,
@@ -1299,6 +1301,8 @@ func completeErr(s *checkout.Session, err error) error {
 		return errCheckoutUnavailable
 	case errors.As(err, new(*django.StockShortfall)):
 		return stockShortfallErr(err)
+	case errors.Is(err, checkout.ErrCartGone):
+		return errCheckoutCartGone
 	case errors.Is(err, django.ErrCartHasUnpaidOrder):
 		return cartOrderUnpaidErr(err)
 	// The answer shows no total: the next read shows, and stores, the

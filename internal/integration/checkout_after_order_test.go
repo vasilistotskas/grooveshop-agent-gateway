@@ -433,6 +433,31 @@ func TestAnUpdatePastItsLockIsNotToldToStartOver(t *testing.T) {
 		acpGone := surfaces["acp"].updateLines(ctx, ids["acp"])
 		assert.Equal(t, "404 not_found", acpGone.refusal)
 		assert.Contains(t, string(acpGone.errorBody), "an order may exist")
+		// A complete says the same, and sends no order.
+		orders := stack.faults.orderCreates.Load()
+		acpGone = surfaces["acp"].answer(ctx, ids["acp"], uuid.NewString(), nil)
+		assert.Equal(t, "404 not_found", acpGone.refusal)
+		assert.Contains(t, string(acpGone.errorBody), "an order may exist")
+		done := ucpRefusal(t, surfaces["ucp"].answer(
+			ctx, ids["ucp"], uuid.NewString(), nil).refusal)
+		assert.Equal(t, "not_found", done.Code)
+		assert.Equal(t, "unrecoverable", done.Severity)
+		assert.Contains(t, done.Text, "the checkout's cart no longer exists")
+		assert.Equal(t, orders, stack.faults.orderCreates.Load())
+
+		// So does one that sends an unanswered order again, which the store
+		// has none of: it is not admitted a second time.
+		for name, id := range ids {
+			stack.become(t, id, func(s *checkout.Session) {
+				s.Status, s.Unconfirmed = checkout.StatusCompleteInProgress, true
+			})
+			resumed := surfaces[name].answer(ctx, id, uuid.NewString(), nil)
+			assert.Contains(t, resumed.refusal, "not_found", name)
+			assert.Contains(t, resumed.refusal+string(resumed.errorBody),
+				"an order may exist", name)
+		}
+		assert.Equal(t, orders+2, stack.faults.orderCreates.Load())
+
 		gone := surfaces["ucp"].updateLines(ctx, ids["ucp"]).refusal
 		assert.Contains(t, gone, "the checkout's cart no longer exists")
 	})
