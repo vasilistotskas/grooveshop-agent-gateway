@@ -67,6 +67,9 @@ type Pricing struct {
 	// not the pay way): empty until a delivery is priced, and once an
 	// order exists.
 	CartDigest string
+	// CartEmpty is the store's refusal to price a cart that holds nothing:
+	// every amount is 0, and nothing can be ordered until it holds a line.
+	CartEmpty *Refusal
 	// DeliveryRefused and PayWayRefused are the checkout's choices the
 	// store no longer takes for this cart (it does not ship that way, no
 	// carrier reaches the region, the
@@ -110,12 +113,13 @@ type Refusal struct {
 	Detail string `json:"detail"`
 }
 
-// Refused is the first of the checkout's choices or data the store
-// refuses for this cart, nil when it refuses none: an order cannot be
+// Refused is the empty cart, or the first of the checkout's choices or data
+// the store refuses for it, nil when it refuses none: an order cannot be
 // placed until it is corrected.
 func (p *Pricing) Refused() *Refusal {
 	for _, r := range []*Refusal{
-		p.DeliveryRefused, p.PayWayRefused, p.CouponRefused, p.InputRefused,
+		p.CartEmpty, p.DeliveryRefused, p.PayWayRefused, p.CouponRefused,
+		p.InputRefused,
 	} {
 		if r != nil {
 			return r
@@ -215,7 +219,7 @@ func QuoteRequest(s *Session) django.QuoteRequest {
 // pay way is judged first, against the delivery, so at most both are.
 // Any other refusal of the session's data leaves only the cart to price,
 // with the options of the place, as far as the store takes it.
-// An empty cart has nothing to price.
+// An empty cart (CartEmpty) has nothing to price.
 func (p *Pricing) quote(
 	ctx context.Context, dj *django.Client, t *tenant.Tenant, s *Session,
 ) (*django.Quote, error) {
@@ -243,6 +247,7 @@ func (p *Pricing) quote(
 			req.ShippingKind, req.ShippingProviderCode = "", ""
 			req.PickupPoint = django.PickupPoint{}
 		case apiErr.Code == django.CodeCartEmpty:
+			p.CartEmpty = refusal
 			return &django.Quote{ItemsSubtotal: "0", DiscountTotal: "0",
 				Currency: t.DefaultCurrency}, nil
 		// The place is kept, so its deliveries stay listed, unless the

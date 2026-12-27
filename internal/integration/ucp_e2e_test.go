@@ -309,6 +309,9 @@ type checkoutFaults struct {
 	// quotes asked.
 	quoteDown atomic.Bool
 	quotes    atomic.Int32
+	// cartEmpty makes the carts hold nothing, which Django refuses to quote
+	// (400 cart_empty). A whole list with no lines sets it.
+	cartEmpty atomic.Bool
 	// totalChanged makes order creation answer Django's 409
 	// total_changed: the amount due is no longer the expected total.
 	totalChanged atomic.Bool
@@ -608,6 +611,13 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 					`"code": "cart_not_found"}`))
 				return
 			}
+			if faults.cartEmpty.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"detail": "Cart is empty.", ` +
+					`"code": "cart_empty"}`))
+				return
+			}
 			quote(w, r)
 		})
 	// amountDue is Django's quote of an order with these choices now: its
@@ -722,6 +732,14 @@ func fakeCheckoutDjango(t *testing.T, faults *checkoutFaults) http.Handler {
 				}
 				whole := r.Method == http.MethodPut &&
 					r.URL.Path == "/api/v1/cart/item"
+				if whole {
+					raw, err := io.ReadAll(r.Body)
+					assert.NoError(t, err)
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+					var list struct{ Items []any }
+					assert.NoError(t, json.Unmarshal(raw, &list))
+					faults.cartEmpty.Store(len(list.Items) == 0)
+				}
 				switch {
 				// The cart went with its order: Django sets the list of
 				// the new guest cart it makes for the id

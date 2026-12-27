@@ -400,20 +400,22 @@ Loads when working on a checkout session on either surface, its completion, its 
     store does not ship that way or the cart outgrew
     (`shipping_unavailable`, `shipping_region_unavailable`,
     `shipping_weight_exceeded`, `shipping_parcel_too_large`), or a pay
-    way not offered for the delivery or gone (`pay_way_unavailable`, `pay_way_not_found`), is
-    left out and the rest quoted again (`Pricing.DeliveryRefused`,
-    `PayWayRefused`). An attached coupon the order would be refused for
-    (`Quote.BlockingCoupon`) is named too (`Pricing.CouponRefused`:
-    remove it); the quote already leaves its discount out. Any other
-    refusal of the checkout's data (an email
-    the store does not take) leaves only the cart to price
-    (`Pricing.InputRefused`), and an empty cart prices nothing. A home
-    address names its region in the quote, before its carrier is chosen
-    and after one was refused (`QuoteRequest`; only a region the store
-    refuses as data is left out), so the options and their prices are
-    those of the region's shipping zone. With no carrier delivering to it
-    (`Pricing.RegionUnreached`) the refusal is named at the region, not at
-    the option, chosen or not yet. An open
+    way not offered for the delivery or gone (`pay_way_unavailable`,
+    `pay_way_not_found`), is left out and the rest quoted again
+    (`Pricing.DeliveryRefused`, `PayWayRefused`). An attached coupon the
+    order would be refused for (`Quote.BlockingCoupon`) is named too
+    (`Pricing.CouponRefused`: remove it); the quote already leaves its
+    discount out. Any other refusal of the checkout's data (an email the
+    store does not take) leaves only the cart to price
+    (`Pricing.InputRefused`), and an empty cart prices nothing
+    (`Pricing.CartEmpty`: the open checkout is not ready, `missing` at
+    `$.line_items` on both surfaces, and a complete is refused before
+    its order). A home address names its region in the quote, before its
+    carrier is chosen and after one was refused (`QuoteRequest`; only a
+    region the store refuses as data is left out), so the options and
+    their prices are those of the region's shipping zone. With no
+    carrier delivering to it (`Pricing.RegionUnreached`) the refusal is
+    named at the region, not at the option, chosen or not yet. An open
     checkout is then rendered not ready, with an error naming what to
     correct (UCP `incomplete`, ACP `not_ready_for_payment`).
   - **A quote that cannot be read is an error**, never a total without

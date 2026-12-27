@@ -1744,6 +1744,12 @@ func (h *handlers) checkoutResult(
 		text = fmt.Sprintf(
 			"Checkout %s is incomplete — still needed: %s.",
 			s.ID, stillNeeded(s))
+		// That the cart is empty, only the render knows.
+		if at := slices.IndexFunc(payload.Messages, func(m ucp.Message) bool {
+			return m.Type == "error" && m.Path == ucp.PathLineItems
+		}); at >= 0 {
+			text += " " + payload.Messages[at].Text
+		}
 	case checkout.StatusReadyForComplete:
 		text = fmt.Sprintf(
 			"Checkout %s is ready — call complete_checkout to place the "+

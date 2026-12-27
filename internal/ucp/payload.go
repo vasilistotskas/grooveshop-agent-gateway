@@ -407,10 +407,20 @@ func (b *Builder) BuildCheckout(
 	return out, nil
 }
 
-// refusedChoices are the recoverable errors of the checkout's choices the
-// store refused for this cart, each at its member, in the store's words.
+// PathLineItems is a checkout's list of lines.
+const PathLineItems = "$.line_items"
+
+// refusedChoices are the recoverable errors of an empty cart and of the
+// checkout's choices the store refused for its cart, each at its member, in
+// the store's words.
 func refusedChoices(s *checkout.Session, p *checkout.Pricing) []Message {
 	var out []Message
+	if p.CartEmpty != nil {
+		out = append(out, Message{Type: "error", Code: "missing",
+			Severity: "recoverable", Path: PathLineItems,
+			Text: "The checkout's cart holds no items: send the ones to " +
+				"buy in line_items with update_checkout."})
+	}
 	switch r := p.DeliveryRefused; {
 	case r == nil:
 	case s.Fulfillment.Pickup():

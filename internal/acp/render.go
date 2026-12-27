@@ -320,11 +320,19 @@ func renderDiscounts(
 	}
 }
 
-// refusedChoices are the errors of the session's choices the store
-// refused for this cart, in the store's words: ACP's invalid, at the
-// member the buyer chooses again.
+// refusedChoices are the errors of an empty cart, ACP's missing, and of the
+// session's choices the store refused for its cart, in the store's words:
+// ACP's invalid, at the member the buyer chooses again.
 func refusedChoices(s *checkout.Session, p *checkout.Pricing) []Message {
 	var out []Message
+	if p.CartEmpty != nil {
+		out = append(out, Message{
+			Type: "error", Code: "missing", Param: "$.line_items",
+			Resolution: "requires_buyer_input", ContentType: "plain",
+			Content: "The session's cart holds no items. Send the ones to " +
+				"buy in line_items with an update.",
+		})
+	}
 	if r := p.DeliveryRefused; r != nil {
 		param, remedy := "$.selected_fulfillment_options", " Select "+
 			"another fulfillment option from fulfillment_options; when it "+

@@ -126,7 +126,7 @@ func refusalOf(
 		Text: refusalText(te)}
 	switch te.Code {
 	case django.CodeCartLineLimit:
-		m.Path = pathLineItems
+		m.Path = ucp.PathLineItems
 	case django.CodeLegalDocumentUnavailable, mcptool.CodeCheckoutClosed:
 		// The store's to correct, or closed for good: nothing the platform
 		// sends changes it. The text says what to do instead.
@@ -178,9 +178,6 @@ func (r refusal) noteKept(c *call) {
 	}
 }
 
-// pathLineItems is a checkout's list of lines.
-const pathLineItems = "$.line_items"
-
 // lineCode is UCP's code for a line the store refused: its standard error
 // where it has one, which platforms answer with an experience of its own,
 // else the store's code.
@@ -203,9 +200,9 @@ func linePath(l django.RefusedLine, shown []ucp.LineItem) string {
 		return item.Item.ID == id
 	})
 	if at < 0 {
-		return pathLineItems
+		return ucp.PathLineItems
 	}
-	return fmt.Sprintf("%s[%d]", pathLineItems, at)
+	return fmt.Sprintf("%s[%d]", ucp.PathLineItems, at)
 }
 
 // refusalText is a ToolError as one text: the store's explanation, what to

@@ -463,7 +463,8 @@ Two limits. The record can be lost while its session lives (a flush or a restore
 | Unknown cart, or a cart id that is not a UUID | "the shopper's cart could not be reached" |
 | A UCP or ACP create with a product the store does not sell, has too few of, or does not have | UCP: the error response, one message a product. ACP: 400 at `$.line_items`, its message naming each |
 | The same on an update | The checkout as it was, with one message a product: UCP `incomplete`, ACP 200 `not_ready_for_payment` |
-| ACP with no line items | 400 `missing` at `$.line_items` |
+| ACP create with no line items | 400 `missing` at `$.line_items` |
+| A checkout whose cart is empty: an ACP update with `line_items: []`, a UCP create on an empty cart, a cart its shopper emptied | UCP `incomplete`, ACP `not_ready_for_payment`, each with `missing` at `$.line_items`. A complete orders nothing |
 | ACP with `currency: USD` | 400 `invalid` at `$.currency`, "This store sells in EUR." |
 | ACP complete on an unready session | 400 `missing` |
 | ACP or UCP tokenized card | Refused; no card data is accepted |
