@@ -218,12 +218,12 @@ func upstreamError(w http.ResponseWriter, err error) {
 	var unknown *unknownItemError
 	var limit *django.CartLineLimitError
 	var refused *django.CartLinesRefusedError
-	var long *django.OverlongError
+	var long *overlongError
 	switch {
 	case errors.As(err, &long):
 		writeError(w, http.StatusBadRequest, Error{
 			Type: "invalid_request", Code: "invalid",
-			Param: overlongParam(long), Message: overlongText(long),
+			Param: long.at(long.long.Parts[0]), Message: long.text(),
 		})
 	case errors.Is(err, checkout.ErrInvalidQuantity):
 		writeError(w, http.StatusBadRequest, Error{
@@ -741,14 +741,17 @@ func saveFailed(w http.ResponseWriter, err error) {
 
 // applyBuyer folds ACP buyer + fulfillment contact details onto the
 // session (ACP requires only the email; names may arrive on the
-// fulfillment contact instead).
+// fulfillment contact instead). It returns where the request holds each text
+// it took from there, by the name the store's order body gives it.
 func applyBuyer(
 	s *checkout.Session, b *Buyer, fd *FulfillmentDetails,
-) {
-	take := func(held *string, sent string) {
-		if sent = strings.TrimSpace(sent); sent != "" {
+) map[string]string {
+	take := func(held *string, sent string) bool {
+		sent = strings.TrimSpace(sent)
+		if sent != "" {
 			*held = sent
 		}
+		return sent != ""
 	}
 	if b != nil {
 		take(&s.Buyer.FirstName, b.FirstName)
@@ -757,21 +760,25 @@ func applyBuyer(
 		take(&s.Buyer.Phone, b.PhoneNumber)
 	}
 	if fd == nil {
-		return
+		return nil
 	}
-	if s.Buyer.Phone == "" {
-		take(&s.Buyer.Phone, fd.PhoneNumber)
+	contact := map[string]string{}
+	if s.Buyer.Phone == "" && take(&s.Buyer.Phone, fd.PhoneNumber) {
+		contact["phone"] = "$.fulfillment_details.phone_number"
 	}
-	if s.Buyer.Email == "" {
-		take(&s.Buyer.Email, fd.Email)
+	if s.Buyer.Email == "" && take(&s.Buyer.Email, fd.Email) {
+		contact["email"] = "$.fulfillment_details.email"
 	}
 	if s.Buyer.FirstName == "" {
 		first, last, _ := strings.Cut(strings.TrimSpace(fd.Name), " ")
-		take(&s.Buyer.FirstName, first)
-		if s.Buyer.LastName == "" {
-			take(&s.Buyer.LastName, last)
+		if take(&s.Buyer.FirstName, first) {
+			contact["firstName"] = "$.fulfillment_details.name"
+		}
+		if s.Buyer.LastName == "" && take(&s.Buyer.LastName, last) {
+			contact["lastName"] = "$.fulfillment_details.name"
 		}
 	}
+	return contact
 }
 
 func applyFulfillment(
@@ -997,9 +1004,9 @@ func (h *Handler) createSession(
 		return refused(err)
 	}
 	s := checkout.NewSession(t.SchemaName, t.Domain, checkout.ProtocolACP, "")
-	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
+	contact := applyBuyer(s, req.Buyer, req.FulfillmentDetails)
 	applyFulfillment(s, req.FulfillmentDetails, nil)
-	if err := checkSubmitted(s, req.Discounts); err != nil {
+	if err := checkSubmitted(s, contact, req.Discounts); err != nil {
 		return refused(err)
 	}
 	if err := h.applyRegion(
@@ -1215,10 +1222,10 @@ func (h *Handler) updateSession(
 			return refusedBy(err)
 		}
 	}
-	applyBuyer(s, req.Buyer, req.FulfillmentDetails)
+	contact := applyBuyer(s, req.Buyer, req.FulfillmentDetails)
 	applyFulfillment(s, req.FulfillmentDetails,
 		req.SelectedFulfillmentOptions)
-	if err := checkSubmitted(s, req.Discounts); err != nil {
+	if err := checkSubmitted(s, contact, req.Discounts); err != nil {
 		return refusedBy(err)
 	}
 	if err := h.applyRegion(r, t, s, req.FulfillmentDetails,
@@ -1374,8 +1381,8 @@ func (h *Handler) completeSession(
 	}
 
 	buyer, status := s.Buyer, s.Status
-	applyBuyer(s, req.Buyer, nil)
-	if err := checkSubmitted(s, nil); err != nil {
+	contact := applyBuyer(s, req.Buyer, nil)
+	if err := checkSubmitted(s, contact, nil); err != nil {
 		return fromSnapshot(func(w http.ResponseWriter) { upstreamError(w, err) })
 	}
 	s.Recompute()
