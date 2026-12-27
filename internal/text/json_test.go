@@ -8,10 +8,10 @@ import (
 )
 
 func TestJSONSpellsATextAsItIs(t *testing.T) {
-	got, err := JSON(map[string]string{"url": "https://a.test/?b=1&c=<2>"})
+	got, err := JSON("https://a.test/?b=1&c=<2>")
 
 	require.NoError(t, err)
-	assert.Equal(t, `{"url":"https://a.test/?b=1&c=<2>"}`, string(got))
+	assert.Equal(t, `"https://a.test/?b=1&c=<2>"`, string(got))
 
 	_, err = JSON(func() {})
 	assert.Error(t, err)
