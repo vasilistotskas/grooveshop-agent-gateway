@@ -23,8 +23,7 @@ const (
 )
 
 // MaxBatchMessages bounds a batch where the protocol still allows one.
-// The spec sets no size, and none was seen: production served no batch
-// in the 14 days to 2026-11-21 (276 POSTs to /mcp, each one message).
+// The spec sets no size, and no batch was seen in use (2026-11-21).
 // The per-caller rate limit counts requests, not the messages in them,
 // so a batch is a way past it; eight messages is room for a client
 // that batches a turn's few calls, and no more.
