@@ -522,6 +522,28 @@
         ],
         "type": "object"
       },
+      "BrandGuidePublicLanguageEntry": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "examples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "about",
+          "examples",
+          "tone"
+        ],
+        "type": "object"
+      },
       "BuilderCatalogue": {
         "properties": {
           "catalogue": {
@@ -1375,6 +1397,35 @@
           "maxDepth",
           "maxDocumentBytes",
           "maxSectionsPerDocument"
+        ],
+        "type": "object"
+      },
+      "ChatBrandGuide": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "formOfAddress": {
+            "type": "string"
+          },
+          "languages": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BrandGuidePublicLanguageEntry"
+            },
+            "type": "object"
+          },
+          "neverTranslate": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -4529,6 +4580,28 @@
   },
   "openapi": "3.0.3",
   "paths": {
+    "/api/v1/agent/internal/brand-guide": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatBrandGuide"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ],
+        "summary": "django.Client.ChatBrandGuide"
+      }
+    },
     "/api/v1/agent/internal/order/{uuid}": {
       "get": {
         "parameters": [

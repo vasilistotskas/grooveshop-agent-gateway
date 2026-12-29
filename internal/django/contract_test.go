@@ -706,6 +706,16 @@ var djangoContract = []contractCall{
 		names: map[string]string{"Order": "OrderDetail"},
 	},
 	{
+		fn: "ChatBrandGuide", method: http.MethodGet,
+		path: "/agent/internal/brand-guide", status: http.StatusOK,
+		auth: []string{internalToken},
+		out:  reflect.TypeFor[ChatBrandGuide](),
+		names: map[string]string{
+			"ChatBrandGuide":         "ChatBrandGuide",
+			"ChatBrandGuideLanguage": "BrandGuidePublicLanguageEntry",
+		},
+	},
+	{
 		fn: "OrderByUUID", method: http.MethodGet,
 		path: "/order/uuid/{uuid}", status: http.StatusOK,
 		out:   reflect.TypeFor[Order](),
