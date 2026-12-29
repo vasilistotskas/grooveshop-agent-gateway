@@ -91,8 +91,8 @@ const noBrandGuide = "No STORE BRAND GUIDE has been saved: keep the voice " +
 	"the page's texts already have."
 
 // brandGuideBlock renders the store's brand guide as a delimited block for
-// the system prompt via the shared modelloop.BrandGuideBlock. Empty only
-// when the guide is nil or no guide has been saved (revision 0).
+// the system prompt via the shared modelloop.BrandGuideBlock. Empty when
+// the guide is nil, unsaved (revision 0), or has nothing to render.
 func brandGuideBlock(guide *django.BuilderBrandGuide) string {
 	if guide == nil || guide.Revision == 0 {
 		return ""
