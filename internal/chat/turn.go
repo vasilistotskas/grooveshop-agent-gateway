@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/openai/openai-go/v4"
@@ -101,23 +100,16 @@ func (s *Service) runTurn(
 }
 
 // brandGuide returns the store's shoppers'-chat brand guide from the
-// per-store cache, or nil when disabled, absent, or unreadable (which is
-// logged at warn while the turn proceeds without it).
+// per-store cache, or nil when disabled, absent, or unreadable (the cache
+// logs a failure once per remembered window while the turn proceeds
+// without it).
 func (s *Service) brandGuide(
 	ctx context.Context, t *tenant.Tenant,
 ) *django.ChatBrandGuide {
 	if s.guides == nil {
 		return nil
 	}
-	guide, err := s.guides.get(ctx, t.SchemaName, t.Domain)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.log.WarnContext(ctx, "chat brand guide read failed",
-				slog.String("error", err.Error()))
-		}
-		return nil
-	}
-	return guide
+	return s.guides.get(ctx, t.SchemaName, t.Domain)
 }
 
 // chatSurface is the chat's side of a turn: the widget's events and the

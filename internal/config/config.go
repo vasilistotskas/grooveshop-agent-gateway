@@ -178,8 +178,13 @@ type Config struct {
 	// may start, counted from the turn's start; a running tool call is
 	// never cut by it.
 	ChatTurnTimeout time.Duration
-	ChatRatePerMin  int
-	ChatRateBurst   int
+	// ChatBrandGuideTimeout bounds the optional read of a store's brand
+	// guide from Django at the start of a chat turn. Far shorter than
+	// UPSTREAM_TIMEOUT so a hanging Django delays at most one turn briefly
+	// before the turn proceeds without the guide and remembers the failure.
+	ChatBrandGuideTimeout time.Duration
+	ChatRatePerMin        int
+	ChatRateBurst         int
 	// Cost ceilings shared by every gateway pod (Redis): turns per store
 	// per clock hour, and per visitor IP per store per day. The per-minute
 	// limiter above stops bursts; these bound what a patient or
@@ -383,6 +388,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.ChatTurnTimeout, err = positiveOr("CHAT_TURN_TIMEOUT", time.Minute, time.ParseDuration); err != nil {
+		return Config{}, err
+	}
+	if cfg.ChatBrandGuideTimeout, err = positiveOr("CHAT_BRAND_GUIDE_TIMEOUT", 2*time.Second, time.ParseDuration); err != nil {
 		return Config{}, err
 	}
 	if cfg.ChatRatePerMin, err = positiveOr("CHAT_RATE_LIMIT_PER_MIN", 20, strconv.Atoi); err != nil {

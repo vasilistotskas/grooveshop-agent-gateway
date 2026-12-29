@@ -37,8 +37,8 @@ func (s *stubBrandGuideClient) ChatBrandGuide(
 	return s.fn(ctx, host)
 }
 
-func TestBrandGuideCachePerStoreAndInvalidationBeatsInFlight(t *testing.T) {
-	t.Run("caches per store and expires after ttl", func(t *testing.T) {
+func TestBrandGuideCache(t *testing.T) {
+	t.Run("caches per schema and host and expires after ttl", func(t *testing.T) {
 		var calls atomic.Int32
 		c := newBrandGuideCache(&stubBrandGuideClient{
 			fn: func(_ context.Context, host string) (*django.ChatBrandGuide, error) {
@@ -52,84 +52,131 @@ func TestBrandGuideCachePerStoreAndInvalidationBeatsInFlight(t *testing.T) {
 					},
 				}, nil
 			},
-		}, time.Second)
+		}, time.Second, nil)
 		c.ttl = 40 * time.Millisecond
 
-		g1, err := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NoError(t, err)
-		g2, err := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NoError(t, err)
+		g1 := c.get(t.Context(), "alpha", "alpha.example.test")
+		require.NotNil(t, g1)
+		g2 := c.get(t.Context(), "alpha", "alpha.example.test")
+		require.NotNil(t, g2)
 		assert.Equal(t, g1.Revision, g2.Revision)
 		assert.Equal(t, int32(1), calls.Load())
 
-		// Different store never reuses alpha's entry.
-		gBeta, err := c.get(t.Context(), "beta", "beta.example.test")
-		require.NoError(t, err)
-		assert.Equal(t, "Tone for beta.example.test", gBeta.Languages["en"].Tone)
+		// Same schema with a different host gets its own cache entry.
+		gAltHost := c.get(t.Context(), "alpha", "shop.alpha.example.test")
+		require.NotNil(t, gAltHost)
+		assert.Equal(t, "Tone for shop.alpha.example.test", gAltHost.Languages["en"].Tone)
 		assert.Equal(t, int32(2), calls.Load())
 
-		time.Sleep(50 * time.Millisecond)
-		g3, err := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NoError(t, err)
-		assert.Equal(t, int64(3), g3.Revision)
+		// Different store never reuses alpha's entry.
+		gBeta := c.get(t.Context(), "beta", "beta.example.test")
+		require.NotNil(t, gBeta)
+		assert.Equal(t, "Tone for beta.example.test", gBeta.Languages["en"].Tone)
 		assert.Equal(t, int32(3), calls.Load())
+
+		time.Sleep(50 * time.Millisecond)
+		g3 := c.get(t.Context(), "alpha", "alpha.example.test")
+		require.NotNil(t, g3)
+		assert.Equal(t, int64(4), g3.Revision)
+		assert.Equal(t, int32(4), calls.Load())
 	})
 
-	t.Run("invalidation wins over a fetch already in flight", func(t *testing.T) {
+	t.Run("concurrent turns share one read and one shopper leaving does not fail another", func(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 		var calls atomic.Int32
+		var logs bytes.Buffer
 
 		c := newBrandGuideCache(&stubBrandGuideClient{
-			fn: func(_ context.Context, _ string) (*django.ChatBrandGuide, error) {
-				n := calls.Add(1)
-				if n == 1 {
+			fn: func(ctx context.Context, _ string) (*django.ChatBrandGuide, error) {
+				if calls.Add(1) == 1 {
 					close(started)
-					<-release
+				}
+				select {
+				case <-release:
 					return &django.ChatBrandGuide{
 						Enabled:       true,
-						Revision:      1,
+						Revision:      7,
 						FormOfAddress: "formal",
 					}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
 				}
-				return &django.ChatBrandGuide{
-					Enabled:       true,
-					Revision:      2,
-					FormOfAddress: "informal",
-				}, nil
 			},
-		}, time.Second)
+		}, time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
 
-		type result struct {
-			g   *django.ChatBrandGuide
-			err error
-		}
-		done := make(chan result, 1)
+		ctx1, cancel1 := context.WithCancel(t.Context())
+		defer cancel1()
+
+		done1 := make(chan *django.ChatBrandGuide, 1)
+		done2 := make(chan *django.ChatBrandGuide, 1)
 		go func() {
-			g, err := c.get(t.Context(), "alpha", "alpha.example.test")
-			done <- result{g, err}
+			done1 <- c.get(ctx1, "alpha", "alpha.example.test")
 		}()
 
-		<-started
-		// Invalidate while the first fetch is still in flight.
-		c.invalidate("alpha")
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for first fetch to start")
+		}
+
+		go func() {
+			done2 <- c.get(t.Context(), "alpha", "alpha.example.test")
+		}()
+
+		// Shopper 1 leaves while the shared fetch is still in flight.
+		cancel1()
+		select {
+		case g1 := <-done1:
+			assert.Nil(t, g1)
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for cancelled shopper to return")
+		}
+
+		// Now Django answers: shopper 2 must succeed from the same single read.
 		close(release)
+		select {
+		case g2 := <-done2:
+			require.NotNil(t, g2)
+			assert.Equal(t, int64(7), g2.Revision)
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for second shopper to receive guide")
+		}
 
-		first := <-done
-		require.NoError(t, first.err)
-		assert.Equal(t, int64(1), first.g.Revision)
+		assert.Equal(t, int32(1), calls.Load())
+		assert.NotContains(t, logs.String(), "chat brand guide read failed")
+	})
 
-		// The stale fetch must not have been stored: the next read fetches rev 2.
-		next, err := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NoError(t, err)
-		assert.Equal(t, int64(2), next.Revision)
-		assert.Equal(t, "informal", next.FormOfAddress)
+	t.Run("remembered failure skips Django until failTTL expires and logs once", func(t *testing.T) {
+		var calls atomic.Int32
+		var logs bytes.Buffer
+		c := newBrandGuideCache(&stubBrandGuideClient{
+			fn: func(_ context.Context, _ string) (*django.ChatBrandGuide, error) {
+				if calls.Add(1) == 1 {
+					return nil, context.DeadlineExceeded
+				}
+				return &django.ChatBrandGuide{Enabled: true, Revision: 2}, nil
+			},
+		}, time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
+		c.failTTL = 50 * time.Millisecond
+
+		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, 1, strings.Count(logs.String(), "chat brand guide read failed"))
+
+		time.Sleep(60 * time.Millisecond)
+		g := c.get(t.Context(), "alpha", "alpha.example.test")
+		require.NotNil(t, g)
+		assert.Equal(t, int64(2), g.Revision)
 		assert.Equal(t, int32(2), calls.Load())
 	})
 
 	t.Run("slow read is bounded by timeout", func(t *testing.T) {
 		unblock := make(chan struct{})
 		t.Cleanup(func() { close(unblock) })
+		var logs bytes.Buffer
 		c := newBrandGuideCache(&stubBrandGuideClient{
 			fn: func(ctx context.Context, _ string) (*django.ChatBrandGuide, error) {
 				select {
@@ -139,12 +186,27 @@ func TestBrandGuideCachePerStoreAndInvalidationBeatsInFlight(t *testing.T) {
 					return &django.ChatBrandGuide{Enabled: false}, nil
 				}
 			},
-		}, 40*time.Millisecond)
+		}, 40*time.Millisecond, slog.New(slog.NewJSONHandler(&logs, nil)))
 
 		start := time.Now()
-		_, err := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+		g := c.get(t.Context(), "alpha", "alpha.example.test")
+		assert.Nil(t, g)
 		assert.Less(t, time.Since(start), 500*time.Millisecond)
+		assert.Contains(t, logs.String(), "chat brand guide read failed")
+		assert.Contains(t, logs.String(), context.DeadlineExceeded.Error())
+	})
+
+	t.Run("recovers a panic inside the singleflight closure", func(t *testing.T) {
+		var logs bytes.Buffer
+		c := newBrandGuideCache(&stubBrandGuideClient{
+			fn: func(_ context.Context, _ string) (*django.ChatBrandGuide, error) {
+				panic("boom")
+			},
+		}, time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
+
+		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+		assert.Contains(t, logs.String(), "panic recovered")
+		assert.Contains(t, logs.String(), "chat: brand guide")
 	})
 
 	t.Run("evicts when reaching maxCachedBrandGuides", func(t *testing.T) {
@@ -152,10 +214,10 @@ func TestBrandGuideCachePerStoreAndInvalidationBeatsInFlight(t *testing.T) {
 			fn: func(_ context.Context, _ string) (*django.ChatBrandGuide, error) {
 				return &django.ChatBrandGuide{Enabled: false}, nil
 			},
-		}, time.Second)
+		}, time.Second, nil)
 		for i := range maxCachedBrandGuides + 1 {
-			_, err := c.get(t.Context(), fmt.Sprintf("store_%d", i), "shop.test")
-			require.NoError(t, err)
+			g := c.get(t.Context(), fmt.Sprintf("store_%d", i), "shop.test")
+			require.NotNil(t, g)
 		}
 		c.mu.Lock()
 		n := len(c.entries)
@@ -183,7 +245,7 @@ func extractSystemPrompt(t *testing.T, body []byte) string {
 func newBrandGuideTestService(
 	t *testing.T,
 	dj *django.Client,
-	upstreamTimeout time.Duration,
+	brandGuideTimeout time.Duration,
 	logs *bytes.Buffer,
 	captured *[]byte,
 ) *Service {
@@ -199,12 +261,13 @@ func newBrandGuideTestService(
 		},
 	}, time.Minute)
 	cfg := config.Config{
-		ChatMaxTokens:     512,
-		ChatMaxTurns:      10,
-		ChatMaxIterations: 2,
-		ChatTurnTimeout:   5 * time.Second,
-		ChatMaxMessageLen: 1000,
-		UpstreamTimeout:   upstreamTimeout,
+		ChatMaxTokens:         512,
+		ChatMaxTurns:          10,
+		ChatMaxIterations:     2,
+		ChatTurnTimeout:       5 * time.Second,
+		ChatBrandGuideTimeout: brandGuideTimeout,
+		ChatMaxMessageLen:     1000,
+		UpstreamTimeout:       2 * time.Second,
 	}
 	return New(cfg,
 		mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
@@ -424,7 +487,7 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 			var logs bytes.Buffer
 			var captured []byte
 			dj := django.New(fakeDjango.URL+"/api/v1", "api.platform.test", secret,
-				80*time.Millisecond, slog.New(slog.DiscardHandler), nil)
+				2*time.Second, slog.New(slog.DiscardHandler), nil)
 			svc := newBrandGuideTestService(t, dj, 80*time.Millisecond, &logs, &captured)
 
 			tn := storeTenant("alpha", "shop.alpha.test", "Alpha")
@@ -440,6 +503,52 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 			assert.Contains(t, logs.String(), "chat brand guide read failed")
 		})
 	}
+
+	t.Run("remembered failure across three turns makes one read and does not wait three times", func(t *testing.T) {
+		var calls atomic.Int32
+		fakeDjango := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}))
+		t.Cleanup(fakeDjango.Close)
+
+		const guideTimeout = 80 * time.Millisecond
+		var logs bytes.Buffer
+		var captured []byte
+		dj := django.New(fakeDjango.URL+"/api/v1", "api.platform.test", secret,
+			2*time.Second, slog.New(slog.DiscardHandler), nil)
+		svc := newBrandGuideTestService(t, dj, guideTimeout, &logs, &captured)
+
+		tn := storeTenant("alpha", "shop.alpha.test", "Alpha")
+		sendTurn := func() time.Duration {
+			start := time.Now()
+			req := httptest.NewRequest(http.MethodPost, "/chat",
+				strings.NewReader(`{"message":"Hi","locale":"en"}`))
+			req = req.WithContext(tenant.NewContext(req.Context(), tn))
+			rec := httptest.NewRecorder()
+			svc.Handler().ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, systemPrompt(tn, "en", "", false, nil),
+				extractSystemPrompt(t, captured))
+			return time.Since(start)
+		}
+
+		// Turn 1 hits the hanging Django and times out at guideTimeout, not UpstreamTimeout.
+		firstDur := sendTurn()
+		assert.Less(t, firstDur, time.Second)
+
+		// Turns 2 and 3 reuse the remembered failure: no second Django call and no waits.
+		secondDur := sendTurn()
+		thirdDur := sendTurn()
+		assert.Less(t, secondDur, guideTimeout)
+		assert.Less(t, thirdDur, guideTimeout)
+		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, 1, strings.Count(logs.String(), "chat brand guide read failed"))
+	})
 
 	t.Run("hostile guide stays inside the quoted block", func(t *testing.T) {
 		fakeDjango := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

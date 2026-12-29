@@ -2,7 +2,8 @@ package chat
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -10,13 +11,16 @@ import (
 
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/httpmw"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/obs"
 )
 
 const (
 	// brandGuideTTL and maxCachedBrandGuides match the other per-store
 	// in-memory caches in the gateway (adminmcp.catalogueCache and
-	// adminmcp.actionCache).
+	// adminmcp.actionCache). The few minutes of the cache are the
+	// behaviour: an edit takes effect once the entry expires.
 	brandGuideTTL        = 5 * time.Minute
+	brandGuideFailTTL    = time.Minute
 	maxCachedBrandGuides = 512
 )
 
@@ -26,72 +30,80 @@ type BrandGuideClient interface {
 	ChatBrandGuide(ctx context.Context, host string) (*django.ChatBrandGuide, error)
 }
 
+type brandGuideKey struct {
+	schema string
+	host   string
+}
+
 type cachedBrandGuide struct {
 	guide   *django.ChatBrandGuide
+	failed  bool
 	expires time.Time
 }
 
-// brandGuideCache holds one shoppers'-chat brand guide per store schema
+// brandGuideCache holds one shoppers'-chat brand guide per (schema, host)
 // for brandGuideTTL, bounded at maxCachedBrandGuides. Concurrent fetches
-// for one store share one request to Django, and an invalidation wins
-// over a read already in flight (a fetch started before an invalidation
-// does not store its result).
+// for one store share one request to Django, and a failed read is
+// remembered for brandGuideFailTTL so a hanging or failing Django is
+// probed once per window rather than delaying every chat turn.
 type brandGuideCache struct {
 	client  BrandGuideClient
 	ttl     time.Duration
+	failTTL time.Duration
 	timeout time.Duration
+	log     *slog.Logger
 
 	mu      sync.Mutex
-	entries map[string]cachedBrandGuide
-	drops   uint64
+	entries map[brandGuideKey]cachedBrandGuide
 	flight  singleflight.Group
 }
 
 func newBrandGuideCache(
-	client BrandGuideClient, timeout time.Duration,
+	client BrandGuideClient, timeout time.Duration, log *slog.Logger,
 ) *brandGuideCache {
 	if client == nil {
 		return nil
 	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	return &brandGuideCache{
 		client:  client,
 		ttl:     brandGuideTTL,
+		failTTL: brandGuideFailTTL,
 		timeout: timeout,
-		entries: map[string]cachedBrandGuide{},
+		log:     log,
+		entries: map[brandGuideKey]cachedBrandGuide{},
 	}
 }
 
 // get returns the store's cached brand guide or fetches it from Django.
-// Errors are not cached so a transient outage recovers on the next turn;
-// a disabled/unsaved guide (200 {"enabled": false}) is cached for ttl.
-// Waiting is bounded by c.timeout (when positive) and ctx.
+// A disabled/unsaved guide (200 {"enabled": false}) is cached for ttl.
+// A failed read is remembered for failTTL and logged once at warn, so
+// subsequent turns skip Django until the window expires. Waiting is
+// bounded by c.timeout (when positive) and ctx.
 func (c *brandGuideCache) get(
 	ctx context.Context, schema, host string,
-) (*django.ChatBrandGuide, error) {
+) *django.ChatBrandGuide {
 	if c == nil || c.client == nil {
-		return nil, nil
+		return nil
 	}
-	c.mu.Lock()
-	if e, ok := c.entries[schema]; ok && time.Now().Before(e.expires) {
-		c.mu.Unlock()
-		return e.guide, nil
-	}
-	startDrops := c.drops
-	c.mu.Unlock()
-
-	readCtx := ctx
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		readCtx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
+	key := brandGuideKey{schema: schema, host: host}
+	if guide, hit := c.lookup(key); hit {
+		return guide
 	}
 
-	key := fmt.Sprintf("%s\x00%d", schema, startDrops)
-	ch := c.flight.DoChan(key, func() (any, error) {
+	detached := context.WithoutCancel(ctx)
+	sfKey := schema + "\x00" + host
+	ch := c.flight.DoChan(sfKey, func() (_ any, err error) {
+		defer obs.Recover(detached, c.log, "chat: brand guide", &err)
+		if guide, hit := c.lookup(key); hit {
+			return guide, nil
+		}
 		// Shared by every caller waiting on this store's fetch: one
 		// shopper giving up must not fail another; the shutdown cut and
 		// c.timeout still bound it.
-		fetchCtx, stop := httpmw.UntilShutdown(context.WithoutCancel(ctx))
+		fetchCtx, stop := httpmw.UntilShutdown(detached)
 		defer stop()
 		if c.timeout > 0 {
 			var cancel context.CancelFunc
@@ -100,41 +112,54 @@ func (c *brandGuideCache) get(
 		}
 		guide, err := c.client.ChatBrandGuide(fetchCtx, host)
 		if err != nil {
+			if !errors.Is(context.Cause(fetchCtx), httpmw.ErrShuttingDown) {
+				c.store(key, cachedBrandGuide{
+					failed:  true,
+					expires: time.Now().Add(c.failTTL),
+				})
+				c.log.WarnContext(detached, "chat brand guide read failed",
+					slog.String("error", err.Error()))
+			}
 			return nil, err
 		}
-		c.mu.Lock()
-		if c.drops == startDrops {
-			if len(c.entries) >= maxCachedBrandGuides {
-				c.entries = map[string]cachedBrandGuide{}
-			}
-			c.entries[schema] = cachedBrandGuide{
-				guide:   guide,
-				expires: time.Now().Add(c.ttl),
-			}
-		}
-		c.mu.Unlock()
+		c.store(key, cachedBrandGuide{
+			guide:   guide,
+			expires: time.Now().Add(c.ttl),
+		})
 		return guide, nil
 	})
 
 	select {
-	case <-readCtx.Done():
-		return nil, readCtx.Err()
+	case <-ctx.Done():
+		return nil
 	case res := <-ch:
-		if res.Err != nil {
-			return nil, res.Err
+		if res.Err != nil || res.Val == nil {
+			return nil
 		}
-		return res.Val.(*django.ChatBrandGuide), nil
+		return res.Val.(*django.ChatBrandGuide)
 	}
 }
 
-// invalidate drops the cached brand guide for schema and prevents any
-// fetch already in flight from storing its stale answer.
-func (c *brandGuideCache) invalidate(schema string) {
-	if c == nil {
-		return
-	}
+func (c *brandGuideCache) lookup(
+	key brandGuideKey,
+) (*django.ChatBrandGuide, bool) {
 	c.mu.Lock()
-	delete(c.entries, schema)
-	c.drops++
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok || !time.Now().Before(e.expires) {
+		return nil, false
+	}
+	if e.failed {
+		return nil, true
+	}
+	return e.guide, true
+}
+
+func (c *brandGuideCache) store(key brandGuideKey, entry cachedBrandGuide) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.entries) >= maxCachedBrandGuides {
+		c.entries = map[brandGuideKey]cachedBrandGuide{}
+	}
+	c.entries[key] = entry
 }
