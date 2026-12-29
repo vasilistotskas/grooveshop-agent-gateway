@@ -106,7 +106,7 @@ func TestRunTurnSendsProfileReasoningEffort(t *testing.T) {
 				ChatMaxIterations: 2,
 				ChatTurnTimeout:   5 * time.Second,
 			}
-			svc := New(cfg, server, nil, nil, nil, log, nil,
+			svc := New(cfg, server, nil, nil, nil, nil, log, nil,
 				option.WithHTTPClient(httpClient))
 
 			tn := testTenant()
@@ -149,7 +149,7 @@ func TestRunTurnSurfacesProviderReasoningEffortRejection(t *testing.T) {
 		ChatMaxIterations: 2,
 		ChatTurnTimeout:   5 * time.Second,
 	}
-	svc := New(cfg, server, nil, nil, nil, log, nil,
+	svc := New(cfg, server, nil, nil, nil, nil, log, nil,
 		option.WithHTTPClient(httpClient))
 
 	tn := testTenant()

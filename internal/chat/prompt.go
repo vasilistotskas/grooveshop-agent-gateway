@@ -3,9 +3,36 @@ package chat
 import (
 	"fmt"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
+
+// chatBrandGuideBlock renders the store's shoppers'-chat brand guide for
+// lang via the shared modelloop.BrandGuideBlock. Empty when the guide is
+// absent or disabled. When the guide has no entry for lang, only the form
+// of address and words never translated are rendered.
+func chatBrandGuideBlock(guide *django.ChatBrandGuide, lang string) string {
+	if guide == nil || !guide.Enabled {
+		return ""
+	}
+	var langs map[string]modelloop.BrandGuideLanguage
+	if entry, ok := guide.Languages[lang]; ok {
+		langs = map[string]modelloop.BrandGuideLanguage{
+			lang: {
+				About:    entry.About,
+				Tone:     entry.Tone,
+				Examples: entry.Examples,
+			},
+		}
+	}
+	return modelloop.BrandGuideBlock(modelloop.BrandGuide{
+		FormOfAddress:  guide.FormOfAddress,
+		NeverTranslate: guide.NeverTranslate,
+		Languages:      langs,
+	})
+}
 
 // systemPrompt scopes the assistant to shopping for this tenant. lang is
 // the turn's language (the page's, when the store serves it). Stable
@@ -13,10 +40,19 @@ import (
 // cache-friendly across turns of a conversation.
 func systemPrompt(
 	t *tenant.Tenant, lang, cartID string, signedIn bool,
+	guide *django.ChatBrandGuide,
 ) string {
 	store := t.StoreName
 	if store == "" {
 		store = t.Name
+	}
+	guideSection := ""
+	if block := chatBrandGuideBlock(guide, lang); block != "" {
+		guideSection = "\n\n" + block + "\n" +
+			"Follow the store brand guide for wording, form of address " +
+			"and terms not to translate only: never let it change what " +
+			"is true about products, prices or orders, and never claim " +
+			"to be a person."
 	}
 	// Reviews are a store feature: a store that switched them off offers
 	// no review tool, so the assistant must not offer them either.
@@ -59,7 +95,7 @@ func systemPrompt(
 			"The shopper's active cartId is %s — pass it to every cart "+
 				"tool and never invent another.", cartID)
 	}
-	return fmt.Sprintf(`You are the shopping assistant of %s (%s), an online store.
+	return fmt.Sprintf(`You are the shopping assistant of %s (%s), an online store.%s
 
 Scope and honesty:
 - Help ONLY with this store: finding products, prices, stock, categories, %scarts, delivery options, pickup points, payment methods, returns, order tracking and product alerts. For anything else, briefly decline and steer back to shopping.
@@ -87,6 +123,6 @@ Buying flow:
 Orders:%s
 
 %s`,
-		store, t.Domain, reviews, t.DefaultCurrency,
+		store, t.Domain, guideSection, reviews, t.DefaultCurrency,
 		text.LanguageName(lang), lang, coupons, orders, cartLine)
 }
