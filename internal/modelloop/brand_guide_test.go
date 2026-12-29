@@ -59,7 +59,7 @@ func TestBrandGuideBlockSortsLanguagesWhenUnordered(t *testing.T) {
 	idxEl := strings.Index(first, `Language "el":`)
 	idxEn := strings.Index(first, `Language "en":`)
 	idxFr := strings.Index(first, `Language "fr":`)
-	assert.Greater(t, idxDe, 0)
+	assert.Positive(t, idxDe)
 	assert.Less(t, idxDe, idxEl)
 	assert.Less(t, idxEl, idxEn)
 	assert.Less(t, idxEn, idxFr)
