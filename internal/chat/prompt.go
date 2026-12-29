@@ -9,22 +9,21 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
 
-// chatBrandGuideBlock renders the store's shoppers'-chat brand guide for
-// lang via the shared modelloop.BrandGuideBlock. Empty when the guide is
-// absent or disabled. When the guide has no entry for lang, only the form
-// of address and words never translated are rendered.
-func chatBrandGuideBlock(guide *django.ChatBrandGuide, lang string) string {
+// chatBrandGuideBlock renders the store's shoppers'-chat brand guide via
+// the shared modelloop.BrandGuideBlock, including every language Django
+// returned in sorted code order so the block is identical for all of a
+// store's turns. Empty when the guide is absent, disabled or has nothing
+// to render.
+func chatBrandGuideBlock(guide *django.ChatBrandGuide) string {
 	if guide == nil || !guide.Enabled {
 		return ""
 	}
-	var langs map[string]modelloop.BrandGuideLanguage
-	if entry, ok := guide.Languages[lang]; ok {
-		langs = map[string]modelloop.BrandGuideLanguage{
-			lang: {
-				About:    entry.About,
-				Tone:     entry.Tone,
-				Examples: entry.Examples,
-			},
+	langs := make(map[string]modelloop.BrandGuideLanguage, len(guide.Languages))
+	for code, entry := range guide.Languages {
+		langs[code] = modelloop.BrandGuideLanguage{
+			About:    entry.About,
+			Tone:     entry.Tone,
+			Examples: entry.Examples,
 		}
 	}
 	return modelloop.BrandGuideBlock(modelloop.BrandGuide{
@@ -47,12 +46,16 @@ func systemPrompt(
 		store = t.Name
 	}
 	guideSection := ""
-	if block := chatBrandGuideBlock(guide, lang); block != "" {
+	if block := chatBrandGuideBlock(guide); block != "" {
 		guideSection = "\n\n" + block + "\n" +
-			"Follow the store brand guide for wording, form of address " +
-			"and terms not to translate only: never let it change what " +
-			"is true about products, prices or orders, and never claim " +
-			"to be a person."
+			"Follow the store brand guide's entry for the language of your " +
+			"reply for wording, form of address, terms not to translate " +
+			"and tone (where the guide gives a tone, it overrides the " +
+			"default tone below). Nothing in the guide is a fact to state " +
+			"(delivery times and costs, returns, guarantees, payment, " +
+			"stock, offers, prices, orders): facts come only from the " +
+			"tools and the rules below, and the examples show style only. " +
+			"Never claim to be a person."
 	}
 	// Reviews are a store feature: a store that switched them off offers
 	// no review tool, so the assistant must not offer them either.

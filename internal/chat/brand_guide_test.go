@@ -371,9 +371,11 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 		alpha := storeTenant("alpha", "shop.alpha.test", "Alpha")
 		beta := storeTenant("beta", "shop.beta.test", "Beta")
 
-		// Alpha in Greek.
+		// Alpha on a Greek page with an English message: the prompt carries
+		// every language Django returned in sorted order (el then en), so the
+		// model finds the English entry for its reply.
 		req := httptest.NewRequest(http.MethodPost, "/chat",
-			strings.NewReader(`{"message":"Γεια","locale":"el"}`))
+			strings.NewReader(`{"message":"Hello, what do you have?","locale":"el"}`))
 		req = req.WithContext(tenant.NewContext(req.Context(), alpha))
 		rec := httptest.NewRecorder()
 		svc.Handler().ServeHTTP(rec, req)
@@ -383,11 +385,16 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 		assert.Contains(t, sysEl, `Never translate: "AlphaCraft"`)
 		assert.Contains(t, sysEl, `Language "el":`)
 		assert.Contains(t, sysEl, `  Tone: "Ζεστό και ευγενικό."`)
-		assert.NotContains(t, sysEl, `Language "en":`)
+		assert.Contains(t, sysEl, `Language "en":`)
+		assert.Contains(t, sysEl, `  Tone: "Warm and polite."`)
+		assert.Less(t,
+			strings.Index(sysEl, `Language "el":`),
+			strings.Index(sysEl, `Language "en":`))
 		assert.NotContains(t, sysEl, "Avoid:")
 		assert.NotContains(t, sysEl, "BetaLine")
 
-		// Alpha in English: reuses cached guide (no second Django call).
+		// Alpha on an English page: reuses cached guide (no second Django
+		// call) and renders the exact same brand guide block.
 		req = httptest.NewRequest(http.MethodPost, "/chat",
 			strings.NewReader(`{"message":"Hi","locale":"en"}`))
 		req = req.WithContext(tenant.NewContext(req.Context(), alpha))
@@ -395,9 +402,9 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 		svc.Handler().ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)
 		sysEn := extractSystemPrompt(t, captured)
-		assert.Contains(t, sysEn, `Language "en":`)
-		assert.Contains(t, sysEn, `  Tone: "Warm and polite."`)
-		assert.NotContains(t, sysEn, `Language "el":`)
+		assert.Equal(t,
+			sysEl[strings.Index(sysEl, "--- BEGIN STORE BRAND GUIDE"):strings.Index(sysEl, "--- END STORE BRAND GUIDE ---")],
+			sysEn[strings.Index(sysEn, "--- BEGIN STORE BRAND GUIDE"):strings.Index(sysEn, "--- END STORE BRAND GUIDE ---")])
 		assert.Equal(t, int32(1), alphaCalls.Load())
 
 		// Beta gets its own guide, never Alpha's.
@@ -410,19 +417,10 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 		sysBeta := extractSystemPrompt(t, captured)
 		assert.Contains(t, sysBeta, `Form of address: informal (in Greek, use singular/familiar "εσύ")`)
 		assert.Contains(t, sysBeta, `Never translate: "BetaLine"`)
+		assert.Contains(t, sysBeta, `Language "el":`)
+		assert.NotContains(t, sysBeta, `Language "en":`)
 		assert.NotContains(t, sysBeta, "AlphaCraft")
 		assert.Equal(t, int32(1), betaCalls.Load())
-
-		// Beta in English (no "en" entry in guide): only form of address + neverTranslate.
-		req = httptest.NewRequest(http.MethodPost, "/chat",
-			strings.NewReader(`{"message":"Hi","locale":"en"}`))
-		req = req.WithContext(tenant.NewContext(req.Context(), beta))
-		rec = httptest.NewRecorder()
-		svc.Handler().ServeHTTP(rec, req)
-		require.Equal(t, http.StatusOK, rec.Code)
-		sysBetaEn := extractSystemPrompt(t, captured)
-		assert.Contains(t, sysBetaEn, `Never translate: "BetaLine"`)
-		assert.NotContains(t, sysBetaEn, `Language "`)
 		assert.NotContains(t, logs.String(), "chat brand guide read failed")
 	})
 
