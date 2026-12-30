@@ -161,10 +161,8 @@ with schema_context(get_public_schema_name()):
 	form.Set("password", staffPassword)
 	resp = postForm(t, c, resp.Request.URL, action, form)
 	page = read(t, resp)
-	// Before django#1526 ordinary staff go straight to consent.
-	if resp.Request.URL.Path != "/identity/staff/login/" {
-		return resp, page
-	}
+	require.Equal(t, "/identity/staff/login/", resp.Request.URL.Path,
+		"the password alone signs nobody in: %s", tail(page))
 	action, form = formFields(t, page)
 	require.Equal(t, "code", form.Get("step"))
 	form.Set("otp_code", code)
