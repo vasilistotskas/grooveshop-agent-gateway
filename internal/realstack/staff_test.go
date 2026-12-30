@@ -20,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // The store-admin MCP server (/mcp/admin) on the real stack: the staff
@@ -37,16 +38,20 @@ var staffScopes = []string{
 	"admin:messages:read", "admin:builder:read", "admin:builder:write",
 }
 
-// managePy runs a Django shell script in the running backend.
-func managePy(t *testing.T, script string) {
+// managePy runs a Django shell script and returns its REALSTACK line.
+func managePy(t *testing.T, script string) string {
 	t.Helper()
-	code, out, err := running.django.Exec(t.Context(), []string{
+	ctx, cancel := context.WithTimeout(t.Context(), requestTimeout)
+	defer cancel()
+	code, out, err := running.django.Exec(ctx, []string{
 		".venv/bin/python", "manage.py", "shell", "-c", script,
-	})
+	}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	output, err := io.ReadAll(out)
 	require.NoError(t, err)
-	require.Zero(t, code, tail(string(output)))
+	logs, line, _ := shellResult(string(output))
+	require.Zero(t, code, tail(logs))
+	return line
 }
 
 // staffMember creates a platform identity with a role in the store, or in
@@ -138,8 +143,30 @@ func staffSignIn(
 	require.Equal(t, "/identity/staff/login/", resp.Request.URL.Path,
 		"staff sign in on the connect host's own page")
 	action, form := formFields(t, page)
+	// Enrol the same way as Django's staff tests. A single-use recovery
+	// code avoids racing the authenticator's clock at a period boundary.
+	code := managePy(t, fmt.Sprintf(`
+from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
+from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
+from django_tenants.utils import get_public_schema_name, schema_context
+from user.models import UserAccount
+with schema_context(get_public_schema_name()):
+    user = UserAccount.objects.get(email=%q)
+    TOTP.activate(user, generate_totp_secret())
+    print("REALSTACK", RecoveryCodes.activate(user).generate_codes()[0])
+`, email))
+	require.NotEmpty(t, code)
 	form.Set("username", email)
 	form.Set("password", staffPassword)
+	resp = postForm(t, c, resp.Request.URL, action, form)
+	page = read(t, resp)
+	// Before django#1526 ordinary staff go straight to consent.
+	if resp.Request.URL.Path != "/identity/staff/login/" {
+		return resp, page
+	}
+	action, form = formFields(t, page)
+	require.Equal(t, "code", form.Get("step"))
+	form.Set("otp_code", code)
 	resp = postForm(t, c, resp.Request.URL, action, form)
 	return resp, read(t, resp)
 }
