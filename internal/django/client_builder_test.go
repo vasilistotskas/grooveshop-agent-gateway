@@ -205,6 +205,61 @@ func TestDecodeBuilderBrandGuide(t *testing.T) {
 	assert.Equal(t, "Handmade ceramics studio based in Athens.", g.Languages["en"].About)
 }
 
+func TestDecodeChatBrandGuide(t *testing.T) {
+	g := decodeFixture[ChatBrandGuide](t, "chat_brand_guide.json")
+	assert.True(t, g.Enabled)
+	assert.Equal(t, int64(3), g.Revision)
+	assert.Equal(t, "formal", g.FormOfAddress)
+	assert.Equal(t, []string{"Acme", "AeroBlend"}, g.NeverTranslate)
+	require.Contains(t, g.Languages, "el")
+	assert.Equal(t, "Κατάστημα χειροποίητων κεραμικών από την Αθήνα.", g.Languages["el"].About)
+	assert.Equal(t, "Ζεστό, ξεκάθαρο και φιλόξενο χωρίς υπερβολές.", g.Languages["el"].Tone)
+	assert.Equal(t, []string{
+		"Χειροποίητα κεραμικά φτιαγμένα για το καθημερινό τραπέζι.",
+		"Αποστολή σε όλη την Ελλάδα σε 2–3 εργάσιμες.",
+	}, g.Languages["el"].Examples)
+	require.Contains(t, g.Languages, "en")
+	assert.Equal(t, "Handmade ceramics studio based in Athens.", g.Languages["en"].About)
+}
+
+func TestChatBrandGuide(t *testing.T) {
+	t.Run("sends tenant host and internal secret", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodGet, r.Method)
+			assert.Equal(t, "/api/v1/agent/internal/brand-guide", r.URL.Path)
+			assert.Equal(t, "shop.acme.test", r.Header.Get("X-Forwarded-Host"))
+			assert.Equal(t, "https", r.Header.Get("X-Forwarded-Proto"))
+			assert.Equal(t, "secret", r.Header.Get("X-Internal-Token"))
+			assert.Empty(t, r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"enabled":false}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		c := New(srv.URL+"/api/v1", "api.platform.test", "secret",
+			2*time.Second, slog.New(slog.DiscardHandler), nil)
+		g, err := c.ChatBrandGuide(t.Context(), "shop.acme.test")
+		require.NoError(t, err)
+		assert.False(t, g.Enabled)
+		assert.Zero(t, g.Revision)
+		assert.Empty(t, g.Languages)
+	})
+
+	t.Run("404 unwraps to ErrNotFound", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		c := New(srv.URL+"/api/v1", "api.platform.test", "secret",
+			2*time.Second, slog.New(slog.DiscardHandler), nil)
+		_, err := c.ChatBrandGuide(t.Context(), "shop.acme.test")
+		require.ErrorIs(t, err, ErrNotFound)
+	})
+}
+
 // A builder call carries the credential in the scheme it was given: an
 // editor's session as StaffBearer, an AI app's token as Bearer.
 func TestBuilderCallsSendTheCredentialsScheme(t *testing.T) {

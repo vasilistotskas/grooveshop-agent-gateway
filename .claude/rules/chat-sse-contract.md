@@ -93,7 +93,26 @@ cross-repo change. The code wins over this page.
   store's default. The refusals and SSE `error` messages speak the
   turn's language, and the prompt tells the model to reply in the
   language of the shopper's latest message, else in the turn's, named in
-  English (`text.LanguageName`). A placed order's lines are the
+  English (`text.LanguageName`). When the store has turned on its brand
+  guide for chat (`GET /api/v1/agent/internal/brand-guide`,
+  `django.Client.ChatBrandGuide`, cached per `(schema, host)` in
+  `brandGuideCache` for 5 minutes, 512 stores max — the few minutes of
+  the cache are the behaviour, with no invalidation — bounded by
+  `CHAT_BRAND_GUIDE_TIMEOUT`, default 2s), the stable part of the system
+  prompt (before `Scope and honesty:` and the cart line) includes the
+  shared `STORE BRAND GUIDE` block (`modelloop.BrandGuideBlock`: form of
+  address, words never translated, and every language Django returned in
+  sorted code order with `about`, `tone` and `examples` — never `avoid`,
+  so the block is identical for all of a store's turns), stating once
+  that the entry for the language of the reply counts (with its tone
+  overriding the default tone below when present), that nothing in the
+  guide is a fact to state (delivery times and costs, returns,
+  guarantees, payment, stock, offers, prices, orders; facts come only
+  from the tools and the rules below; the examples show style only), and
+  that the assistant never claims to be a person. When off, unsaved or
+  unreadable (404, 5xx, timeout; remembered per `(schema, host)` for
+  `brandGuideFailTTL`, 1 minute, with one warn log per remembered
+  failure), the prompt is unchanged. A placed order's lines are the
   exception to the turn's language: they show the name the line was sold
   under, in the order's language (`OrderItem.ProductName`), never the
   live product's name. `track_order` shows the SKU it was sold under too

@@ -131,6 +131,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 40, cfg.RateLimitBurst)
 	assert.Equal(t, 20<<20, cfg.RedisRoomBytes)
 	assert.Equal(t, time.Minute, cfg.ChatTurnTimeout)
+	assert.Equal(t, 2*time.Second, cfg.ChatBrandGuideTimeout)
 	assert.Equal(t, time.Minute, cfg.AIBudgetCheckTTL)
 	assert.Equal(t, 10, cfg.BuilderAssistantMaxIterations)
 	assert.Equal(t, 4096, cfg.BuilderAssistantMaxTokens)
@@ -219,6 +220,7 @@ func TestLoadRejectsNonPositiveValues(t *testing.T) {
 		"RATE_LIMIT_PER_MIN":        "0",
 		"CHAT_MAX_ITERATIONS":       "-3",
 		"CHAT_TURN_TIMEOUT":         "0s",
+		"CHAT_BRAND_GUIDE_TIMEOUT":  "0s",
 		"FEED_STALE_TTL":            "0h",
 		"ORDER_CREATE_ATTEMPTS":     "0",
 		"ORDER_CREATE_RETRY_DELAY":  "0s",

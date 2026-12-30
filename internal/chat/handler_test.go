@@ -164,7 +164,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 					mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 					NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 					ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
-					budget, log, obs.NewMetrics(),
+					budget, nil, log, obs.NewMetrics(),
 					option.WithHTTPClient(&http.Client{
 						Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 							t.Fatal("model must not be called when budget is exhausted")
@@ -211,7 +211,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 			mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 			NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 			ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
-			budget, log, obs.NewMetrics(),
+			budget, nil, log, obs.NewMetrics(),
 			option.WithHTTPClient(&http.Client{
 				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 					t.Fatal("model must not be called on budget check error")
@@ -268,7 +268,7 @@ func TestHandlerBudgetRefusal403AndError503(t *testing.T) {
 			mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 			NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 			ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
-			budget, log, metrics,
+			budget, nil, log, metrics,
 			option.WithHTTPClient(&http.Client{
 				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return &http.Response{
@@ -333,7 +333,7 @@ func TestHandlerLogsAnUnansweredTurn(t *testing.T) {
 		mcpsrv.NewChatServer(mcpsrv.Deps{Version: "test", Log: log}),
 		NewStore(rdb, room.New(rdb, testRoom, nil), time.Hour, 10),
 		ai.NewQuota(rdb, ai.FeatureChat, QuotaCaller, 100, 100),
-		budget, log, obs.NewMetrics(),
+		budget, nil, log, obs.NewMetrics(),
 		option.WithHTTPClient(&http.Client{
 			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return &http.Response{

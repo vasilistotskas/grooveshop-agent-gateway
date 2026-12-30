@@ -401,6 +401,43 @@ func (c *Client) PlacedOrder(
 	return &out, nil
 }
 
+// ChatBrandGuideLanguage is one served language's writing guidance from
+// GET /agent/internal/brand-guide (no avoid: avoid is staff-only).
+type ChatBrandGuideLanguage struct {
+	About    string   `json:"about"`
+	Tone     string   `json:"tone"`
+	Examples []string `json:"examples"`
+}
+
+// ChatBrandGuide is the store's brand guide for the shoppers' chat from
+// GET /agent/internal/brand-guide. While the store setting is off or no
+// guide is saved, Enabled is false and the other fields are absent.
+type ChatBrandGuide struct {
+	Enabled        bool                              `json:"enabled"`
+	Revision       int64                             `json:"revision" contract:"optional"`
+	FormOfAddress  string                            `json:"formOfAddress" contract:"optional"`
+	NeverTranslate []string                          `json:"neverTranslate" contract:"optional"`
+	Languages      map[string]ChatBrandGuideLanguage `json:"languages" contract:"optional"`
+}
+
+// ChatBrandGuide reads the store's brand guide for the shoppers' chat,
+// authenticated with the gateway's shared secret and scoped to host.
+func (c *Client) ChatBrandGuide(
+	ctx context.Context, host string,
+) (*ChatBrandGuide, error) {
+	var out ChatBrandGuide
+	err := c.get(ctx, request{
+		path:    "/agent/internal/brand-guide",
+		host:    host,
+		headers: map[string]string{"X-Internal-Token": c.internalSecret},
+		out:     &out,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // OrderByUUID fetches an order through the guest flow: possession of the
 // unguessable UUID in the path IS the authorization, for as long as Django
 // lets a guest's UUID open the order.

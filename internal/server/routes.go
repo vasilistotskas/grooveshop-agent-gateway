@@ -232,6 +232,7 @@ func New(d Deps) http.Handler {
 		ai.NewQuota(d.Redis, ai.FeatureChat, chat.QuotaCaller,
 			d.Cfg.ChatStoreTurnsPerHour, d.Cfg.ChatVisitorTurnsPerDay),
 		aiBudget,
+		d.Django,
 		d.Log,
 		d.Metrics,
 		d.AIOpts...,

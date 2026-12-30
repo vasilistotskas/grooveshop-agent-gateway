@@ -3,9 +3,35 @@ package chat
 import (
 	"fmt"
 
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/django"
+	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/modelloop"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/text"
 )
+
+// chatBrandGuideBlock renders the store's shoppers'-chat brand guide via
+// the shared modelloop.BrandGuideBlock, including every language Django
+// returned in sorted code order so the block is identical for all of a
+// store's turns. Empty when the guide is absent, disabled or has nothing
+// to render.
+func chatBrandGuideBlock(guide *django.ChatBrandGuide) string {
+	if guide == nil || !guide.Enabled {
+		return ""
+	}
+	langs := make(map[string]modelloop.BrandGuideLanguage, len(guide.Languages))
+	for code, entry := range guide.Languages {
+		langs[code] = modelloop.BrandGuideLanguage{
+			About:    entry.About,
+			Tone:     entry.Tone,
+			Examples: entry.Examples,
+		}
+	}
+	return modelloop.BrandGuideBlock(modelloop.BrandGuide{
+		FormOfAddress:  guide.FormOfAddress,
+		NeverTranslate: guide.NeverTranslate,
+		Languages:      langs,
+	})
+}
 
 // systemPrompt scopes the assistant to shopping for this tenant. lang is
 // the turn's language (the page's, when the store serves it). Stable
@@ -13,10 +39,23 @@ import (
 // cache-friendly across turns of a conversation.
 func systemPrompt(
 	t *tenant.Tenant, lang, cartID string, signedIn bool,
+	guide *django.ChatBrandGuide,
 ) string {
 	store := t.StoreName
 	if store == "" {
 		store = t.Name
+	}
+	guideSection := ""
+	if block := chatBrandGuideBlock(guide); block != "" {
+		guideSection = "\n\n" + block + "\n" +
+			"Follow the store brand guide's form of address and terms " +
+			"not to translate in every reply, and its entry for the " +
+			"language of your reply, when there is one, for wording and " +
+			"tone (that tone overrides the default tone below). Nothing in the guide is a fact to state " +
+			"(delivery times and costs, returns, guarantees, payment, " +
+			"stock, offers, prices, orders): facts come only from the " +
+			"tools and the rules below, and the examples show style only. " +
+			"Never claim to be a person."
 	}
 	// Reviews are a store feature: a store that switched them off offers
 	// no review tool, so the assistant must not offer them either.
@@ -59,7 +98,7 @@ func systemPrompt(
 			"The shopper's active cartId is %s — pass it to every cart "+
 				"tool and never invent another.", cartID)
 	}
-	return fmt.Sprintf(`You are the shopping assistant of %s (%s), an online store.
+	return fmt.Sprintf(`You are the shopping assistant of %s (%s), an online store.%s
 
 Scope and honesty:
 - Help ONLY with this store: finding products, prices, stock, categories, %scarts, delivery options, pickup points, payment methods, returns, order tracking and product alerts. For anything else, briefly decline and steer back to shopping.
@@ -87,6 +126,6 @@ Buying flow:
 Orders:%s
 
 %s`,
-		store, t.Domain, reviews, t.DefaultCurrency,
+		store, t.Domain, guideSection, reviews, t.DefaultCurrency,
 		text.LanguageName(lang), lang, coupons, orders, cartLine)
 }

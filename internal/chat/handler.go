@@ -32,6 +32,7 @@ type Service struct {
 	store  *Store
 	quota  *ai.Quota
 	budget *ai.Budget
+	guides *brandGuideCache
 	// ai shares one HTTP connection pool across tenants while configuring
 	// each call with the store's own provider base URL, model and API key
 	// from tenant/resolve.
@@ -49,8 +50,8 @@ type Service struct {
 // HTTP client).
 func New(
 	cfg config.Config, server *mcp.Server, store *Store, quota *ai.Quota,
-	budget *ai.Budget, log *slog.Logger, metrics *obs.Metrics,
-	opts ...option.RequestOption,
+	budget *ai.Budget, guides BrandGuideClient, log *slog.Logger,
+	metrics *obs.Metrics, opts ...option.RequestOption,
 ) *Service {
 	return &Service{
 		cfg:     cfg,
@@ -58,6 +59,7 @@ func New(
 		store:   store,
 		quota:   quota,
 		budget:  budget,
+		guides:  newBrandGuideCache(guides, cfg.ChatBrandGuideTimeout, log),
 		ai:      ai.New(cfg.AllowLocalWebhooks, opts...),
 		log:     log,
 		metrics: metrics,
@@ -120,10 +122,12 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Redis keeps the conversation a day: one there is no room for is refused
-	// before it spends a turn. The room is kept while the turn runs: its model
-	// calls to their timeout, and a tool call under way then to its own.
+	// before it spends a turn. The room is kept while the turn runs: the
+	// optional brand-guide read to its timeout, the model calls to theirs,
+	// and a tool call under way then to its own.
 	release, err := s.store.Reserve(r.Context(), t.SchemaName, conv,
-		req.Message, s.cfg.ChatTurnTimeout+s.cfg.UpstreamTimeout)
+		req.Message,
+		s.cfg.ChatBrandGuideTimeout+s.cfg.ChatTurnTimeout+s.cfg.UpstreamTimeout)
 	if full, ok := errors.AsType[*room.FullError](err); ok {
 		s.log.InfoContext(r.Context(), "chat turn refused for room")
 		refuse(full.RetryAfter)

@@ -74,10 +74,12 @@ func (s *Service) runTurn(
 	}
 	messages = append(messages, openai.UserMessage(userMessage))
 
+	guide := s.brandGuide(ctx, t)
+
 	res, err := modelloop.Run(ctx, s.ai, modelloop.Params{
 		Profile: t.AIProfile,
 		System: systemPrompt(
-			t, lang, conv.CartID, django.HasCartToken(ctx)),
+			t, lang, conv.CartID, django.HasCartToken(ctx), guide),
 		Messages:      messages,
 		Tools:         tools,
 		MaxIterations: s.cfg.ChatMaxIterations,
@@ -95,6 +97,19 @@ func (s *Service) runTurn(
 			fmt.Errorf("chat: %w", err)
 	}
 	return result(res), nil
+}
+
+// brandGuide returns the store's shoppers'-chat brand guide from the
+// per-store cache, or nil when disabled, absent, or unreadable (the cache
+// logs a failure once per remembered window while the turn proceeds
+// without it).
+func (s *Service) brandGuide(
+	ctx context.Context, t *tenant.Tenant,
+) *django.ChatBrandGuide {
+	if s.guides == nil {
+		return nil
+	}
+	return s.guides.get(ctx, t.SchemaName, t.Domain)
 }
 
 // chatSurface is the chat's side of a turn: the widget's events and the
