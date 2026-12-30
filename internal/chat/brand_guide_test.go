@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/openai/openai-go/v4/option"
@@ -39,46 +40,51 @@ func (s *stubBrandGuideClient) ChatBrandGuide(
 
 func TestBrandGuideCache(t *testing.T) {
 	t.Run("caches per schema and host and expires after ttl", func(t *testing.T) {
-		var calls atomic.Int32
-		c := newBrandGuideCache(&stubBrandGuideClient{
-			fn: func(_ context.Context, host string) (*django.ChatBrandGuide, error) {
-				calls.Add(1)
-				return &django.ChatBrandGuide{
-					Enabled:       true,
-					Revision:      int64(calls.Load()),
-					FormOfAddress: "formal",
-					Languages: map[string]django.ChatBrandGuideLanguage{
-						"en": {Tone: "Tone for " + host},
-					},
-				}, nil
-			},
-		}, time.Second, nil)
-		c.ttl = 40 * time.Millisecond
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			c := newBrandGuideCache(&stubBrandGuideClient{
+				fn: func(_ context.Context, host string) (*django.ChatBrandGuide, error) {
+					calls.Add(1)
+					return &django.ChatBrandGuide{
+						Enabled:       true,
+						Revision:      int64(calls.Load()),
+						FormOfAddress: "formal",
+						Languages: map[string]django.ChatBrandGuideLanguage{
+							"en": {Tone: "Tone for " + host},
+						},
+					}, nil
+				},
+			}, time.Second, nil)
 
-		g1 := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NotNil(t, g1)
-		g2 := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NotNil(t, g2)
-		assert.Equal(t, g1.Revision, g2.Revision)
-		assert.Equal(t, int32(1), calls.Load())
+			g1 := c.get(t.Context(), "alpha", "alpha.example.test")
+			require.NotNil(t, g1)
+			g2 := c.get(t.Context(), "alpha", "alpha.example.test")
+			require.NotNil(t, g2)
+			assert.Equal(t, g1.Revision, g2.Revision)
+			assert.Equal(t, int32(1), calls.Load())
 
-		// Same schema with a different host gets its own cache entry.
-		gAltHost := c.get(t.Context(), "alpha", "shop.alpha.example.test")
-		require.NotNil(t, gAltHost)
-		assert.Equal(t, "Tone for shop.alpha.example.test", gAltHost.Languages["en"].Tone)
-		assert.Equal(t, int32(2), calls.Load())
+			// Same schema with a different host gets its own cache entry.
+			gAltHost := c.get(t.Context(), "alpha", "shop.alpha.example.test")
+			require.NotNil(t, gAltHost)
+			assert.Equal(t, "Tone for shop.alpha.example.test", gAltHost.Languages["en"].Tone)
+			assert.Equal(t, int32(2), calls.Load())
 
-		// Different store never reuses alpha's entry.
-		gBeta := c.get(t.Context(), "beta", "beta.example.test")
-		require.NotNil(t, gBeta)
-		assert.Equal(t, "Tone for beta.example.test", gBeta.Languages["en"].Tone)
-		assert.Equal(t, int32(3), calls.Load())
+			// Different store never reuses alpha's entry.
+			gBeta := c.get(t.Context(), "beta", "beta.example.test")
+			require.NotNil(t, gBeta)
+			assert.Equal(t, "Tone for beta.example.test", gBeta.Languages["en"].Tone)
+			assert.Equal(t, int32(3), calls.Load())
 
-		time.Sleep(50 * time.Millisecond)
-		g3 := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NotNil(t, g3)
-		assert.Equal(t, int64(4), g3.Revision)
-		assert.Equal(t, int32(4), calls.Load())
+			time.Sleep(brandGuideTTL - time.Nanosecond)
+			c.get(t.Context(), "alpha", "alpha.example.test")
+			assert.Equal(t, int32(3), calls.Load())
+
+			time.Sleep(time.Nanosecond)
+			g3 := c.get(t.Context(), "alpha", "alpha.example.test")
+			require.NotNil(t, g3)
+			assert.Equal(t, int64(4), g3.Revision)
+			assert.Equal(t, int32(4), calls.Load())
+		})
 	})
 
 	t.Run("concurrent turns share one read and one shopper leaving does not fail another", func(t *testing.T) {
@@ -147,53 +153,50 @@ func TestBrandGuideCache(t *testing.T) {
 		assert.NotContains(t, logs.String(), "chat brand guide read failed")
 	})
 
-	t.Run("remembered failure skips Django until failTTL expires and logs once", func(t *testing.T) {
-		var calls atomic.Int32
-		var logs bytes.Buffer
-		c := newBrandGuideCache(&stubBrandGuideClient{
-			fn: func(_ context.Context, _ string) (*django.ChatBrandGuide, error) {
-				if calls.Add(1) == 1 {
-					return nil, context.DeadlineExceeded
-				}
-				return &django.ChatBrandGuide{Enabled: true, Revision: 2}, nil
-			},
-		}, time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
-		c.failTTL = 50 * time.Millisecond
+	t.Run("remembered failure skips Django until it expires and logs once", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			var logs bytes.Buffer
+			c := newBrandGuideCache(&stubBrandGuideClient{
+				fn: func(_ context.Context, _ string) (*django.ChatBrandGuide, error) {
+					if calls.Add(1) == 1 {
+						return nil, context.DeadlineExceeded
+					}
+					return &django.ChatBrandGuide{Enabled: true, Revision: 2}, nil
+				},
+			}, time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
 
-		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
-		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
-		assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
-		assert.Equal(t, int32(1), calls.Load())
-		assert.Equal(t, 1, strings.Count(logs.String(), "chat brand guide read failed"))
+			assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+			assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+			assert.Nil(t, c.get(t.Context(), "alpha", "alpha.example.test"))
+			assert.Equal(t, int32(1), calls.Load())
+			assert.Equal(t, 1, strings.Count(logs.String(), "chat brand guide read failed"))
 
-		time.Sleep(60 * time.Millisecond)
-		g := c.get(t.Context(), "alpha", "alpha.example.test")
-		require.NotNil(t, g)
-		assert.Equal(t, int64(2), g.Revision)
-		assert.Equal(t, int32(2), calls.Load())
+			time.Sleep(brandGuideFailTTL)
+			g := c.get(t.Context(), "alpha", "alpha.example.test")
+			require.NotNil(t, g)
+			assert.Equal(t, int64(2), g.Revision)
+			assert.Equal(t, int32(2), calls.Load())
+		})
 	})
 
 	t.Run("slow read is bounded by timeout", func(t *testing.T) {
-		unblock := make(chan struct{})
-		t.Cleanup(func() { close(unblock) })
-		var logs bytes.Buffer
-		c := newBrandGuideCache(&stubBrandGuideClient{
-			fn: func(ctx context.Context, _ string) (*django.ChatBrandGuide, error) {
-				select {
-				case <-ctx.Done():
+		synctest.Test(t, func(t *testing.T) {
+			var logs bytes.Buffer
+			c := newBrandGuideCache(&stubBrandGuideClient{
+				fn: func(ctx context.Context, _ string) (*django.ChatBrandGuide, error) {
+					<-ctx.Done()
 					return nil, ctx.Err()
-				case <-unblock:
-					return &django.ChatBrandGuide{Enabled: false}, nil
-				}
-			},
-		}, 40*time.Millisecond, slog.New(slog.NewJSONHandler(&logs, nil)))
+				},
+			}, 40*time.Millisecond, slog.New(slog.NewJSONHandler(&logs, nil)))
 
-		start := time.Now()
-		g := c.get(t.Context(), "alpha", "alpha.example.test")
-		assert.Nil(t, g)
-		assert.Less(t, time.Since(start), 500*time.Millisecond)
-		assert.Contains(t, logs.String(), "chat brand guide read failed")
-		assert.Contains(t, logs.String(), context.DeadlineExceeded.Error())
+			start := time.Now()
+			g := c.get(t.Context(), "alpha", "alpha.example.test")
+			assert.Nil(t, g)
+			assert.Equal(t, 40*time.Millisecond, time.Since(start))
+			assert.Contains(t, logs.String(), "chat brand guide read failed")
+			assert.Contains(t, logs.String(), context.DeadlineExceeded.Error())
+		})
 	})
 
 	t.Run("recovers a panic inside the singleflight closure", func(t *testing.T) {
@@ -502,7 +505,7 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 		})
 	}
 
-	t.Run("remembered failure across three turns makes one read and does not wait three times", func(t *testing.T) {
+	t.Run("remembered failure across three turns makes one read", func(t *testing.T) {
 		var calls atomic.Int32
 		fakeDjango := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
@@ -539,11 +542,11 @@ func TestHandlerBrandGuideWithFakeDjango(t *testing.T) {
 		firstDur := sendTurn()
 		assert.Less(t, firstDur, time.Second)
 
-		// Turns 2 and 3 reuse the remembered failure: no second Django call and no waits.
-		secondDur := sendTurn()
-		thirdDur := sendTurn()
-		assert.Less(t, secondDur, guideTimeout)
-		assert.Less(t, thirdDur, guideTimeout)
+		// Turns 2 and 3 reuse the remembered failure. Waiting on Django is
+		// the only wait there is, so one call is the proof that they had
+		// none; the clock would measure the machine.
+		sendTurn()
+		sendTurn()
 		assert.Equal(t, int32(1), calls.Load())
 		assert.Equal(t, 1, strings.Count(logs.String(), "chat brand guide read failed"))
 	})

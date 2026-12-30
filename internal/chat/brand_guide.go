@@ -48,8 +48,6 @@ type cachedBrandGuide struct {
 // probed once per window rather than delaying every chat turn.
 type brandGuideCache struct {
 	client  BrandGuideClient
-	ttl     time.Duration
-	failTTL time.Duration
 	timeout time.Duration
 	log     *slog.Logger
 
@@ -69,8 +67,6 @@ func newBrandGuideCache(
 	}
 	return &brandGuideCache{
 		client:  client,
-		ttl:     brandGuideTTL,
-		failTTL: brandGuideFailTTL,
 		timeout: timeout,
 		log:     log,
 		entries: map[brandGuideKey]cachedBrandGuide{},
@@ -78,8 +74,8 @@ func newBrandGuideCache(
 }
 
 // get returns the store's cached brand guide or fetches it from Django.
-// A disabled/unsaved guide (200 {"enabled": false}) is cached for ttl.
-// A failed read is remembered for failTTL and logged once at warn, so
+// A disabled/unsaved guide (200 {"enabled": false}) is cached for brandGuideTTL.
+// A failed read is remembered for brandGuideFailTTL and logged once at warn, so
 // subsequent turns skip Django until the window expires. Waiting is
 // bounded by c.timeout (when positive) and ctx.
 func (c *brandGuideCache) get(
@@ -115,7 +111,7 @@ func (c *brandGuideCache) get(
 			if !errors.Is(context.Cause(fetchCtx), httpmw.ErrShuttingDown) {
 				c.store(key, cachedBrandGuide{
 					failed:  true,
-					expires: time.Now().Add(c.failTTL),
+					expires: time.Now().Add(brandGuideFailTTL),
 				})
 				c.log.WarnContext(detached, "chat brand guide read failed",
 					slog.String("error", err.Error()))
@@ -124,7 +120,7 @@ func (c *brandGuideCache) get(
 		}
 		c.store(key, cachedBrandGuide{
 			guide:   guide,
-			expires: time.Now().Add(c.ttl),
+			expires: time.Now().Add(brandGuideTTL),
 		})
 		return guide, nil
 	})
