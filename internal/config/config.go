@@ -180,8 +180,8 @@ type Config struct {
 	ChatTurnTimeout time.Duration
 	// ChatBrandGuideTimeout bounds the optional read of a store's brand
 	// guide from Django at the start of a chat turn. Far shorter than
-	// UPSTREAM_TIMEOUT so a hanging Django delays at most one turn briefly
-	// before the turn proceeds without the guide and remembers the failure.
+	// UPSTREAM_TIMEOUT so a hanging Django delays a turn by at most this,
+	// once per remembered failure, and the turn proceeds without the guide.
 	ChatBrandGuideTimeout time.Duration
 	ChatRatePerMin        int
 	ChatRateBurst         int

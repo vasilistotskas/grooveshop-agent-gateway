@@ -253,7 +253,7 @@ Language "en":
   Examples:
     - "Handmade ceramics for every day."
 --- END STORE BRAND GUIDE ---
-Follow the store brand guide's entry for the language of your reply for wording, form of address, terms not to translate and tone (where the guide gives a tone, it overrides the default tone below). Nothing in the guide is a fact to state (delivery times and costs, returns, guarantees, payment, stock, offers, prices, orders): facts come only from the tools and the rules below, and the examples show style only. Never claim to be a person.`
+Follow the store brand guide's form of address and terms not to translate in every reply, and its entry for the language of your reply, when there is one, for wording and tone (that tone overrides the default tone below). Nothing in the guide is a fact to state (delivery times and costs, returns, guarantees, payment, stock, offers, prices, orders): facts come only from the tools and the rules below, and the examples show style only. Never claim to be a person.`
 
 	for _, pageLang := range []string{"el", "en", "de"} {
 		p := systemPrompt(tn, pageLang, "cart-uuid-1", false, guide)
