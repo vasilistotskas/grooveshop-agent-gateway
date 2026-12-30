@@ -32,7 +32,7 @@ Last run: the smoke check on 2026-11-07, gateway v1.37.2, on production (Django 
 | S2 Staff connects an AI app | Staging | Real-stack test | **Not run:** needs a store with staff AI access on and a staff member to sign in |
 | S3 An AI app edits a page draft | Staging | Real-stack test | **Not run:** needs the demo store's access switched on for the probe and an Owner or Admin to sign in |
 | S4 The draft view in an MCP Apps host | Staging | n/a | **Not run:** needs what S3 needs, in a host that runs MCP Apps |
-| S5 A proposed change approved in the admin | Staging | n/a | **Not run:** needs what S3 needs and a published blog post |
+| S5 A proposed change approved in the admin | Staging | Real-stack test | **Not run:** needs what S3 needs and a published blog post |
 
 The staging run logged no ERROR or CRITICAL, checked in VictoriaLogs. The same filter finds 2 over the last 7 days, so the check does match real errors.
 
@@ -646,6 +646,8 @@ A client that opens links (the specification's URL mode, on protocol 2026-07-28:
    The answer carries the proposal, its expiry and the link, and the post is unchanged. Decline it in the admin.
 
 **Expected:** every step as written, each request made one proposal, and no ERROR or CRITICAL from the gateway or Django in VictoriaLogs over the probe's window. **Observed:** not run yet.
+
+**Real-stack test** (`TestAnAppProposesAChangeToAPublishedPost` in `internal/realstack/proposals_test.go`) checks the title and `proposal_status` before and after the admin's Django services approve one change and decline another. A client that accepts the link while a third proposal waits gets `awaiting_approval`. The test counts Django's records to check that the return call adds no proposal.
 
 ### End of the session
 

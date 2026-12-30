@@ -36,23 +36,6 @@ const (
 
 var builderScopes = []string{"admin:builder:read", "admin:builder:write"}
 
-// builderSession signs a new ADMIN in and connects an AI app granted
-// scopes. It returns the session and the app's token.
-func builderSession(
-	t *testing.T, email string, scopes []string,
-) (*mcp.ClientSession, string) {
-	t.Helper()
-	staffMember(t, email, "admin")
-	c := browser(t)
-	server, clientID := staffClient(t)
-	v := verifier(t)
-	resp, page := staffSignIn(t, c,
-		staffAuthorizeURL(server, clientID, v), email)
-	require.Equal(t, http.StatusOK, resp.StatusCode, tail(page))
-	token := grant(t, c, server, clientID, v, resp, page, scopes)
-	return connectAdmin(t, token), token
-}
-
 // storeAPI calls Django on the store's API host, as the storefront or an
 // app holding token would, and returns the status and the body.
 func storeAPI(
@@ -172,7 +155,7 @@ func textsIn(t *testing.T, body string) string {
 // the app's token a release.
 func TestAnAppEditsAPageDraftAndNeverPublishes(t *testing.T) {
 	personPublishesPage(t, "builder-owner@realstack.test", faqPage)
-	s, token := builderSession(t, "builder-admin@realstack.test",
+	s, token := adminSession(t, "builder-admin@realstack.test",
 		builderScopes)
 
 	tools, err := s.ListTools(t.Context(), nil)
@@ -349,7 +332,7 @@ func TestTheDraftViewUndoesExactlyTheAppsWrite(t *testing.T) {
 	const undoPage = "page:realstack-undo"
 	const view = "ui://admin/draft-preview"
 	personPublishesPage(t, "undo-owner@realstack.test", undoPage)
-	s, _ := builderSession(t, "undo-admin@realstack.test",
+	s, _ := adminSession(t, "undo-admin@realstack.test",
 		builderScopes)
 
 	tools, err := s.ListTools(t.Context(), nil)
@@ -439,7 +422,7 @@ func TestABuilderWriteNotOpenToTheAppIsRefused(t *testing.T) {
 		"a STAFF role is never offered page edits")
 	staffApp := connectAdmin(t, grant(t, c, server, clientID, v, resp,
 		consent, []string{"admin:builder:read"}))
-	adminApp, _ := builderSession(t, "builder-reader@realstack.test",
+	adminApp, _ := adminSession(t, "builder-reader@realstack.test",
 		[]string{"admin:builder:read"})
 
 	for app, code := range map[*mcp.ClientSession]string{
@@ -495,7 +478,7 @@ func answerOf(resp *http.Response) (toolAnswer, error) {
 // next call: Django answers 404, and the gateway answers access_off, or
 // 404 once it has read the switch itself.
 func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
-	s, token := builderSession(t, "builder-cut@realstack.test",
+	s, token := adminSession(t, "builder-cut@realstack.test",
 		builderScopes)
 	getPage(t, s, homePage)
 
@@ -549,7 +532,7 @@ func TestAccessSwitchedOffCutsAConnectedApp(t *testing.T) {
 // changed, and Django answers a person's publish only).
 func TestAnAppCreatesAPageAsADraft(t *testing.T) {
 	const key = "page:realstack-new"
-	s, _ := builderSession(t, "create-admin@realstack.test", builderScopes)
+	s, _ := adminSession(t, "create-admin@realstack.test", builderScopes)
 
 	tools, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)

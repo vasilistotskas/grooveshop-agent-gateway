@@ -36,6 +36,7 @@ var staffScopes = []string{
 	"admin:orders:read", "admin:sales:read", "admin:profit:read",
 	"admin:catalog:read", "admin:customers:read", "admin:reviews:read",
 	"admin:messages:read", "admin:builder:read", "admin:builder:write",
+	blogWriteScope,
 }
 
 // managePy runs a Django shell script and returns its REALSTACK line.
@@ -196,8 +197,13 @@ func verifier(t *testing.T) string {
 
 func connectAdmin(t *testing.T, token string) *mcp.ClientSession {
 	t.Helper()
+	return connectAdminWith(t, token, nil)
+}
+
+func connectAdminWith(t *testing.T, token string, opts *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
 	session, err := mcp.NewClient(
-		&mcp.Implementation{Name: "real-stack-staff", Version: "test"}, nil,
+		&mcp.Implementation{Name: "real-stack-staff", Version: "test"}, opts,
 	).Connect(t.Context(), &mcp.StreamableClientTransport{
 		Endpoint: running.gatewayURL + "/mcp/admin",
 		HTTPClient: &http.Client{
@@ -470,4 +476,21 @@ func TestStaffOfNoStoreIsRefusedAtConsent(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, tail(page))
 	assert.NotContains(t, page, `name="request"`)
+}
+
+// adminSession signs a new ADMIN in and connects an AI app granted
+// scopes. It returns the session and the app's token.
+func adminSession(
+	t *testing.T, email string, scopes []string,
+) (*mcp.ClientSession, string) {
+	t.Helper()
+	staffMember(t, email, "admin")
+	c := browser(t)
+	server, clientID := staffClient(t)
+	v := verifier(t)
+	resp, page := staffSignIn(t, c,
+		staffAuthorizeURL(server, clientID, v), email)
+	require.Equal(t, http.StatusOK, resp.StatusCode, tail(page))
+	token := grant(t, c, server, clientID, v, resp, page, scopes)
+	return connectAdmin(t, token), token
 }
