@@ -34,7 +34,7 @@ with tenant_context(Tenant.objects.get(schema_name="demostore")):
         draft=current_catalogue().template_defaults["contact"], i18n={},
         expected_revision=0)
 `, "anchor-owner@realstack.test", contactPage))
-	s, _ := builderSession(t, "anchor-admin@realstack.test", builderScopes)
+	s, _ := adminSession(t, "anchor-admin@realstack.test", builderScopes)
 
 	page := getPage(t, s, contactPage)
 	start := revisionOf(t, page)

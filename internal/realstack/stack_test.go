@@ -571,13 +571,18 @@ func tail(s string) string {
 	return s
 }
 
+// shellResult separates Django's logs from the script's one-line result.
+func shellResult(out string) (logs, line string, found bool) {
+	logs, result, found := strings.CutLast(out, "REALSTACK ")
+	line, _, _ = strings.Cut(result, "\n")
+	return logs, line, found
+}
+
 func parseSeeded(out string) (seeded, error) {
-	const marker = "REALSTACK "
-	_, result, found := strings.CutLast(out, marker)
+	_, line, found := shellResult(out)
 	if !found {
 		return seeded{}, fmt.Errorf("seed printed no result:\n%s", tail(out))
 	}
-	line, _, _ := strings.Cut(result, "\n")
 	var data seeded
 	if err := json.Unmarshal([]byte(line), &data); err != nil {
 		return seeded{}, fmt.Errorf("seed result: %w", err)

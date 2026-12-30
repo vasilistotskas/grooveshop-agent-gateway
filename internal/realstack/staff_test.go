@@ -20,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // The store-admin MCP server (/mcp/admin) on the real stack: the staff
@@ -35,18 +36,23 @@ var staffScopes = []string{
 	"admin:orders:read", "admin:sales:read", "admin:profit:read",
 	"admin:catalog:read", "admin:customers:read", "admin:reviews:read",
 	"admin:messages:read", "admin:builder:read", "admin:builder:write",
+	blogWriteScope,
 }
 
-// managePy runs a Django shell script in the running backend.
-func managePy(t *testing.T, script string) {
+// managePy runs a Django shell script and returns its REALSTACK line.
+func managePy(t *testing.T, script string) string {
 	t.Helper()
-	code, out, err := running.django.Exec(t.Context(), []string{
+	ctx, cancel := context.WithTimeout(t.Context(), requestTimeout)
+	defer cancel()
+	code, out, err := running.django.Exec(ctx, []string{
 		".venv/bin/python", "manage.py", "shell", "-c", script,
-	})
+	}, tcexec.Multiplexed())
 	require.NoError(t, err)
 	output, err := io.ReadAll(out)
 	require.NoError(t, err)
-	require.Zero(t, code, tail(string(output)))
+	logs, line, _ := shellResult(string(output))
+	require.Zero(t, code, tail(logs))
+	return line
 }
 
 // staffMember creates a platform identity with a role in the store, or in
@@ -138,8 +144,28 @@ func staffSignIn(
 	require.Equal(t, "/identity/staff/login/", resp.Request.URL.Path,
 		"staff sign in on the connect host's own page")
 	action, form := formFields(t, page)
+	// Enrol the same way as Django's staff tests. A single-use recovery
+	// code avoids racing the authenticator's clock at a period boundary.
+	code := managePy(t, fmt.Sprintf(`
+from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
+from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
+from django_tenants.utils import get_public_schema_name, schema_context
+from user.models import UserAccount
+with schema_context(get_public_schema_name()):
+    user = UserAccount.objects.get(email=%q)
+    TOTP.activate(user, generate_totp_secret())
+    print("REALSTACK", RecoveryCodes.activate(user).generate_codes()[0])
+`, email))
+	require.NotEmpty(t, code)
 	form.Set("username", email)
 	form.Set("password", staffPassword)
+	resp = postForm(t, c, resp.Request.URL, action, form)
+	page = read(t, resp)
+	require.Equal(t, "/identity/staff/login/", resp.Request.URL.Path,
+		"the password alone signs nobody in: %s", tail(page))
+	action, form = formFields(t, page)
+	require.Equal(t, "code", form.Get("step"))
+	form.Set("otp_code", code)
 	resp = postForm(t, c, resp.Request.URL, action, form)
 	return resp, read(t, resp)
 }
@@ -169,8 +195,13 @@ func verifier(t *testing.T) string {
 
 func connectAdmin(t *testing.T, token string) *mcp.ClientSession {
 	t.Helper()
+	return connectAdminWith(t, token, nil)
+}
+
+func connectAdminWith(t *testing.T, token string, opts *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
 	session, err := mcp.NewClient(
-		&mcp.Implementation{Name: "real-stack-staff", Version: "test"}, nil,
+		&mcp.Implementation{Name: "real-stack-staff", Version: "test"}, opts,
 	).Connect(t.Context(), &mcp.StreamableClientTransport{
 		Endpoint: running.gatewayURL + "/mcp/admin",
 		HTTPClient: &http.Client{
@@ -443,4 +474,21 @@ func TestStaffOfNoStoreIsRefusedAtConsent(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, tail(page))
 	assert.NotContains(t, page, `name="request"`)
+}
+
+// adminSession signs a new ADMIN in and connects an AI app granted
+// scopes. It returns the session and the app's token.
+func adminSession(
+	t *testing.T, email string, scopes []string,
+) (*mcp.ClientSession, string) {
+	t.Helper()
+	staffMember(t, email, "admin")
+	c := browser(t)
+	server, clientID := staffClient(t)
+	v := verifier(t)
+	resp, page := staffSignIn(t, c,
+		staffAuthorizeURL(server, clientID, v), email)
+	require.Equal(t, http.StatusOK, resp.StatusCode, tail(page))
+	token := grant(t, c, server, clientID, v, resp, page, scopes)
+	return connectAdmin(t, token), token
 }

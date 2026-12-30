@@ -187,7 +187,9 @@ Loads when working on the staff server. It must not import
     `TestAnExpiredRequestStateNamesItsProposal`,
     `TestARequestStateHoldsForItsCallAlone`,
     `TestInputResponsesWithoutAStateRunNothing`,
-    `TestProposalStatusReadsAProposal`.
+    `TestProposalStatusReadsAProposal`,
+    `TestAnAppProposesAChangeToAPublishedPost` (real stack, including
+    the admin's decision and a link opened while the proposal waits).
 - **Draft-writing page-builder tools** (owner approved 2026-11-26): the
   store-admin server serves read tools (`admin:builder:read`, STAFF may read:
   `list_pages`, `get_page`, `list_blocks`, `get_block`, `find_link_targets`,

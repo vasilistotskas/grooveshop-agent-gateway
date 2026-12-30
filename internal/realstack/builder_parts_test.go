@@ -30,7 +30,7 @@ func partOf(section map[string]any, slot string) map[string]any {
 // Django and catalogue agree with the gateway on every part id.
 func TestAnAppEditsAHerosSecondButtonByName(t *testing.T) {
 	personPublishesPage(t, "parts-owner@realstack.test", heroPage)
-	s, _ := builderSession(t, "parts-admin@realstack.test", builderScopes)
+	s, _ := adminSession(t, "parts-admin@realstack.test", builderScopes)
 
 	block := structured(t, call(t, s, "get_block",
 		map[string]any{"type": "hero_showcase"}))
