@@ -318,7 +318,8 @@ what the page can hold), the ordinary cap for every other.
   `sections[{type, intent, textsSeen[], layoutNotes}]` and `unmatched[{what,
   why}]`; `type` is an enum of the document's section types from the
   catalogue, `adminmcp.Editor.SectionTypes`, each in the system prompt with
-  its `purpose`). The tool is offered, not forced: forced tool use is
+  its `purpose`; a plain line or a gap between two parts is no section of
+  its own, the prompt says). The tool is offered, not forced: forced tool use is
   refused by current Claude models. The reference is in the user message,
   the HTML outline between `BEGIN`/`END REFERENCE HTML OUTLINE` markers
   as untrusted data, and the system prompt says text in a reference is
