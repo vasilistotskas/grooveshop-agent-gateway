@@ -115,6 +115,17 @@ func fakeDjangoMux(t *testing.T) http.Handler {
 			}
 			serveFixture(t, w, "tenant_ai_usage_unlimited.json")
 		})
+	// The store keeps its brand guide out of the chat, as a store does
+	// until it turns the setting on.
+	mux.HandleFunc("GET /api/v1/agent/internal/brand-guide",
+		func(w http.ResponseWriter, r *http.Request) {
+			got := r.Header.Get("X-Internal-Token")
+			if got != "test-secret" && got != internalSecret {
+				t.Errorf("internal/brand-guide missing internal token, got %q", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"enabled": false}`))
+		})
 	route := func(pattern, fixture string) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
 			serveFixture(t, w, fixture)
