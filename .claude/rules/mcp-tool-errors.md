@@ -33,11 +33,11 @@ Map them through `upstreamErr`. Each server has its own.
 |---|---|---|
 | 404 | `not_found` | `not_found`, after the access check ([adminmcp.md](adminmcp.md)) |
 | 403 | `not_found`, because for an agent "not yours" is the same | `agent_cannot_publish` when that is Django's code, else `not_allowed`, because the person must learn that it is their role |
-| 401 | `unauthorized` | The bearer is refused |
+| 401 | `unauthorized`: link the account again | `unauthorized`: connect the store again |
 | 429 | `throttled`, with the wait | The same |
-| 409 | Django's code, else `conflict` | The same. `revision_conflict` names the page's revision and time in the hint, never who saved it, which is text a person wrote |
-| 400 | Django's code, else `invalid` | The same. `invalid_document` becomes `problems` |
-| 5xx, or no answer | `unavailable`, without any text of Django's | The same |
+| 409 | Django's code, else `conflict` | `conflict`. An outdated page is `revision_conflict`, with its revision and time in the hint and never who saved it, which is text a person wrote |
+| 400 | Django's code, else `invalid` | `invalid`. A refused page is `invalid_document`, with its `problems` |
+| 5xx, or no answer | `unavailable`, without any text of Django's | The same. The hint says when it was the storefront or the search that Django could not reach |
 
 Refusals of a store action keep Django's own codes ([adminmcp-actions.md](adminmcp-actions.md)).
 
