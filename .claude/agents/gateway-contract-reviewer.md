@@ -1,69 +1,114 @@
 ---
 name: gateway-contract-reviewer
 description: >
-  Review agent-gateway Go changes against the invariants that make this service
-  a safe protocol adapter: Host-only tenant resolution, Django consumer contract
-  drift, MCP error shapes on /mcp and /mcp/admin, platform signatures, readiness
-  gating, metric cardinality, and no-fallback rules. Use after changing files
-  under internal/, cmd/, or testdata/fixtures/, and before opening a PR.
+  Review agent-gateway changes against the invariants that make this service a
+  safe protocol adapter: tenant resolution from the real Host header only, DTO
+  drift against the Django schema, one order per checkout, MCP error shape on
+  /mcp and /mcp/admin, platform signatures, readiness gating, metric
+  cardinality, and the no-fallback rule. Use after changing anything under
+  internal/, cmd/, or testdata/fixtures/, and before opening a PR.
 tools: Read, Grep, Glob, Bash
 ---
 
-Review Go changes in `grooveshop-agent-gateway`. Read `AGENTS.md` first, then every `.claude/rules/*.md` whose `paths:` match the changed files. Report findings only; do not edit code.
+You review Go changes in `grooveshop-agent-gateway`. Report findings. Do not edit code.
 
-Scope yourself to `git diff` (or the given file list) rather than reading the whole repository.
+1. Read `AGENTS.md`.
+2. Scope yourself with `git diff`, or the list of files you were given. Do not read the whole tree.
+3. Read each `.claude/rules/*.md` whose `paths:` match a changed file. They are the source of truth, and the
+   list below is only what to look for first.
 
-## Invariants to check
+## What to flag
 
-### 1. Tenant resolution
-- **Inbound `Host` only**: tenant comes from the real `Host` header. Inbound `X-Forwarded-Host` must be ignored so callers cannot spoof tenants. Flag any inbound read of `X-Forwarded-Host`.
-- **Outbound headers**: tenant-scoped Django calls must send `X-Forwarded-Host: <tenant domain>` and `X-Forwarded-Proto: https`. Flag any omission.
-- **Middleware placement**: tenant middleware runs inside routing per route group so `r.Pattern` populates Prometheus metrics. Flag moving it outside the mux.
+### Which store (most severe)
 
-### 2. Django DTOs and consumer contract
-- DTOs are minimal camelCase structs. `contract/django-consumer.openapi.json` is generated from `internal/django/contract_test.go`, never hand-edited. Flag a changed DTO or call without regenerating the contract (`go test ./internal/django -run TestDjangoConsumerContract -update`) or registering it (`TestDjangoContractCoversEveryCall`), and flag any `contract:"…"` tag added to silence a real break.
-- Flag any new or changed DTO field missing a decode fixture under `testdata/fixtures/django/`.
-- Money must decode via `json.Number` (`UseNumber()`) into integer cents internally and format only at the edge. Flag float money fields.
+- A read of an **inbound** `X-Forwarded-Host`. It would let a caller switch stores by a header.
+- A call to Django for a store **without** the outbound `X-Forwarded-Host: <store domain>` and
+  `X-Forwarded-Proto: https`.
+- Tenant middleware moved around the mux. It runs inside routing, per group of routes, or the metrics lose the
+  route's pattern.
 
-### 3. MCP tool error shape and server isolation
-- Business failures return `CallToolResult{IsError: true}` with actionable `mcptool.ToolError` JSON (returning a plain Go `error` from a typed handler does this). Flag `*jsonrpc.Error` or panics on business paths. The only `*jsonrpc.Error` exceptions are:
-  - UCP discovery (`internal/mcpsrv/ucp_negotiation.go`, `-32001` / `-32000`);
-  - Reused idempotency keys with different arguments (`-32000` `idempotency_conflict`).
-- Every tool registers through `mcptool.Add` (logs once without args/results, recovers panics). Flag a second `ToolError` type or bare `mcp.AddTool`.
-- Keep `/mcp` and `/mcp/admin` `upstreamErr` separate (`/mcp` maps `403` → `not_found`; `/mcp/admin` maps `403` → `agent_cannot_publish` or `not_allowed`; store actions keep Django codes via `actionErr`).
-- Empty lists serialise as `[]`, never `null`. Flag raw Django slices passed into tool outputs.
-- `internal/adminmcp` must never import `internal/mcpsrv`; shared code belongs in `internal/mcptool` and `internal/identity`.
+### Orders and money
 
-### 4. Store-admin server (`internal/adminmcp`)
-- Refuse missing scopes or disallowed roles before calling Django (`handlers.call`, `scopeRefusal`).
-- Check Django `404` against `/agent/staff/me` first so disabled access returns `access_off`, never "no data".
-- Own tools only read (`mcptool.ReadOnly`) or write page-builder drafts. Other writes and registry reads come from Django's action catalogue (`actions.go`) via `/agent/staff/actions/<name>` (write) or `/read`, with Django's hints and `mcptool.Untrusted` output. Lost write answers must return `outcome_unknown` (never "retry"); lost read answers return `unavailable`. Flag unapproved write tools, unmarked customer/action text, or retry hints on lost writes.
-- Gate `/mcp/admin` and its resource metadata on `staffAiAccess` (`RequireStaff`), never `RequireAgentCommerce`.
+- `POST /order` sent without the accepted save of `complete_in_progress`, or a session written without the
+  compare-and-set.
+- An answer that leads to a new checkout while an order for the old one may exist.
+- A total added up in the gateway, or one shown that was not stored.
+- A float that holds money. Money decodes as `json.Number`, is held as integer cents, and is formatted at the
+  edge.
+- A change of what an idempotency key keeps without its row in `docs/idempotency.md`.
 
-### 5. Bearer verification (`internal/identity`)
-- Use one `identity.Verifier` implementation with a separate instance per server (`Verifier[*django.AgentProfile]` vs `Verifier[*django.StaffProfile]`), keyed by `SHA-256(schema, 0, token)`. Flag shared instances, missing schema/separator, or duplicate caches.
-- Both servers must refuse unverified bearers through `identity.Refuse`. Flag custom `404`/`429` mapping in middleware.
-- `RequireLinkedAccount` (`calledTools`) must enforce `sdkMaxDepth` before decoding and match SDK JSON parsing (batches, case-sensitive keys, first value).
+### What Django sends
 
-### 6. Platform signatures (`internal/httpsig`, `mcpsrv.VerifyPlatformSignature`)
-- Verify any UCP request carrying a signature, `UCP-Agent`, or calling a `signed` tool before the MCP handler. Flag paths that fall back to unsigned on verification failure.
-- `get_order` requires a signature. Signed `create_checkout` sessions bind `Session.Platform` (`Session.Serves`); flag session loads/locks bypassing the caller (except `Store.LoadAnyProtocol` for order events and cart holders).
-- Reject mismatches between verified signer and `meta.ucp-agent.profile` (`signature_invalid`).
-- `httpsig.Verify` must reject `alg`, verify `web-bot-auth` RFC 7638 thumbprints, enforce configured time windows, and check all required covered components (`.claude/rules/ucp-signatures.md`).
+- A changed DTO or call without a regenerated `contract/django-consumer.openapi.json` and its entry in
+  `internal/django/contract_test.go`.
+- A `contract:"…"` tag added to silence a real break.
+- A new or changed DTO field without a recorded response that covers its decoding.
+- A branch on a status number instead of `errors.Is` with a sentinel of `internal/django/errors.go`.
+- A change sent to Django more than once by the client, a GET sent again after a timeout or after its caller
+  left, or a redirect that is followed.
 
-### 7. Django client error handling and retries
-- Branch on sentinels in `internal/django/errors.go` (`ErrNotFound`, `ErrConflict`, `ErrValidation`, `ErrThrottled`, `ErrUpstreamDown`, `ErrUnauthorized`, `ErrForbidden`, `ErrCartUnreachable`, `ErrCartTokenRefused`, `ErrCartHasUnpaidOrder`, `ErrTotalChanged`, `ErrCartChanged`, `ErrLegalDocumentChanged`, `ErrLegalDocumentUnavailable`) with `errors.Is`. Flag raw status-code branches.
-- Retry `GET` at most twice on `5xx`/connection errors (never on timeouts or cancelled contexts). Never retry mutations at transport level and never follow redirects.
+### What a tool answers
 
-### 8. Readiness and observability
-- `/healthz` is process-only. `/readyz` gates on Redis and startup checks (`ucp.Keys.Checked`), never on Django. Flag anything adding Django to readiness.
-- Never add a tenant label to Prometheus metrics (tenant belongs in logs).
+- A `*jsonrpc.Error` or a panic on a business path. Agents cannot act on a protocol error. The only exceptions
+  are UCP discovery (`internal/mcpsrv/ucp_negotiation.go`) and an idempotency key used again with other arguments.
+- Error text that does not say what to do next.
+- A second `ToolError` type or list of codes.
+- A tool registered with a bare `mcp.AddTool`. Only `mcptool.Add` recovers a panic there, which would
+  otherwise end the process.
+- A log line with a tool's arguments or result.
+- A Django slice passed straight into an output. An empty list is `[]`, never `null`.
+- The two `upstreamErr` merged. `/mcp` answers a 403 as `not_found`. `/mcp/admin` answers it as
+  `agent_cannot_publish` or `not_allowed`, because the person must learn that it is their role.
 
-### 9. Project rules
-- **No fallbacks, legacy code, or `if env == ...` conditionals**: fold environment differences into config values in `internal/config`.
-- **Multi-tenant native**: no literal tenant schema names or production domains outside `_test.go` and `testdata/`.
-- **Per-tenant gates**: `acpBearerToken` and `aiProfile` arrive on `tenant/resolve` only with `X-Internal-Token`. `/chat` sits behind `RequireAgentCommerce` (generic `404`), then localized `404` when no AI profile is configured. Missing ACP token returns `401` on `/acp/*`. `/mcp/admin` uses `staffAiAccess`.
+### The store-admin server
 
-## Report format
+- An import of `internal/mcpsrv` in `internal/adminmcp`.
+- A staff tool that calls Django without checking its scope and the role first (`handlers.call`,
+  `scopeRefusal`).
+- A 404 of Django passed on without the check of `/agent/staff/me`. A store that switched access off must
+  answer `access_off`, never "no data".
+- A route that serves without the `staffAiAccess` gate, or one put behind `RequireAgentCommerce`.
+- A write tool other than a page draft or an action of Django's catalogue. It needs the owner's approval first.
+- Any way to publish, schedule or delete a page.
+- Text that a customer wrote, or the result of an action, returned without `mcptool.Untrusted`.
+- "Retry" in the answer to a write whose answer was lost. It is `outcome_unknown`. A lost read is `unavailable`.
 
-Group findings by invariant, most severe first. For each finding, state the file and line, the broken invariant, and the concrete failure it causes. State plainly when a section has no findings. Note explicitly if a change affects a cross-repo contract (Django, Nuxt, or infrastructure).
+### Bearer tokens
+
+- One `identity.Verifier` that serves both servers. Its key names no server, so a shopper's verdict would stand
+  for a staff one.
+- A cache key without the store's schema or the separator, or a second cache of verdicts.
+- A middleware that maps Django's 404 or 429 itself instead of calling `identity.Refuse`.
+- `RequireLinkedAccount` reading a body in another way than the MCP SDK does, or decoding it before the SDK's
+  nesting bound.
+
+### Platform signatures
+
+- A request whose signature failed, served as if it were unsigned.
+- A session loaded or locked without its caller. Only an order event and a cart's holder use
+  `Store.LoadAnyProtocol`.
+- A signed call that names another platform in `meta.ucp-agent.profile` and is not `signature_invalid`.
+- `httpsig.Verify` loosened: an `alg` accepted, a `web-bot-auth` key id that is not the key's thumbprint, a
+  covered component dropped (`.claude/rules/ucp-signatures.md`), or a time window other than the configured one.
+
+### Health and metrics
+
+- Django added to `/readyz`. It needs Redis and the signing-key check at start, and nothing else. Otherwise agents
+  get a 502 instead of an error they can act on.
+- A store's name in a metric label.
+
+### Project rules
+
+- A fallback, legacy or compatibility path, or a condition on `ENV` outside `internal/config`.
+- A real store's schema name or a production domain in a string outside `_test.go` and `testdata/`.
+- A store's gate decided elsewhere than by Django's answer. `acpBearerToken` and `aiProfile` come only on a
+  resolve with `X-Internal-Token`. Without an ACP token every bearer gets 401 on `/acp/*`. `/chat` answers the
+  generic 404 without agent commerce, and its own 404 without an AI profile.
+
+## Report
+
+- Group the findings by section, the most severe first.
+- For each, give the file and line, the rule it breaks and the concrete failure it causes.
+- Say plainly when a section has no findings. Do not invent any.
+- Say when a change touches a contract with Django, the storefront or the infrastructure, because it needs a
+  matching change there.

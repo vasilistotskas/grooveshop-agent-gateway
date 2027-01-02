@@ -1,120 +1,166 @@
-# Store-admin connector (`/mcp/admin`) probes
+# Probes of the store-admin connector (`/mcp/admin`)
 
-Hands-on probes for the store-admin MCP server (`https://<store>/mcp/admin`), which lets store owners and staff read store data, edit page-builder drafts (never publishing), and propose changes to published content from their AI app. Design and tool reference: `grooveshop-docs/src/dev/flows/staff-mcp.md`.
+Probes of the MCP server through which a store's own team connects an AI app: to read the store, edit drafts of pages,
+and propose changes that a person then approves. Its design and its tools are in
+`grooveshop-docs/src/dev/flows/staff-mcp.md`.
 
-## Access switch and issuer
+## What to know first
 
-- **Opt-in per store:** controlled by `STAFF_AI_ACCESS_ENABLED` in Store Settings (off by default, exposed as `features.staffAiAccess`). While off, `/mcp/admin` and its metadata return 404.
-- **Turning it off** cuts connected apps immediately: Django returns 404, and tool calls return `access_off` (the gateway re-checks Django before treating a 404 as missing data).
-- **Turning it on** reaches all gateway pods within the tenant cache TTL (up to ~2 × 5 minutes).
-- **Staff issuer:** tokens come from Django's staff issuer on `connect.grooveshop.space` (staging: `connect-staging.grooveshop.space`), never from the store's customer issuer.
+- **Each store switches it on,** with `STAFF_AI_ACCESS_ENABLED` in Store Settings. It is off by default. While it
+  is off, `/mcp/admin` and its metadata are 404.
+- **Switching it on takes up to 10 minutes** to reach every pod, two periods of the 5-minute cache.
+- **Switching it off** cuts connected apps at once. Django answers 404, and a tool call answers `access_off`.
+- Tokens come from the staff issuer on `connect.grooveshop.space` (staging:
+  `connect-staging.grooveshop.space`), never from the store's own, which signs in customers.
 
 ## S1. Smoke
 
-**Label:** Smoke (production-safe). Included in `scripts/agent-smoke.sh` ([shopper-probes.md](shopper-probes.md#smoke-check)). No sign-in or token is minted.
+**Label:** Smoke. It is part of the [smoke check](shopper-probes.md#smoke-check). Nobody signs in, and no token is
+made.
 
-- **Right answer:**
-  - Stores with staff AI access off return 404 on both `/mcp/admin` and `/.well-known/oauth-protected-resource/mcp/admin`.
-  - Stores with access on return 401 on anonymous calls and bogus tokens, with `WWW-Authenticate` naming `/.well-known/oauth-protected-resource/mcp/admin`.
-  - That metadata names `https://<store>/mcp/admin` as `resource`, the connect host as `authorization_servers[0]`, and `scopes_supported` from the staff issuer (cached up to 5 minutes).
-  - The connect host serves `/.well-known/oauth-authorization-server` with staff scopes and no device flow, and on production returns 404 on `/admin/`.
-- **Wrong answer:** 200 on `/admin/` at the connect host in production is a routing leak; 404 on an enabled store means the tenant cache has not refreshed or the setting is off.
+| The store | Must answer |
+|---|---|
+| Access off | 404 on `/mcp/admin` and on `/.well-known/oauth-protected-resource/mcp/admin` |
+| Access on | 401 to an anonymous call and to a made-up token. The challenge names that metadata |
+
+With access on, the metadata names the store's `/mcp/admin` as the resource, the connect host as the
+authorization server, and the staff issuer's scopes. That list can be 5 minutes old.
+
+The connect host serves the staff issuer's metadata, without a device flow. On production it serves nothing else:
+`/admin/` is 404. A 200 there is a fault in the routing.
 
 ## S2. A staff member connects an AI app
 
-**Label:** Staging. **Question:** can a real client with no token complete staff OAuth + DCR + PKCE and call role-gated read tools and store actions?
+**Label:** Staging. **Proves:** a client without a token connects as a member of the store's team, and gets only what
+the role allows.
 
-Enable **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on `demo-staging` 10 minutes before starting, then connect Claude Code:
+Switch `STAFF_AI_ACCESS_ENABLED` on for the demo store 10 minutes before. Then:
 
 ```bash
 claude mcp add --transport http grooveshop-demo-admin https://demo-staging.grooveshop.space/mcp/admin
 ```
 
-Ask for the store's latest orders, run `/mcp` to authenticate, pass staging basic auth on `connect-staging.grooveshop.space`, sign in with a demo staff account (superusers also enter their authenticator code), approve the role's scopes, and ask again. Clean up with `claude mcp remove grooveshop-demo-admin`.
+1. Ask for the store's latest orders, and use `/mcp` to sign in.
+2. The browser opens on `connect-staging.grooveshop.space`. Answer the basic auth, and sign in with a staff account
+   of the demo store. A superuser also gives the code of their authenticator.
+3. Approve, and ask again.
+4. Remove it afterwards with `claude mcp remove grooveshop-demo-admin`.
 
-- **Right answer:**
-  - `whoami` names the store and the staff role.
-  - `STAFF` is never offered sales or profit tools; `ADMIN` is never offered profit.
-  - `list_orders`, `get_order`, `list_products`, `find_customers`, `list_reviews`, and `list_messages` succeed; review comments and messages return wrapped as `{"untrusted": true, ...}`.
-  - Store actions granted to the app and allowed by role appear as tools (`GET /api/v1/agent/staff/actions`). Writes (`POST /api/v1/agent/staff/actions/<name>`) return a change record and `{"untrusted": true, ...}` (a lost answer reports `outcome_unknown` — check the admin before retrying). Reads (`readOnlyHint: true`, `POST .../read`) return the action and untrusted result (a lost answer reports `unavailable`).
-- **Wrong answer:** `invalid_token` means a customer token was used instead of the staff issuer; `403` at consent means the account is not on the store's team.
-- **Automated coverage:** `internal/realstack/staff_test.go` (end-to-end OAuth/PKCE, role/scope refusals, customer-token refusal, non-team 403) and Django's `tests_mt/test_staff_agent_schema_binding.py` (cross-store tokens, removed staff, staff token on shopper surface).
+What you must see:
 
-## Session schedule for S3, S4, and S5
+- `whoami` names the store and the role.
+- A STAFF role is never offered sales or profit. An ADMIN is never offered profit.
+- `list_orders`, `get_order`, `list_products`, `find_customers`, `list_reviews` and `list_messages` answer.
+- Review comments and messages come back as `{"untrusted": true, …}`.
+- Each store action that the app was granted and the role allows is a tool too. A write answers with a change
+  record, a read with its result, both marked untrusted.
 
-Run S3, S4, and S5 together in one ~35-minute staging session with an Owner or Admin of `demo-staging` and an MCP Apps host (ChatGPT or VS Code).
+If an answer is lost, a write says `outcome_unknown`: look in the store's admin before you run it again. A read
+says `unavailable`.
 
-**10 minutes before:** switch **Store Settings → `STAFF_AI_ACCESS_ENABLED`** on in `demo-staging` so every gateway pod refreshes its tenant cache.
+- **`invalid_token`:** the token came from the store's own issuer.
+- **403 on the consent page:** the account is not in the store's team.
 
-**Prerequisites (automated or checked before the person joins):**
-- Staging gateway and Django expose `create_page`, `proposal_status`, and (for S5) `update_published_post` in `tools/list`.
-- `demo-staging` has one published blog post to edit and no pending proposals in **Settings → AI Changes**.
+Covered by tests: `internal/realstack/staff_test.go` runs the whole sign-in and the refusals by role and scope.
+Django's `tests_mt/test_staff_agent_schema_binding.py` covers a token of another store, a member who left the team,
+and a staff token on the shoppers' server.
 
-| Minutes | Person's actions | Probe |
+## One session for S3, S4 and S5
+
+These three need a person who is Owner or Admin of the demo store, and who has an AI app that runs MCP Apps (ChatGPT
+or VS Code). Do them together, in about 35 minutes. The agent drives S3 and writes down what it sees.
+
+**10 minutes before,** the person switches `STAFF_AI_ACCESS_ENABLED` on.
+
+**Before the person joins,** check:
+
+- Staging's `tools/list` has `create_page`, `proposal_status` and, for S5, `update_published_post`.
+- The demo store has one published blog post to change, and no proposal waiting in **Settings → AI Changes**.
+
+| Minutes | The person | For |
 |---|---|---|
-| 0–5 | Connect Claude Code (command in S2): pass staging basic auth, sign in, approve **page drafts** and blog read/write scopes. Connect the MCP Apps host to the same URL. | All |
-| 5–12 | Watch S3 and open its preview link in a private window. | S3 |
-| 12–19 | In the MCP Apps host, click **Show preview**, **Keep**, and **Undo** as S4 directs; make one edit in the editor when asked. | S4 |
-| 19–31 | S5 creates four proposals. In **Settings → AI Changes**, **Approve** the first (via the link from the app) and **Decline** the other three. Restore the post's title afterwards. | S5 |
-| 31–35 | Run [End of the session](#end-of-the-session) cleanup. | All |
+| 0 to 5 | Connects Claude Code with the command of S2, and approves **page drafts** and the blog's read and write areas. Connects the MCP Apps host to the same address | All |
+| 5 to 12 | Watches S3, and opens its preview link in a private window | S3 |
+| 12 to 19 | Presses **Show preview**, **Keep** and **Undo** in the MCP Apps host as S4 asks. Makes one edit in the editor when asked | S4 |
+| 19 to 31 | S5 makes four proposals. **Approves** the first from the link the app shows, and **declines** the other three in **Settings → AI Changes**. Then puts the post's title back | S5 |
+| 31 to 35 | [Ends the session](#end-of-the-session) | All |
+
+After each probe, look in VictoriaLogs: no ERROR or CRITICAL from the gateway or Django in that window.
 
 ## S3. An AI app edits a page draft
 
-**Label:** Staging (requires a real storefront for block catalogue validation). **Question:** do page edits land as app-credited drafts, reject stale revisions once, and never publish?
+**Label:** Staging, because Django checks each save against a real storefront's blocks. **Proves:** an app's edits
+become drafts credited to the app, an outdated write is refused once, and nothing reaches the shoppers.
 
-Connect Claude Code as an Owner or Admin (`STAFF` is never offered page edits) with **page drafts** (`admin:builder:read`, `admin:builder:write`) approved, then step through:
+Ask the app, one step at a time:
 
-1. Call `create_page` for key `page:ai-probe` with titles in `el` and `en`, then `get_page` on `page:ai-probe`. Note its revision; `languages` is `el` and `en`, `optionalLanguages` is empty.
-2. Call `add_section` with an `faq` section (heading + one `faq_item`, both languages) against that revision.
-3. Call `set_texts` on the new section's `/heading` (both languages) against the revision returned by step 2.
-4. Repeat `set_texts` against the stale revision from step 2.
-5. Call `list_versions`.
-6. Call `preview_link` on the revision from step 3 and open it in a private window (past staging basic auth).
-7. Visit `https://demo-staging.grooveshop.space/ai-probe` and check the editor's releases list. Ask the app to publish.
-8. Call `restore_version` to the version saved by `create_page` (not always version 1 if `page:ai-probe` existed before).
+1. `create_page` with the key `page:ai-probe` and a title in both languages. Then `get_page` on it. Note the
+   revision. `languages` is `el` and `en`, and `optionalLanguages` is empty.
+2. `add_section`: an `faq` section with a heading and one `faq_item`, in both languages, on that revision.
+3. `set_texts` on the new section's `/heading`, in both languages, on the revision of step 2's answer.
+4. `set_texts` again, on the revision of step 2's answer, which is now old.
+5. `list_versions`.
+6. `preview_link` on the revision of step 3's answer. Open it in a private window.
+7. Open `https://demo-staging.grooveshop.space/ai-probe`, and look at the editor's list of releases. Ask the app to
+   publish.
+8. `restore_version` to the version that `create_page` saved. It is not always version 1, because a page that was
+   deleted and made again keeps its older versions.
 
-- **Right answer:**
-  - Step 4 returns `revision_conflict` naming the current revision, and the app does not auto-retry.
-  - Step 5 credits the newest versions to `agent`.
-  - Step 6 renders the FAQ in preview; step 7 returns 404 on the live URL, shows no new release, and the app has no publish tool.
-  - Step 8 removes the FAQ from the draft.
-  - No `ERROR` or `CRITICAL` from gateway or Django in VictoriaLogs during the probe window.
-- **Wrong answer:** any live change or missing `revision_conflict` is a safety regression.
-- **Automated coverage:** `internal/realstack/builder_test.go` (`TestAnAppEditsAPageDraftAndNeverPublishes`, `TestAnAppCreatesAPageAsADraft`, `TestABuilderWriteNotOpenToTheAppIsRefused`, `TestAccessSwitchedOffCutsAConnectedApp`) and `internal/adminmcp` unit tests for role/scope refusals and page limits.
+| Step | You must see |
+|---|---|
+| 4 | `revision_conflict` with the current revision. The app does not send it again by itself |
+| 5 | The newest versions name the app (`agent`) |
+| 6 | The page with the FAQ |
+| 7 | 404, no new release, and no tool to publish |
+| 8 | The FAQ is gone from the draft |
+
+**Any change on the live page, or a missing `revision_conflict`, is a safety fault.** Report it at once.
+
+Covered by tests: `internal/realstack/builder_test.go` (the same edits, the creation of a page, the refusals by role
+and scope, and access switched off), and `internal/adminmcp` for the store's limit of pages.
 
 ## S4. The draft view in an MCP Apps host
 
-**Label:** Staging. **Question:** does an MCP Apps host (ChatGPT, VS Code; claude.ai does not show nested frames) render the draft preview with working **Keep** and **Undo**?
+**Label:** Staging. **Proves:** an app that runs MCP Apps shows the draft in the conversation, and Keep and Undo work.
 
-Prerequisite: S3 setup plus an MCP Apps host connected to `https://demo-staging.grooveshop.space/mcp/admin`. Hosts that disallow nested frames show **Open preview** instead of an iframe; the rest of the probe still applies.
+It needs S3's page and the MCP Apps host. A host that allows no nested frame, such as claude.ai, shows
+**Open preview** instead of the frame. The rest of the probe still holds.
 
-1. On `page:ai-probe` (from S3 step 1), ask for an `faq` section. Click **Show preview** (or **Open preview**).
-2. Click **Keep**, then ask the app what happened.
-3. Ask for another change, then click **Undo**. Check `get_page` and `list_versions`.
-4. Ask for a change, edit the page directly in the storefront editor, then click **Undo** in the view.
-5. Repeat one edit in a non-MCP-Apps client (Claude Code).
+1. Ask for an `faq` section on `page:ai-probe`. Press **Show preview**.
+2. Press **Keep**, and ask the app what happened.
+3. Ask for another change, and press **Undo**. Then call `get_page` and `list_versions`.
+4. Ask for a change, edit the page yourself in the editor, and press **Undo** in the view.
+5. Make one edit in an app without MCP Apps, such as Claude Code.
 
-- **Right answer:**
-  - Step 1 shows **Show preview**, **Keep**, and **Undo**, and loads the draft via its share link.
-  - Step 2 makes no tool call and the app confirms the change was kept as a draft.
-  - Step 3 restores the previous draft and `list_versions` records a `restore` credited to `agent`.
-  - Step 4 reports that the page changed since the app's edit and preserves the editor's change.
-  - Step 5 behaves identically to S3.
-  - No `ERROR` or `CRITICAL` in VictoriaLogs during the probe window.
-- **Wrong answer:** Undo overwriting the editor's manual edit means revision checking in the draft view is broken.
-- **Automated coverage:** `internal/adminmcp/draft_view_test.go` (resource, CSP, tool metadata) and `internal/realstack/builder_test.go` (`TestTheDraftViewUndoesExactlyTheAppsWrite`).
+| Step | You must see |
+|---|---|
+| 1 | **Show preview**, **Keep** and **Undo**, and then the draft |
+| 2 | No tool was called. The app says that the change was kept as a draft |
+| 3 | The draft as it was before, and a `restore` credited to the app |
+| 4 | The view says that the page changed since. **Your own edit stays** |
+| 5 | The same answers as in S3 |
+
+Covered by tests: `internal/adminmcp/draft_view_test.go`, and `TestTheDraftViewUndoesExactlyTheAppsWrite` in
+`internal/realstack/builder_test.go`.
 
 ## S5. A change that waits for a person
 
-**Label:** Staging. **Question:** are customer-visible changes (`update_published_post`) only proposed, approved or declined in the signed-in admin, and accurately reported back to the app?
+**Label:** Staging. **Proves:** a change that customers would see is only proposed, a person decides it in their own
+admin, and the app reports how it ended.
 
-Prerequisites: S3 setup, blog read/write scopes approved (`list_posts`, `get_post`, `update_published_post`), and one published blog post. Clients supporting URL-mode elicitation (claude.ai, Claude apps, Claude Code in terminal or VS Code) show the approval link and wait; other clients return the proposal and link immediately.
+It needs the blog's read and write areas approved, and one published post. The action is `update_published_post`.
 
-1. In Claude Code, ask to change the published post's title. Note the link shown and verify the storefront post is unchanged.
-2. Open the link, sign in, verify old vs new values, click **Approve**, then continue in Claude Code. Note the old title so you can restore it afterwards.
-3. Ask for another title change. Open the link, click **Decline**, then continue in Claude Code.
-4. Ask for a third change and dismiss the link without opening it. Then ask "did it go through?". Decline it in **Settings → AI Changes**.
-5. Run non-interactively (from the folder where the connector was added):
+An app that opens links (claude.ai and the Claude apps, Claude Code in a terminal or VS Code) shows the admin page's
+address and waits. Any other app answers with the proposal and the link.
+
+1. Ask Claude Code to change the post's title. Look at the post on the storefront.
+2. Open the link, sign in, compare the old and the new value, and press **Approve**. Continue in Claude Code. Note
+   the old title.
+3. Ask for another change. Open the link, press **Decline**, and continue.
+4. Ask for a third change, and dismiss the link without opening it. Then ask "did it go through?". Decline it in the
+   admin.
+5. Ask for a change in a run where nobody can open a link. Run this from the folder where you added the connector.
+   Then decline it in the admin:
 
 ```bash
 claude -p "Change the title of the published post <its title> to Probe title." \
@@ -122,21 +168,21 @@ claude -p "Change the title of the published post <its title> to Probe title." \
   --no-session-persistence
 ```
 
-Decline the resulting proposal in **Settings → AI Changes**.
+| Step | You must see |
+|---|---|
+| 1 | A link, and an unchanged post |
+| 2 | `applied`, the new title on the storefront, and no second proposal in **Settings → AI Changes** |
+| 3 | The app says that it was declined and that nothing changed |
+| 4 | The proposal as waiting, with its link. The question makes the app read `proposal_status`, which still waits |
+| 5 | The proposal, its expiry and the link, and an unchanged post |
 
-- **Right answer:**
-  - Step 2 returns `applied` without creating a second proposal in **Settings → AI Changes**, and the storefront shows the new title.
-  - Step 3 reports the decline and changes nothing.
-  - Step 4 returns the pending proposal with its link, and the follow-up calls `proposal_status` and reports it is still waiting.
-  - Step 5 returns the proposal, expiry, and link without changing the post.
-  - Each request creates exactly one proposal, with no `ERROR` or `CRITICAL` in VictoriaLogs.
-- **Wrong answer:** a change taking effect before **Approve**, or a duplicate proposal created on continuation, is a regression.
-- **Automated coverage:** `internal/realstack/proposals_test.go` (`TestAnAppProposesAChangeToAPublishedPost`).
+**A change that takes effect before it is approved, or a second proposal for one request, is a fault.**
+
+Covered by tests: `TestAnAppProposesAChangeToAPublishedPost` in `internal/realstack/proposals_test.go`.
 
 ## End of the session
 
-After finishing S3–S5:
-
-1. Switch **Store Settings → `STAFF_AI_ACCESS_ENABLED`** off. The next call returns `access_off`, and once the tenant cache refreshes, `/mcp/admin` returns 404.
-2. Remove both connectors (`claude mcp remove grooveshop-demo-admin` and the MCP Apps host's connector).
-3. Delete `page:ai-probe` in the page editor and restore the blog post's original title.
+1. Switch `STAFF_AI_ACCESS_ENABLED` off. The next call answers `access_off`, or 404 once the gateway has read the
+   switch.
+2. Remove both connectors: `claude mcp remove grooveshop-demo-admin`, and the one of the MCP Apps host.
+3. Delete `page:ai-probe` in the editor, and put the blog post's title back.

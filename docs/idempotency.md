@@ -1,42 +1,64 @@
 # Idempotency keys
 
-This page specifies how repeated state-changing checkout calls behave on UCP and ACP. Read it before changing idempotency handling, checkout refusals, or replay storage, and update the case table before changing the code. The code wins over this page.
+What a repeated call that changes something is answered, on UCP and on ACP. Read it before you change a key, a refusal
+of a checkout, or what a replay returns. **Change the table below before the code:** a test holds each row.
 
-One record format and one rule serve both surfaces (`internal/checkout/idempotency.go`). Each surface owns only its mapping from answers to final or retryable: `keptAgainstKey` (ACP, by HTTP status) and `nextAfter` (UCP, by refusal).
+One record and one rule serve both surfaces. Each surface only decides which of its answers are final.
 
-## Specification requirements
+| File | Holds |
+|---|---|
+| `internal/checkout/idempotency.go` | `KeyedCall`, `Fingerprint`, `TakeKey`, `HeldKey.Keep`, `KeepUnchanged`, `Free`, `keyVersion` |
+| `internal/checkout/claim.go` | The scripts that take, settle and free a key |
+| `internal/mcpsrv/ucp_refusal.go` | UCP: which refusals ask for the same call again (`nextAfter`), and `refusedToPlace` |
+| `internal/mcpsrv/ucp_idempotency.go` | UCP: taking a key, its replay, and `errKeyReused` |
+| `internal/acp/handler.go` | ACP: the same by status (`keptAgainstKey`) |
 
-- **UCP (`2026-08-25`, `signatures.md`, Replay Protection):**
-  - Keys are unique per client and per operation type, and stored for at least 24 hours (48 hours recommended).
-  - Same key + matching payload returns the cached response without re-executing.
-  - Same key + different payload is rejected with `409 Conflict` (REST) or `-32000` (MCP) without executing.
-  - Storage failure fails closed (`503` / unavailable).
-  - Platforms must generate a fresh key whenever they modify the payload.
-- **UCP (`checkout/index.md`, Complete Checkout):**
-  - A refusal that places no order carries the checkout (for example `incomplete` for a recoverable change).
-  - After a lost answer, the platform may retry the identical Complete Checkout call with the same key and must not use a new key for that retry.
-  - A new complete attempt once the checkout is ready again must use a fresh key, even if the payload is unchanged.
-- **ACP (`2026-04-17`, Idempotency):**
-  - Same key + identical body returns the original response with the same HTTP status (§6.3).
-  - HTTP 5xx responses are not cached against the key (§6.5).
-  - Responses are kept for at least 24 hours (§6.6).
+## What the specifications ask
+
+**UCP** (`signatures.md`, "Replay Protection", and "Complete Checkout"):
+
+- A key is unique for each client and each type of operation, and is kept for at least 24 hours.
+- The same key with the same payload returns the cached response. The call does not run again.
+- The same key with another payload is refused: -32000 on MCP. A platform must make a new key whenever it changes
+  the payload.
+- When the keys cannot be read or written, refuse the request.
+- An answer that places no order carries the checkout.
+- After a lost answer, the platform may send the identical complete again. It "MUST NOT use a new idempotency key
+  for that retry".
+- Once the checkout is ready again, a new complete needs a new key, even with the same payload.
+
+**ACP** (the idempotency RFC):
+
+- The same key with an identical body returns the original response with its status (§6.3).
+- A 5xx is not cached (§6.5). Other responses are kept for at least 24 hours (§6.6).
 
 ## The rule
 
-1. **Take the key first.** A call claims its idempotency key before reading the checkout or taking the checkout lock.
-2. **Keep final answers for 24 hours.** Any final answer, including a refusal, is stored against the key for 24 hours. Repeating the same call returns that stored answer, whatever has changed since.
-3. **Free the key on retryable answers.** An answer that asks for the same call again (outage, throttle, conflict, or unconfirmed store outcome) frees the key so the retry runs. The one exception is when the gateway does not know whether the key stored a refusal (row 5): the key is not freed.
-4. **Use a new key for a new attempt.** After a final refusal, a new attempt must use a new key, and the refusal text says so. After a lost answer, the platform either retries with the same key or reads the checkout first.
-5. **Store the refusal before updating the shown total.** A refused complete returns the checkout with its current total, and the next order is placed at the total last shown. The gateway therefore stores the refusal on the key first, and only then saves the new shown total on the checkout. If anything fails earlier, the checkout keeps its previous shown total, and the next call is judged against it.
-6. **Bound stored refusals in Redis.** Kept answers that placed no order use the caller's `answers` room pool ([redis-room.md](redis-room.md)), separate from checkout pools. One checkout's keys keep at most 20 answers to calls that changed nothing.
-   - Past either limit, a refused complete on an open checkout returns `throttled` with no wait and frees its key. Only a refusal needs room, so the platform can read the checkout, fix the issue, and complete immediately.
-   - Every other answer is returned as-is and its key is freed.
-   - No kept answer is evicted to make room, because evicting it would let its call run again.
-7. **Cap quoted request text.** A kept answer quotes at most 100 characters of any unbounded request string (an ID, a handler name, or an instrument type).
+1. **A call takes its key first,** before it reads the checkout or takes its lock.
+2. **A final answer is kept for 24 hours, a refusal included.** The same call again gets it, whatever has changed
+   since.
+3. **An answer that asks for the same call again frees the key:** an outage, a throttle, a conflict, an outcome that
+   the store has not confirmed. The same call then runs. One exception: when the call does not know whether its key
+   keeps the refusal, it asks for the same call without freeing the key (row 5).
+4. **A new attempt after a final refusal takes a new key,** and the refusal says so. After a lost answer, the
+   platform sends the same key, or reads the checkout first.
+5. **The key keeps a refusal before the checkout stores what it shows.** A refused complete shows the checkout with
+   the total now, and the next order is placed at the total last shown. If anything fails before that, the checkout
+   still holds the total it showed last, and every later call is judged at that.
+6. **Kept answers take room in Redis** ([redis-room.md](redis-room.md)), when they placed no order. One checkout's
+   keys keep at most 20 answers to calls that changed nothing.
+   - Past either limit, a complete refused on an open checkout is `throttled`, and its key is free. It names no
+     wait, because only a refusal needs the room. The platform reads the checkout, settles what it says and
+     completes at once.
+   - Every other answer is given as it is, and its key is free.
+   - No kept answer is dropped to make room: its call would run again.
+7. **A kept answer quotes at most 100 characters** of a text in the request that has no length limit: an id, a
+   handler, the type of an instrument (`maxQuoted`).
 
 ## The cases
 
-`K` is the first call's key, `K2` is a new key, and "again" means repeating the same call with `K`. Every row is a `complete` call unless noted otherwise.
+`K` is the key of the first call, and `K2` a new one. "Again" is the same call with `K`. The operation is a
+complete, unless a row says otherwise. `N/A` is a case that the surface cannot have.
 
 | # | Case | UCP | ACP | Key |
 |---|---|---|---|---|
@@ -80,42 +102,53 @@ One record format and one rule serve both surfaces (`internal/checkout/idempoten
 | 38 | Refused and kept, and gateway died or Redis failed before saving the shown total | Again: same refusal and checkout. `K2`: refused again, now stored | N/A | kept |
 | 39 | Refused so late that its claim expired, and a retry holds the key | `unavailable`, "send the same call again", which returns the second call's answer | The refusal; again returns the second call's answer | second call's |
 
-Each row maps to `TestIdempotency/<number>...` in `internal/integration/idempotency_test.go`. Single-surface rules (ACP create, ACP replay headers) live in `internal/integration/acp_idempotency_test.go`, and UCP refusal retention lives in `TestWhichRefusalsAKeyKeeps` (`internal/mcpsrv/ucp_refusal_test.go`).
+Each row's test is named after its number: `TestIdempotency/<number>…` in
+`internal/integration/idempotency_test.go`. The rules of ACP alone are in `acp_idempotency_test.go` there, and
+which refusals UCP keeps is in `TestWhichRefusalsAKeyKeeps` (`internal/mcpsrv`).
 
-## Gateway decisions beyond the specifications
+## Where the code decides more than the specification
 
-- **Payload equality.** UCP's REST spec hashes raw body bytes, but an MCP call carries a fresh JSON-RPC `id` on every request. The gateway therefore compares tool `arguments` as canonical JSON values, matching ACP §6.2. Changing any argument, including `meta`, is a different payload.
-- **Keeping 500 `order_placed` (row 12).** Even though ACP forbids caching 5xx responses, `order_placed` for an unsaved checkout is kept because the order already exists and the stored checkout may not reflect it.
-- **No open checkout on unkept UCP refusals (rows 5, 8, 27, 28).** A refused complete whose key does not keep the answer never shows an open checkout, following rule 5.
-- **No UCP record for missing checkouts (row 21).** Any caller can reach `/mcp`, so unknown IDs must not consume Redis space. ACP callers carry the store's token and do keep 404s.
-- **New key after a lost answer (row 25).** The lost refusal showed the new total, which the next order uses. Because the gateway cannot distinguish a lost answer from a read one, sending a new key without reading violates the UCP spec and places the order at that total.
-- **Replays reflect the original answer, not live state (rows 26, 30).** A replayed `requires_escalation` stays `requires_escalation` even after payment; platforms should call `get_checkout` for live state. A replayed cancel keeps the `expires_at` the canceled checkout had.
-- **Shown total is saved only after the key keeps the refusal (row 38).** Every other response shows a total only after storing it. If a failure occurs between the two writes, the checkout retains the prior shown total: Django refuses if the total differs and accepts if it matches again.
-- **Payload conflict applies only after the first call settles (rows 15, 33).** While the first call is in flight, the key stores no fingerprint yet, so `conflict` ("send it again shortly") is accurate for any payload because nothing has settled.
-- **Cancels bypass room limits (row 32).** Refusing a cancel for lack of Redis room would block a shopper over a cache record. Re-running the cancel changes nothing, and a missing checkout already tells the caller it may have been canceled.
-- **Unsigned UCP keys are scoped to the checkout (row 17).** UCP scopes keys per client and operation. Signed platforms are distinct clients, while unsigned callers cannot be told apart and must not collide across checkouts.
+- **What "the same payload" is.** UCP's REST text compares the raw body. An MCP call has a new JSON-RPC `id` each
+  time, so a retry never has the same bytes. The gateway compares the tool's `arguments` as JSON values, as ACP
+  does. Any changed argument, `meta` included, is another payload.
+- **`order_placed` is kept although it is a 5xx on ACP** (row 12). The order exists, and the stored checkout may not
+  say so.
+- **A refusal that its key does not keep shows no open checkout on UCP** (rows 5, 8, 27, 28). Point 5 of the rule is
+  why.
+- **UCP keeps nothing for a checkout that is not held** (row 21). The answer cannot change, and anyone reaches
+  `/mcp`, so ids that nobody holds must not fill Redis. ACP's callers carry the store's token.
+- **A new key after a lost answer is the platform's fault** (row 25). The lost refusal showed the new total, and the
+  next order is placed at it. The gateway cannot tell a lost answer from one that was read.
+- **A replay says what the call was answered, not how the checkout is now** (rows 26, 30). A platform reads that with
+  `get_checkout`. A replayed cancel names the `expires_at` that the canceled checkout had.
+- **The checkout stores what a refusal shows only after the key keeps it** (row 38). Every other answer shows a total
+  only once it is stored. A failure between the two writes leaves the total shown before: Django refuses an order
+  while the total differs, and takes it when it is that one again.
+- **Another payload is refused as such only once the key has an answer** (rows 15, 33). While the first call runs,
+  the key holds no fingerprint. "Send it again shortly" is then true for either payload, because nothing was done.
+- **A cancel is done even without room to keep its answer** (row 32). Refusing it would hold up a shopper for a
+  record. Run again, it changes nothing, and the answer for a checkout that is gone says that it may have been
+  canceled.
+- **An unsigned caller's key belongs to one checkout** (row 17). A signed platform is a client of its own. Unsigned
+  callers cannot be told apart, so one's key must not meet another's.
 
 ## The record
 
-- **Key format:** `ag:{schema}:idem:v4:{caller}:{operation}[:{checkout}]:{key}`.
-  - `{key}` is the SHA-256 hex digest of the platform's key so every key name has fixed length for Redis room accounting.
-  - `{caller}` is `acp`, `ucp`, or `ucp@<sha256(platform)>` for a signed UCP platform.
-  - `:{checkout}` is omitted for signed platforms and for `create` operations.
-- **In-flight value:** `inflight:<token>`, held for the maximum time a call can take when Django answers each request just inside its timeout.
-- **Settled value:** `{"request": "<fingerprint>", "answer": <answer>, "account": ...}` (with `account` omitted when uncounted), kept for 24 hours. A kept answer renders the buyer's contact and address, just as the checkout itself does.
-- **Unchanged-call counter:** `ag:{schema}:idem:v4:kept:{checkout}` counts answers kept for calls that changed nothing on that checkout (max 20) and expires with the last of them.
-- **Key versioning:** Bump `keyVersion` (`v4`) whenever the record shape, fingerprint, or rule changes, so records from another release are misses rather than misread.
+The key in Redis is `ag:{schema}:idem:v4:{caller}:{operation}[:{checkout}]:{key}`.
 
-## Source files
-
-| File | What it does |
+| Part | Is |
 |---|---|
-| `internal/checkout/idempotency.go` | `KeyedCall`, `Fingerprint`, `TakeKey`, `HeldKey.Keep`, `KeepUnchanged`, `Free`, `keyVersion` |
-| `internal/checkout/claim.go` | `inflight:` claim script and lease |
-| `internal/mcpsrv/ucp_idempotency.go` | UCP key claim, replay, settle, and `errKeyReused` (`-32000`) |
-| `internal/mcpsrv/ucp_refusal.go` | `nextAfter` and `refusedToPlace` |
-| `internal/mcpsrv/helpers.go` | `maxQuoted` (100-character quote cap) |
-| `internal/acp/handler.go` | ACP key handling and `keptAgainstKey` |
-| `internal/integration/idempotency_test.go` | `TestIdempotency` (rows 1–39) |
-| `internal/integration/acp_idempotency_test.go` | ACP-specific idempotency tests |
-| `internal/mcpsrv/ucp_refusal_test.go` | `TestWhichRefusalsAKeyKeeps` |
+| `{caller}` | `acp`, `ucp`, or `ucp@` and the hash of the platform that signed the call |
+| `{checkout}` | Left out for a signed platform, and for a create |
+| `{key}` | The hash of the platform's key, so that every name has one length, which the room counts |
+
+| While | It holds |
+|---|---|
+| The call runs | `inflight:<token>`, for as long as a call can take when Django answers each request just inside its timeout |
+| The answer is kept | `{"request": <fingerprint>, "answer": <the answer>}` for 24 hours, and the `account` whose room it takes, if any |
+
+- A kept answer holds the buyer's contact and address, as the checkout itself does.
+- `ag:{schema}:idem:v4:kept:{checkout}` counts the answers that one checkout's keys keep to calls that changed
+  nothing. It ends with the last of them.
+- **Bump `keyVersion` when the shape of the record, the fingerprint or the rule changes.** A record of another
+  release is then a miss, and never misread.

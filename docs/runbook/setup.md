@@ -1,16 +1,19 @@
-# Runbook setup: staging and local
+# Setup for the probes: staging and local
 
-This page explains how to load the shell helpers (`scripts/agent-lib.sh`), create a throwaway UCP signing key for staging, and run the gateway locally in Docker. Set up your shell here before running probes in [shopper-probes.md](shopper-probes.md).
+How to get a shell in which the probes of this runbook run: the helpers, a platform that signs its calls, and the
+gateway in local Docker. Do this before [shopper-probes.md](shopper-probes.md).
 
-## Client helpers
+## The helpers
 
-Every probe uses `scripts/agent-lib.sh`, sourced from the repository root. Request bodies pass over stdin so non-ASCII text (such as Greek product queries and addresses) is not mangled on Windows.
+Every probe uses `scripts/agent-lib.sh`. Source it from the repository's root. It sends bodies over stdin, because
+Windows turns Greek letters in an argument into question marks.
 
 ## Staging
 
-Use the demo store (`demo-staging.grooveshop.space`). Its accounts are designated for testing, it is the only staging store whose OAuth paths skip basic auth, and it has cash on delivery, BOX NOW pay on the go, and Viva enabled.
+Use the demo store. Its accounts are the ones testers may use, and it is the only staging store whose sign-in paths
+skip basic auth. It has cash on delivery, BOX NOW pay on the go and Viva.
 
-### Unsigned platform setup
+### Without a signature
 
 ```bash
 . scripts/agent-lib.sh
@@ -18,11 +21,14 @@ export GW=https://demo-staging.grooveshop.space STORE=demo-staging.grooveshop.sp
 export UCP_PROFILE=https://raw.githubusercontent.com/vasilistotskas/grooveshop-agent-gateway/main/testdata/fixtures/ucp/runbook_platform_profile.json
 ```
 
-The gateway fetches platform profiles only over public HTTPS, so staging uses the fixture in the public repository. That profile defines no webhook URL (so staging delivers nothing) and publishes no signing key (so calls are unsigned and `get_order` refuses them).
+The gateway fetches a platform's profile only over public https, so staging uses the one in this public
+repository. That profile names no webhook, so staging delivers nothing. It publishes no key either, so its calls
+are unsigned and `get_order` refuses them.
 
-### Signed platform setup (required for U1 `get_order` and U5)
+### With a signature
 
-Generate a throwaway key and a profile that publishes it, then host the profile at a public HTTPS URL (such as an unlisted gist):
+U1 and U5 need it. Make a throwaway key and a profile that publishes it, and put the profile at a public https
+address. An unlisted gist works, because its raw URL is public:
 
 ```bash
 KEY="$(mktemp -d)/platform.key"
@@ -32,14 +38,18 @@ export UCP_SIGNING_KEY="$KEY"
 export UCP_PROFILE="<the gist's raw URL of profile.json, from its Raw button>"
 ```
 
-With `UCP_SIGNING_KEY` set, `scripts/agent-lib.sh` signs every `/mcp` call via `go run ./cmd/ucp-sign post`, so source it from the repository root. Delete the gist, `signed-profile.json`, and `$KEY` when done.
+With `UCP_SIGNING_KEY` set, the helpers sign every `/mcp` call. Signing runs the Go tool, so stay in the
+repository's root. Delete the gist, `signed-profile.json` and the key when you are done.
 
 ## Local (Docker)
 
-Neither `kubectl port-forward` nor a plain `go run` works for `/mcp`, because the MCP SDK returns 403 for a tenant `Host` header arriving on a loopback address. Run the gateway in Docker so requests arrive on a non-loopback address.
+Run the gateway in a container. `kubectl port-forward` and a plain `go run` both fail on `/mcp`: the MCP SDK
+answers 403 to a store's `Host` on a loopback connection.
 
-1. Add `AGENT_GATEWAY_INTERNAL_SECRET`, `AGENT_GATEWAY_INTERNAL_URL=http://agent-gateway-local:8080`, and (if testing `openid`) `IDP_OIDC_PRIVATE_KEY` to Django's environment, then restart Django.
-2. Start a private Redis and the gateway on Django's Docker network:
+1. Add these to Django's environment, then restart it: `AGENT_GATEWAY_INTERNAL_SECRET`,
+   `AGENT_GATEWAY_INTERNAL_URL=http://agent-gateway-local:8080`, and `IDP_OIDC_PRIVATE_KEY` if you want
+   `openid`.
+2. Start a Redis and the gateway on Django's network:
 
 ```bash
 NET=grooveshop-django-api_grooveshop-backbone
@@ -55,7 +65,7 @@ docker run -d --name agent-gateway-local --network $NET -p 127.0.0.1:18080:8080 
   "gro0ve/grooveshop-agent-gateway:$(git describe --tags --abbrev=0)"
 ```
 
-3. Point `scripts/agent-lib.sh` at the local container. `ENV=development` allows plain HTTP platform profiles served from any container on the same network. To sign calls, serve the profile from `cmd/ucp-sign keygen` and set `UCP_SIGNING_KEY` as in staging:
+3. Point the helpers at it:
 
 ```bash
 . scripts/agent-lib.sh
@@ -63,8 +73,16 @@ export GW=http://127.0.0.1:18080 STORE=demo.localhost
 export UCP_PROFILE="http://<your-container>:8090/profile.json"
 ```
 
-### Local gotchas
+`ENV=development` lets the gateway fetch a profile over plain http, so serve one from any container on that
+network. To sign, serve the profile that `go run ./cmd/ucp-sign keygen` printed, and set `UCP_SIGNING_KEY` as for
+staging.
 
-- **Use `127.0.0.1`, not `localhost`.** `*.localhost` resolves to `::1` in Node, while Docker publishes on `127.0.0.1`.
-- **Celery may be stopped.** Run outbox delivery directly in `manage.py shell` inside `schema_context("demo")` with `agent.outbox.deliver_due()`.
-- **Local store data differs.** `demo.localhost` has only flat-rate delivery and no Viva; `fyteia.localhost` has its features enabled.
+When you are done: `docker rm -f agent-gateway-local agent-redis-local`.
+
+### What surprises people locally
+
+- Use `127.0.0.1`, not `localhost`. Node resolves `*.localhost` to `::1`, and Docker publishes on `127.0.0.1`.
+- `celery_worker` may not be running. Run a task yourself in `manage.py shell`, inside `schema_context("demo")`.
+  The order events that wait in Django's outbox go out with `agent.outbox.deliver_due()`.
+- The local stores differ. `demo.localhost` has only flat-rate delivery and no Viva. `fyteia.localhost` has its
+  features on.

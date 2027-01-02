@@ -1,24 +1,36 @@
-# Shopper probes: smoke, MCP, UCP, and ACP
+# Shopper probes: smoke, MCP, UCP and ACP
 
-Hands-on probes for the public shopper surfaces: discovery, feeds, MCP commerce and account tools, UCP checkout and webhooks, and ACP checkout. Source `scripts/agent-lib.sh` and set `GW`, `STORE`, and `UCP_PROFILE` first ([setup.md](setup.md)).
+Probes of everything a shopper's agent uses: discovery, feeds, the shop tools, linked accounts, and checkout over UCP
+and ACP. Each says what it proves, what you must see, and what a wrong answer means.
+
+Except for the smoke check, set up your shell first ([setup.md](setup.md)). The labels say where a probe may run
+([index](../agent-protocols-runbook.md#where-a-probe-may-run)).
 
 ## Smoke check
 
-**Label:** Smoke (production-safe). **Time:** about 1 minute. **Question:** do all public agent surfaces still answer and agree with each other after a deploy?
+**Label:** Smoke. **Takes:** a minute. **Proves:** after a production change, every agent surface still answers and
+agrees with the others.
 
-Checks discovery documents, feeds, ACP auth refusal, MCP `initialize` and `tools/list`, ARD capabilities vs `tools/list`, OAuth metadata and JWKS, `/mcp/admin` gating, and that a store with its catalogue off stays off.
-
-From the repository root:
+From the repository's root:
 
 ```bash
 bash scripts/agent-smoke.sh production   # or staging
 ```
 
-- **Right answer:** `SMOKE PASSED`, exit 0.
-- **Wrong answer:** any `FAIL` line names the exact check that broke (status code, missing tool, ARD/tools drift, missing JWKS key, or `/mcp/admin` mismatch).
-- **Expected store differences:** a store with loyalty enabled serves one extra tool (`my_loyalty_points`). A store with its catalogue and cart off serves only `get_order`, `get_store_policies`, `track_order` (plus `my_orders` if customer accounts are on) and returns 404 on UCP, ACP, and feeds.
+It checks the discovery documents, the feeds, ACP's refusal without a token, MCP `initialize` and `tools/list`,
+that the advertised tools are the listed ones, the OAuth documents and their key, `/mcp/admin`, and that a store
+with its catalogue off stays off.
 
-### Official client checks (production-safe)
+- **Right:** `SMOKE PASSED`, exit 0.
+- **Wrong:** each `FAIL` line names the check that broke.
+
+Stores differ on purpose. One with loyalty on lists one tool more. One with its cart and catalogue off lists only
+`get_order`, `get_store_policies` and `track_order`, with `my_orders` while its customer accounts are on, and
+answers 404 on UCP, ACP and the feeds.
+
+### With the official tools
+
+These are safe on production too:
 
 ```bash
 # MCP Inspector
@@ -31,15 +43,17 @@ ucp-schema validate profile.json \
   --def business_schema --response --op read --json
 ```
 
-- **Right answer:** Inspector lists the store's tools without error, and `ucp-schema validate` outputs `{"valid":true}`. Every `spec` and `schema` URL in the profile returns 200.
-- **Wrong answer:** schema validation errors mean the gateway's UCP profile drifted from the vendored `2026-08-25` schema.
-- **Tool quirk:** `ucp-schema compose` accepts one root capability at a time; running it on the whole profile fails with `multiple root capabilities found`, which is a CLI limitation, not a gateway defect.
+- **Right:** Inspector lists the store's tools, and `ucp-schema` prints `{"valid":true}`. Every `spec` and
+  `schema` URL in the profile answers 200.
+- **Wrong:** a schema error means that the store's profile no longer fits the vendored spec.
+- `ucp-schema compose` takes one root capability at a time. On a whole profile it stops with "multiple root
+  capabilities found". That is the tool, not a fault of the gateway.
 
-## MCP probes
+## MCP
 
 ### M1. Browse and fill a cart
 
-**Label:** Staging. **Question:** can a guest agent browse products, build a cart, inspect delivery/payment options, and produce a storefront `/cart/claim` link?
+**Label:** Staging. **Proves:** an agent can shop as a guest, up to the store's own checkout page.
 
 ```bash runbook
 tool search_products '{"query":"θήκη","limit":3}' | j 't.products.map(p=>[p.id,p.name,p.effectivePrice].join(" | ")).join("\n")'
@@ -52,43 +66,54 @@ tool get_payment_methods | j 'JSON.stringify(t.methods.map(m=>m.providerCode))'
 tool get_checkout_link "{\"cartId\":\"$CART\"}" | j 't.url'
 ```
 
-- **Right answer:** products with VAT-inclusive prices, a cart total with 1 line item, delivery options, payment provider codes, and a `/cart/claim?uuid=` URL.
-- **Wrong answer:** empty search results mean broken search or mangled Greek encoding (check `scripts/agent-lib.sh` stdin usage); a 404 or missing link means tenant resolution or storefront link building failed.
+- **Right:** products with prices that include VAT, a cart with a total, delivery options, payment methods, and a
+  `/cart/claim?uuid=` link.
+- **Wrong:** no search results mean that search is down, or that the Greek word was mangled on its way.
 
 ### M2. Link an account and read `my_*`
 
-**Label:** Staging. **Question:** can a client with no token complete OAuth + DCR + PKCE and read a shopper's `my_orders`, `my_loyalty_points`, and `my_favourites`?
+**Label:** Staging. **Proves:** a client that starts without a token can link a shopper's account and read their
+orders.
 
-Flow: anonymous `my_orders` returns 401 with `WWW-Authenticate` (`resource_metadata` + scopes) → client reads metadata → Dynamic Client Registration (DCR) → shopper signs in and approves consent → client redeems PKCE code → retries `my_*`.
+1. An anonymous `my_orders` is a 401 with a challenge.
+2. The client reads the store's metadata and registers itself.
+3. The shopper signs in and approves.
+4. The client redeems the code with PKCE and calls again.
 
-With Claude Code:
+In Claude Code:
 
 ```bash
 claude mcp add --transport http grooveshop-demo https://demo-staging.grooveshop.space/mcp
 ```
 
-Ask Claude Code for your orders, run `/mcp` to authenticate, complete staging basic auth + demo account sign-in + consent in the browser, then ask again. Clean up with `claude mcp remove grooveshop-demo`.
+Ask for your orders, then use `/mcp` to sign in. In the browser answer the staging basic auth, sign in with a demo
+account and approve. Ask again. Remove it afterwards with `claude mcp remove grooveshop-demo`.
 
-With MCP Inspector (from a terminal that can open a browser):
+With MCP Inspector, from a terminal that can open a browser:
 
 ```bash
 npx -y @modelcontextprotocol/inspector --cli https://demo-staging.grooveshop.space/mcp --transport http --method tools/call --tool-name my_orders
 ```
 
-- **Right answer:** `my_orders`, `my_loyalty_points`, and `my_favourites` return the signed-in shopper's data.
-- **Wrong answer:**
-  - `unknown tool` (`-32602`) with no 401 challenge: the store has `features.customerAccounts` turned off (bearers sent anyway are ignored).
-  - `404` on a call carrying a bearer right after turning customer accounts off: a pod's tenant cache (up to ~2 × `TENANT_CACHE_TTL`) still thinks accounts are on while Django returns 404; anonymous calls are unaffected.
-  - `401` on `/identity/o/authorize` on staging: expected until you pass staging basic auth in the browser.
-- **Automated coverage:** `internal/realstack/signin_test.go` (`TestRealSignInLinksAnAccount`, `TestAuthorizeRefusesAResourceThatIsNotTheStore`).
+- **Right:** `my_orders`, `my_loyalty_points` and `my_favourites` return that shopper's data.
+- **`unknown tool` (-32602), without a challenge:** the store has customer accounts off. A bearer that the client
+  still sends is ignored.
+- **404 with a bearer, 200 without:** accounts were switched off minutes ago, and this pod's copy of the store
+  still says on. It ends within two `TENANT_CACHE_TTL`s.
+- **401 at `/identity/o/authorize`:** expected on staging until you answer the basic auth.
+
+An automated session may not put the staging password in a file, so a person signs in. The real-stack test
+(`internal/realstack/signin_test.go`) runs the whole flow, and the refusal of a token made for another resource.
 
 ### M3. Discovery documents
 
-**Label:** Smoke. Covered by the [smoke check](#smoke-check): `/mcp/server-card`, `/.well-known/ard.json`, and `/.well-known/ai-catalog.json` return 200, and ARD capabilities match `tools/list` exactly.
+**Label:** Smoke. The [smoke check](#smoke-check) covers it: `/mcp/server-card`, `/.well-known/ard.json` and
+`/.well-known/ai-catalog.json` answer 200, and their capabilities are exactly the listed tools.
 
 ### M4. A real agent shops by itself
 
-**Label:** Staging. **Question:** can an unscripted AI agent discover and use the MCP tools without errors? Leaves one guest cart and places no order.
+**Label:** Staging. **Proves:** a real agent finds its way through the tools without a script. It leaves one guest
+cart and places no order.
 
 Save as `mcp.json`:
 
@@ -102,18 +127,20 @@ claude -p "Find a USB-C cable at this store, tell me its price with VAT, put one
   --mcp-config mcp.json --strict-mcp-config --allowedTools "$T" --model haiku --no-session-persistence
 ```
 
-- **Right answer:** returns a product, its VAT-inclusive price, delivery options to Greece, and a working `/cart/claim` URL, with no tool errors.
-- **Wrong answer:** repeated tool errors indicate unclear tool schemas or descriptions.
+- **Right:** a product, its price, delivery options and a `/cart/claim` link, without tool errors.
+- **Wrong:** repeated tool errors mean that a tool's schema or description does not say enough.
 
-## UCP probes
+## UCP
 
-UCP runs over `/mcp` using the five canonical checkout tools plus `get_order`, each carrying `meta.ucp-agent.profile`.
+UCP runs over `/mcp`: the five checkout tools and `get_order`, each with `meta.ucp-agent.profile`.
 
-`get_order` requires an RFC 9421 signature from the platform whose signed `create_checkout` placed the order, and a signed checkout answers only its signer. Set `UCP_SIGNING_KEY` and a matching `UCP_PROFILE` ([setup.md](setup.md#signed-platform-setup-required-for-u1-get_order-and-u5)) before running U1 or U5.
+`get_order` serves only a signed request, by the platform whose signed `create_checkout` placed the order. So run
+U1 and U5 signed ([setup](setup.md#with-a-signature)).
 
 ### U1. Buy with cash on delivery
 
-**Label:** Staging. **Question:** does UCP checkout progress from creation to a placed cash-on-delivery order and read back matching totals?
+**Label:** Staging. **Proves:** a checkout goes from nothing to a placed order, which reads back with the same
+totals.
 
 ```bash runbook
 BUYER='{"first_name":"Runbook","last_name":"Buyer","email":"runbook+ucp@example.com","phone_number":"+306912345678"}'
@@ -133,18 +160,31 @@ tool get_order "{\"meta\":$(ucp_meta),\"id\":\"$ORDER\"}" | j 'JSON.stringify({i
 tool track_order "{\"orderUuid\":\"$ORDER\"}" | j 't.status'
 ```
 
-- **Right answer:** `incomplete`, `ready_for_complete`, `completed` with an order label, `get_order` with identical totals (`subtotal`, `fulfillment`, `fee`, `total`), and `PENDING` from `track_order`. Replaying `complete_checkout` with the same `$KEY` returns the same order.
-- **Wrong answer:**
-  - `signature_missing` at `get_order`: `UCP_SIGNING_KEY` was not set.
-  - `incomplete` after `update_checkout`: check `messages` — omitting `address_region` lists valid region codes; omitting `fulfillment` clears delivery because `update_checkout` is a full replacement (payment selection is kept if omitted).
-  - `street_number_missing` (or `street_number_is_postcode`) at `$.fulfillment.methods[0].destinations[0].street_address`: Django could not split the house number from `street_address` (put floor/flat in `extended_address`).
-  - `pickup_point_unknown` at `$.fulfillment.methods[1].selected_destination_id`: the pickup point ID is not in the store's catalogue. For pickup, use `type: "pickup"` with `line_item_ids` and a `selected_destination_id` from the listed ACS points or `find_pickup_points` (e.g. `boxnow:GR:25`), with no shipping address.
-  - `payment_method_changed` or `payment_fee_added`: `complete_checkout` never places an order at an unshown total. Select the method via `update_checkout` first, then complete with a new idempotency key (the old key keeps the refusal).
-- **Automated coverage:** `internal/realstack/order_create_test.go` covers ACS Smartpoint COD pickup, BOX NOW online pickup, missing house number refusal, and mid-checkout `cart_changed` refusal.
+- **Right:** `incomplete`, `ready_for_complete`, `completed` with an order, the same totals from `get_order`, and
+  `PENDING`. The same complete with the same key returns the same order.
+- **It stops at `get_order` with `signature_missing`:** the calls were not signed.
+
+When the update stays `incomplete`, its `messages` say why:
+
+| Message | Cause |
+|---|---|
+| `missing` at `address_region`, with a list of codes | The region was left out, or is not one of the country's |
+| `missing` at the destination | `fulfillment` was left out. An update replaces the whole checkout, except the payment method |
+| `street_number_missing`, `street_number_is_postcode` | Django could not split the street line. Write the number after the street, and a floor in `extended_address` |
+| `pickup_point_unknown` | The store's catalogue does not hold the point |
+| `payment_method_changed`, `payment_fee_added` | The complete named a method that changes the total. Select it with `update_checkout`, then complete with a **new** key |
+
+To pick up at a point instead, choose the `pickup` method: its `line_item_ids` name the lines, and its
+`selected_destination_id` is a point it lists or a `destinationId` from `find_pickup_points`, such as
+`boxnow:GR:25`. Send no address.
+
+`internal/realstack/order_create_test.go` covers a pickup at an ACS point and at a BOX NOW locker, a street without
+a number, and a cart changed after it was shown.
 
 ### U2. Hosted payment hands off to the buyer
 
-**Label:** Staging. **Question:** does an online payment method hand off to Viva's hosted checkout page instead of attempting agent payment? Never open the returned link so no payment is made.
+**Label:** Staging. **Proves:** an online payment is handed to the buyer on Viva's page. **Never open the link,** so
+that no payment is made.
 
 ```bash
 VIVA="<the viva_wallet id from get_payment_methods>"
@@ -156,16 +196,21 @@ ID=$(j 't.id' <<<"$R")
 tool complete_checkout "{\"meta\":$(ucp_meta "$(uuid)"),\"id\":\"$ID\",\"checkout\":{\"payment\":{}}}" | j 'JSON.stringify({status:t.status,continue_url:t.continue_url,messages:(t.messages||[]).map(m=>m.code)})'
 ```
 
-- **Right answer:** `requires_escalation`, `continue_url` on Viva's **demo** host (`demo.vivapayments.com`), message `payment_required` with severity `requires_buyer_input` stating when the link expires, and `expires_at` matching `paymentDecidedBy`. Passing `"payment":{}` uses the `pay_way_id` stored on the checkout.
-- **Wrong answer:** a `continue_url` on Viva's production host means staging has live credentials (stop immediately); `payment_link_failed` means Viva rejected session creation (check gateway/Django logs).
+- **Right:** `requires_escalation`, a `continue_url` on Viva's **demo** host, the error `payment_required` that
+  says until when the link can be paid, and `expires_at`, when the store will have decided the order. `"payment":{}`
+  names no instrument, so the method that the checkout holds is used.
+- **`continue_url` on Viva's live host:** staging has live credentials. Stop, and report it.
+- **`payment_link_failed`:** Viva refused to open the page. Read the logs of the gateway and Django.
 
 ### U3. Signed order webhook
 
-**Label:** Local. **Question:** are order events delivered from Django's outbox with a valid RFC 9421 ES256 signature and `Content-Digest`? Staging has no public sink to receive webhooks.
+**Label:** Local. **Proves:** an order event reaches the platform, signed so that it can prove the sender. Staging has
+no public address to receive one.
 
-1. Serve a platform profile whose `dev.ucp.shopping.order` capability sets `config.webhook_url` to a local HTTP sink on Django's Docker network.
-2. Place an order as in U1.
-3. Deliver due outbox rows from `manage.py shell`:
+1. Serve a profile whose `dev.ucp.shopping.order` capability has `config.webhook_url` pointing at a small HTTP
+   server on Django's network.
+2. Place an order as in U1. Its event waits in Django's outbox.
+3. Send what is due, in `manage.py shell`:
 
 ```python
 from django_tenants.utils import schema_context
@@ -175,16 +220,20 @@ with schema_context("demo"):
     print(deliver_due())  # {'delivered': 1}
 ```
 
-- **Right answer:** the sink receives the order payload with:
-  - `Content-Digest` matching the SHA-256 of the raw body;
-  - `Signature` / `Signature-Input` verifying as ES256 against the matching `kid` JWK in `/.well-known/ucp`;
-  - `Webhook-Id` equal to the outbox row ID and `Webhook-Timestamp` equal to `occurred_at`;
-  - returning `503` once leaves the row `pending`, and the retry sends the same `Webhook-Id` and `Webhook-Timestamp`.
-- **Wrong answer:** signature verification failure means a signing key mismatch or body mutation; `{'delivered': 0}` means the outbox row was not created or is not yet due.
+Check at the receiving end:
+
+- `Content-Digest` is the SHA-256 of the raw body.
+- The signature, rebuilt from `Signature-Input`, verifies as ES256 with the key of the same `kid` in the store's
+  `/.well-known/ucp`.
+- `Webhook-Id` is the id of the outbox row, and `Webhook-Timestamp` its `occurred_at`.
+- The body is the whole order.
+- Answer 503 once: the row stays `pending`, and the next attempt carries the same two headers.
+
+**Wrong:** `{'delivered': 0}` means that no event was written, or that none is due yet.
 
 ### U4. Cancel
 
-**Label:** Staging. **Question:** does `cancel_checkout` cancel an open UCP checkout?
+**Label:** Staging. **Proves:** an open checkout can be canceled.
 
 ```bash runbook
 PID=$(tool search_products '{"query":"θήκη","limit":1}' | j 't.products[0].id')
@@ -192,14 +241,16 @@ R=$(tool create_checkout "{\"meta\":$(ucp_meta),\"checkout\":{\"line_items\":[{\
 tool cancel_checkout "{\"meta\":$(ucp_meta "$(uuid)"),\"id\":\"$(j 't.id' <<<"$R")\"}" | j 't.status'
 ```
 
-- **Right answer:** `canceled`.
-- **Wrong answer:** `checkout_closed` means the checkout was already canceled; `conflict` means an order is in progress or placed.
+- **Right:** `canceled`.
+- **`checkout_closed`:** it was already canceled, or has placed its order.
+- **`conflict`:** its order is being placed.
 
 ### U5. A signed request through the edge
 
-**Label:** Staging. **Question:** do Cloudflare and Traefik forward `Host`, path, `Content-Type`, and body bytes unchanged so RFC 9421 signatures verify?
+**Label:** Staging. **Proves:** Cloudflare and Traefik pass a signed request on unchanged. A signature covers its
+`Host`, path, `Content-Type` and body.
 
-Set up a signing platform ([setup.md](setup.md#signed-platform-setup-required-for-u1-get_order-and-u5)), then run:
+Set up a signing platform ([setup](setup.md#with-a-signature)), then:
 
 ```bash
 . scripts/agent-lib.sh
@@ -210,20 +261,25 @@ tool get_order "{\"meta\":$(ucp_meta),\"id\":\"$UNKNOWN\"}" | j 't.messages[0].c
 UCP_SIGNING_KEY= tool get_order "{\"meta\":$(ucp_meta),\"id\":\"$UNKNOWN\"}"
 ```
 
-- **Right answer:** the signed call prints `not_found` (signature verified, order not owned by this platform); the unsigned call returns HTTP 401 with JSON-RPC error `signature_missing`.
-- **Wrong answer:** `signature_invalid` or `digest_mismatch` on the signed call means Cloudflare or Traefik altered a signed header or the body. Gateway logs do not record which component differed, so compare the sent request against what the pod received.
+- **Right:** the signed call prints `not_found`: the signature verified, and the order is not this platform's. The
+  unsigned one prints the error `signature_missing`, which comes with HTTP 401.
+- **`signature_invalid` or `digest_mismatch` on the signed call:** something on the way changed what was signed.
+  The log does not say what, so compare the request as sent with what the pod received.
 
 ## ACP probes
 
-ACP requires the tenant's `acp_bearer_token`, an `API-Version` header on every call (sent by the `acp` helper; missing returns 400 `missing_api_version`), and an `Idempotency-Key` on every POST. Without the token, every call returns 401.
+ACP needs the store's `acp_bearer_token`. Without it every call is 401. The `acp` helper sends `API-Version`, and
+every POST needs an `Idempotency-Key`, its last argument.
 
 ```bash
 export ACP_TOKEN="<the demo tenant's acp_bearer_token>"
 ```
 
+An automated session may not read that token from the database, so a person gives it.
+
 ### A1. Buy with cash on delivery
 
-**Label:** Staging (requires the demo tenant's token). **Question:** can an ACP platform create a session, set buyer/address and fulfillment, complete with cash on delivery, and read the order back?
+**Label:** Staging. **Proves:** a platform can create a session, fill it, complete it and read it back.
 
 ```bash runbook
 PID=$(tool search_products '{"query":"θήκη","limit":1}' | j 't.products[0].id')
@@ -240,14 +296,17 @@ acp POST "/checkout_sessions/$ID/complete" '{"payment_data":{}}' "$(uuid)" | tai
 acp GET "/checkout_sessions/$ID" | sed '$d' | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const d=JSON.parse(s);console.log(d.status,d.order?.id,d.continue_url)})'
 ```
 
-- **Right answer:** `HTTP 201`, `HTTP 200`, `HTTP 200`, `HTTP 200`, then `completed`, an order ID, and a `continue_url` on `/checkout/success/`. Region names in `state` match regardless of case or Greek accents.
-- **Wrong answer:** `401` means `ACP_TOKEN` is missing or wrong; `400 missing_api_version` means `API-Version` was omitted; `400 invalid` at `$.currency` means the store uses a different currency.
+- **Right:** `HTTP 201`, three times `HTTP 200`, then `completed`, an order and a `continue_url` on
+  `/checkout/success/`. The region in `state` matches in capitals and without its accent.
+- **401:** the token is missing or wrong.
+- **400 `invalid` at `$.currency`:** the store sells in another currency.
 
 ### A2. Cancel
 
-**Label:** Staging. **Question:** does ACP cancel an open session and reject a second cancel?
+**Label:** Staging. **Proves:** an open session can be canceled once.
 
-Run `acp POST "/checkout_sessions/$ID/cancel" '' "$(uuid)"` against an open session ID from create.
+Create a session as in A1, then run `acp POST "/checkout_sessions/$ID/cancel" '' "$(uuid)"` twice, each time with a
+new key.
 
-- **Right answer:** `200` with status `canceled`, and `405` on a second cancel with a new key.
-- **Wrong answer:** `405` on the first cancel means the session already placed or completed an order.
+- **Right:** 200 with `canceled`, then 405.
+- **405 at once:** the session had already placed its order.

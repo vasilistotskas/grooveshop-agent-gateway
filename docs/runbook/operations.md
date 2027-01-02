@@ -1,30 +1,46 @@
-# Operational procedures: key moves, stuck checkouts, and signing keys
+# Operating the gateway: key moves, stuck checkouts, signing keys
 
-Day-2 operational procedures for `grooveshop-agent-gateway` in staging and production: deploying a release that bumps Redis key versions, handling a checkout stuck in `complete_in_progress`, and provisioning or rotating store webhook signing keys.
+What to do before a release that moves a key in Redis, when a checkout stays in progress, and when a store's signing
+key must be created or replaced. For the person or agent that deploys or answers an alert.
+
+The gateway's Redis is its own instance, `redis-gateway`, database **0**. Its container already has
+`REDISCLI_AUTH` set.
 
 ## Deploying a release that moves the checkout session key
 
-Applies to any release that bumps `sessionKey` (`ag:{schema}:cs:<version>:{id}` in `internal/checkout/store.go`).
+This is a release that changes `sessionKey` in `internal/checkout/store.go`:
+`ag:{schema}:cs:<version>:{id}`. Its comment says what each version protects.
 
-### Why keys move and what pods see
+Pods of two versions never read each other's sessions. That is on purpose: an older pod would drop or overwrite
+what it does not know. So for a while, a platform can ask a pod that cannot see its checkout.
 
-New pods intentionally do not read sessions stored under the previous key version (and vice versa), because an older pod would overwrite or drop fields it does not know about.
+**The pods being replaced must already answer a missing session truthfully:** "an order may exist, check before
+starting another". Every release you may roll back to does (v1.44.0 and later).
 
-**Precondition:** the running pods being replaced must already answer missing sessions truthfully ("an order may exist, check before starting another").
+### What platforms see
 
-| Session state | During rollout (mixed pods) | After rollout |
+| The session | While both versions run | Afterwards |
 |---|---|---|
-| Open (`incomplete`, `ready_for_complete`) | Found on pods of the same version; missing-session answer on the other version (platform checks, finds no order, starts again). | Old sessions gone; new sessions visible everywhere. |
-| `complete_in_progress` or `requires_escalation` | Found on pods of the same version; missing-session answer on the other version warning an order may exist. | Old sessions return missing-session; order webhooks still work (order links do not move). |
-| `completed`, `canceled` | Same as above; only session read is lost. | Same as above. |
-| Payment event for a **new** pod's session hitting an **old** pod | Old pod finds the order link, misses the session, returns `204` (final for Django), and still sends the order webhook. Next `get_checkout` on a new pod reconciles status from Django. | Cannot happen. |
+| Open | Found on pods of its own version. Elsewhere the missing-session answer. A platform that follows it finds no order and starts again | An old one is gone |
+| Being placed, or awaiting its payment | Found on pods of its own version. Elsewhere the missing-session answer, which says that an order may exist. **A platform that starts another checkout anyway orders twice** | An old one gives the missing-session answer. Its order webhooks still go out, because the order link does not move |
+| Completed or canceled | The same. Only the read of the session is lost | The same |
 
-- **Cart holds across versions:** `ag:{schema}:checkoutcart:{cartId}` is unversioned. A pod that sees a cart record whose session it cannot read holds the cart (`conflict`: "held by a checkout whose records this server cannot read, so an order may exist") until the record expires (30 min open, up to 24 h otherwise).
-- **Chat conversations and idempotency keys:** if the release also bumps the chat key (`ag:{schema}:chat:<version>:{id}` in `internal/chat/store.go`), open chats start fresh during rollout (carts are unaffected). If it bumps `keyVersion` (`internal/checkout/idempotency.go`), previously kept ACP answers are not read by new pods, so retries of old keys run as new calls (no second order can be placed because the old session is also unseen).
+- **A payment event** for a new pod's session can reach an old pod. It finds no session and answers 204, which is
+  final for Django. The webhook still goes out. The next `get_checkout` on a new pod reads the order and corrects
+  the status.
+- **The record of a cart's checkout** (`ag:{schema}:checkoutcart:{cartId}`) has no version. A pod that cannot read
+  the session it names keeps the cart held until the record ends: half an hour after an open checkout's last
+  save, up to a day otherwise. A `create_checkout` on it is a `conflict`.
+- **A release that also moves the chat's key** (`internal/chat/store.go`) makes open conversations start afresh.
+  Their carts are not affected.
+- **A release that also moves the idempotency keys** (`keyVersion` in `internal/checkout/idempotency.go`) does not
+  read the answers kept before. A key sent again runs as a new request. It cannot order twice, because the old
+  session is not found either.
 
-### Pre-deploy check (list live checkouts in Redis)
+### Check before you deploy
 
-The gateway uses its own Redis (`redis-gateway`, database **0**, `REDISCLI_AUTH` already set in the container). Run this from your workstation before deploying or rolling back a key-moving release:
+List the checkouts whose order exists or may. Run this from your own machine. It runs in the container's shell, so
+a failure ends the check and not your shell.
 
 ```bash
 NS=grooveshop # grooveshop-staging for staging
@@ -38,7 +54,7 @@ found=0
 while read -r key; do
   [ -n "$key" ] || continue
   value=$($R GET "$key") || { echo "GET $key failed: the list is incomplete, do not deploy on it"; exit 1; }
-  [ -n "$value" ] || continue # ended between scan and read
+  [ -n "$value" ] || continue # it ended between the scan and the read
   status=$(printf '%s' "$value" | grep -o '"status":"[a-z_]*"' | head -1 | cut -d'"' -f4)
   [ -n "$status" ] || { echo "$key holds no status: the list is incomplete, do not deploy on it"; exit 1; }
   case $status in
@@ -51,57 +67,87 @@ EOF
 CHECK
 ```
 
-- **Right answer:** `none being placed or awaiting payment` — safe to deploy. (`-e` ensures any Redis error exits non-zero rather than printing a false clean result.)
-- **Wrong answer / sessions listed:**
-  - `sessions scanned: 0` while checkouts are active means you hit the wrong Redis or database.
-  - Listed `complete_in_progress` or `requires_escalation` sessions: wait for them to settle (payment lands, order cancels, or TTL expires: 24 h for awaiting payment / unconfirmed, 30 min for plain in-progress), or deploy and accept that those platforms receive the missing-session guidance.
+| Output | Do |
+|---|---|
+| "none being placed or awaiting payment" | Deploy. It is printed only when every read succeeded: `-e` makes `redis-cli` fail when Redis refuses a command |
+| "sessions scanned: 0" while agent checkouts are in use | Stop. This is the wrong Redis or database |
+| Sessions are listed | Wait until they leave the list, or deploy and accept that those platforms are told to check for an order |
 
-### Rollback rules
+When a listed session leaves the list:
 
-Rolling back across a key move causes the same split in reverse: sessions written by the newer release become invisible to older pods (they stay in Redis until expiry and become visible again if re-deployed). Run the pre-deploy check above before rolling back too.
+| Session | Leaves |
+|---|---|
+| Awaiting its payment | When the payment lands, when its order is canceled and a read or an event says so, or 24 hours after the order |
+| Its order call unanswered | 24 hours after that was stored |
+| Only marked in progress | 30 minutes after the mark |
 
-**Never roll back to a release that does not read sealed signing keys** (`ag:{schema}:ucp:signing_key:es256:aes256gcm`): older pods will not find any store's key and will mint new keys for every store, causing an unintended platform-visible key rotation.
+### Rolling back
+
+**Never roll back further than v1.44.0.** An earlier release does not read the sealed signing keys. It finds none,
+and mints a new one for every store, which every platform sees as a changed key.
+
+A rollback across a key move is the same split the other way round, so run the check above first.
+
+- Sessions of the newer release are invisible to the old pods, and give the missing-session answer. They stay in
+  Redis until they end, and are found again if that release is deployed again before then.
+- A session stored under the old key before the upgrade is visible again, if it has not ended.
+- What the newer release protects is gone until it is deployed again. Read the comment at `sessionKey` for the
+  versions you go back over: for example, pods before `v3` let two checkouts hold one cart, and each could
+  order.
 
 ## A checkout stuck in progress
 
-A session stays in `complete_in_progress` when the completion marked the session before calling Django, and the post-call save did not land.
+A session stays `complete_in_progress` when a completion marked it before it asked Django for the order, and the
+save afterwards never happened.
 
-| Cause | Order exists? | Session TTL |
+| What happened | Is there an order? | The session lasts |
 |---|---|---|
-| Mark written, Redis failed reply + retry + check before budget ended (no order sent) | No | 30 min after mark |
-| Django refused order, Redis failed the save back to `ready_for_complete` twice | No | 30 min after mark |
-| Order placed, Redis failed session save twice | Yes (recorded in `…:order` unless that also failed; reconciled by next order event, then kept 24 h) | 30 min unless event arrives first |
-| Order call went unanswered and `"unconfirmed":true` was stored | Unknown | 24 h |
-| Pod died between mark and Django's answer | Unknown | 30 min after mark |
+| The mark was stored, and Redis failed both replies and the read that looks for it. No order was sent | No | 30 minutes after the mark |
+| Django refused the order, and Redis failed the save that says so, twice | No | 30 minutes after the mark |
+| The order was placed, and Redis failed the save that records it, twice | Yes. `…:order` beside the session names it, unless that write failed too, which the log says. The next order event records it on the session | 30 minutes after the mark, or 24 hours after the order once an event came |
+| The order call went unanswered (`"unconfirmed":true`) | Unknown | 24 hours |
+| The pod died between the mark and Django's answer | Unknown | 30 minutes after the mark |
 
-### Normal recovery (no operator action needed)
+**Usually nothing needs doing.** Callers are told "in progress" for three times `UPSTREAM_TIMEOUT` after the mark.
+After that, or at once for an unconfirmed session, the platform's next complete sends the order again with the
+checkout's id. Django keeps one order for each checkout, so it answers that order, places it, or refuses it
+([checkout-completion.md](../checkout-completion.md#resume-a-completion-that-never-ended)).
 
-Callers see "in progress" for 3 × `UPSTREAM_TIMEOUT` after the mark. After that—or immediately when `"unconfirmed":true` is stored—the platform's next `complete` automatically resumes the session by resending the order with the checkout ID. Django keeps at most one order per agent checkout and returns the existing order, places it, or refuses it.
+Look only when a buyer or a platform waits on a checkout whose completes keep failing, because Django is down or
+throttles the cart's order creations. The log of each complete says so.
 
-Intervene only when a buyer or platform is blocked by repeated failures (e.g. Django outage or throttling).
+### 1. Find the session
 
-### Manual inspection and clearing
+In the output of [the check above](#check-before-you-deploy), the lines that start with `complete_in_progress` are
+these sessions. Open a shell in the container:
 
-#### 1. Inspect the session in Redis
+```bash
+NS=grooveshop # grooveshop-staging for staging
+kubectl --context grooveshop -n "$NS" exec -it redis-gateway-0 -c redis-gateway -- sh
+```
 
-Find `complete_in_progress` keys using the scan above, then open a shell in `redis-gateway-0` (`kubectl --context grooveshop -n <namespace> exec -it redis-gateway-0 -c redis-gateway -- sh`) with `R="redis-cli -e -n 0"`:
+There, read the session:
 
 ```bash
 R="redis-cli -e -n 0"
 key="<ag:schema:cs:v10:session-id>"
-$R GET "$key"            # status, updatedAt, cartId, buyer email, unconfirmed, orderUuid
-$R EXISTS "$key:order"   # 1 means order was placed; GET "$key:order" names it
-$R PTTL "$key"           # remaining lifetime in ms
+$R GET "$key"            # status, updatedAt, cartId, buyer, unconfirmed, orderUuid
+$R EXISTS "$key:order"   # 1: the order was placed, and GET "$key:order" names it
+$R PTTL "$key"           # how long the session still lives, in ms
 ```
 
-The gateway's completion has ended once `updatedAt` is older than 3 × `UPSTREAM_TIMEOUT` (Django's own request may still be running).
+The gateway's completion has ended once `updatedAt` is older than three times `UPSTREAM_TIMEOUT`. **Django's own
+request can still be running:** the gateway's timeout ends its wait, not Django's work.
 
-#### 2. Confirm whether an order exists
+### 2. Decide whether an order exists
 
-Only the checkout ID proves an order belongs to this checkout; matching by email, items, or total is never sufficient.
+Only the checkout's id proves that an order is this checkout's. One found by the buyer's email, the products or
+the total may be another order of the same buyer.
 
-- If `$key:order` exists or the session has `orderUuid`: an order exists. Leave the session alone and give the order ID to the platform/buyer.
-- Otherwise, query Django from a `grooveshop-infrastructure` checkout (`<schema>` and `<session id>` are the second and last segments of `$key`):
+- `$key:order` exists, or the session has an `orderUuid`: **an order exists.** Leave the session, and give the
+  order to the platform or the buyer.
+- Otherwise ask Django, from a `grooveshop-infrastructure` checkout. `<schema>` and `<session id>` are the
+  second and the last part of the key:
 
 ```bash
 uv run -q scripts/manage-pod.py <staging|production> shell -c "
@@ -114,32 +160,44 @@ with schema_context('<schema>'):
 "
 ```
 
-- Also search gateway logs for the `session` ID: `"checkout: session save failed"`, `"checkout: order index write failed"`, and `"checkout: the store did not tie the order to its checkout"` all name the `order` when one exists.
-- `none` proves no order only after Django's request has finished. If the outcome remains unknown, **keep the session** and do not start a new checkout.
+- An order it prints is this checkout's, even a deleted one. `none` proves that there is no order only once
+  Django's request has ended.
+- Search the gateway's logs for the session id too. "checkout: session save failed" and "checkout: order index
+  write failed" name the order when one exists. "checkout: the store did not tie the order to its checkout" names
+  an order that Django took without the checkout's id, which the lookup above cannot find.
+- Anything else leaves it unknown. **Then keep the session, and start no new checkout.**
 
-#### 3. Clear only under the session lock
+### 3. Delete the session only when no order exists
 
-Never delete a session when an order exists (doing so would allow a second order for the same cart). Because a concurrent `complete` can resume the session at any moment, acquire the session lock first, re-verify under the lock, and delete atomically:
+Never delete a session to "unblock" a platform while an order exists: a new checkout for that cart would be a
+second order.
 
-1. Acquire a 15-minute hold on `$key:lock`:
+A complete can resume the session at any moment. So hold the session's lock first, confirm again under it, and
+then delete.
+
+1. Hold the lock for 15 minutes:
 
 ```bash
 R="redis-cli -e -n 0"
 key="<ag:schema:cs:v10:session-id>"
 hold="inflight:operator-$(date +%s)"
-$R SET "$key:lock" "$hold" NX PX 900000   # OK: held; (nil): request in flight, retry shortly
+echo "$hold"                                # note it for the steps below
+$R SET "$key:lock" "$hold" NX PX 900000     # OK: held. (nil): a request holds it, try again shortly
 ```
 
-If it does not return `OK`, stop and keep the session.
+If it never answers `OK`, keep the session.
 
-2. Under the hold, re-read `$R GET "$key"` and `$R EXISTS "$key:order"`. Confirm status is still `complete_in_progress`, `orderUuid` is empty, `$key:order` is `0`, and `updatedAt` is older than 3 × `UPSTREAM_TIMEOUT`. Note `revision`, `id`, and `cartId`.
-3. Re-run step 2's Django check **now** under the hold and confirm `none`. A check taken before acquiring the hold does not count.
-4. Atomically delete the session, its cart record (`ag:<schema>:checkoutcart:<cartId>`), and the lock only if the hold and revision still match:
+2. Read the session again. It must still be `complete_in_progress` without an `orderUuid`, `$key:order` must not
+   exist, and `updatedAt` must be older than three times `UPSTREAM_TIMEOUT`. Note its `revision`, `id` and
+   `cartId`.
+3. Ask Django again, **now**. An answer from before the hold does not count.
+4. Delete the session with its cart's record. The script does so only while the hold is yours and the session is
+   the one you read. A record left behind would keep the cart from every new checkout.
 
 ```bash
 R="redis-cli -e -n 0"
 key="<ag:schema:cs:v10:session-id>"
-hold="<the hold string from step 1>"
+hold="<the hold of step 1>"
 $R EVAL "
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 'hold lost' end
 local s = redis.call('GET', KEYS[2])
@@ -151,33 +209,58 @@ return 'deleted'
 " 3 "$key:lock" "$key" "ag:<schema>:checkoutcart:<cartId>" "$hold" "<id>" "<revision>"
 ```
 
-- **Right answer:** `deleted`. The next call gets the missing-session answer and the platform can start a new checkout.
-- **Wrong answer:** `hold lost` or `session changed` — nothing was deleted; restart from step 1.
+| Output | Meaning |
+|---|---|
+| `deleted` | The next call gets the missing-session answer, and the platform can start a new checkout |
+| `hold lost`, `session changed` | Nothing was deleted. Start again at step 1 |
 
-5. If you abort before step 4, release the hold only while it is yours:
+5. If you stop before step 4, release the hold while it is yours. Left alone, it ends after its 15 minutes.
 
 ```bash
 R="redis-cli -e -n 0"
 key="<ag:schema:cs:v10:session-id>"
-hold="<the hold string from step 1>"
+hold="<the hold of step 1>"
 $R EVAL "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0" 1 "$key:lock" "$hold"
 ```
 
 ## The stores' signing keys
 
-Each store's ES256 private key signs its UCP order webhooks, and its public half is published in `/.well-known/ucp`. Redis stores the private key at `ag:{schema}:ucp:signing_key:es256:aes256gcm`, sealed with AES-256-GCM under `SIGNING_KEY_ENCRYPTION_KEY` and bound to the store's schema. The first pod that needs a store's key mints it. Keys have no TTL and are never evicted (`redis-gateway` runs `noeviction` with AOF).
+Each store has one key that signs its order webhooks. Platforms verify them with its public half, in the store's
+`/.well-known/ucp`. Redis holds the private key, sealed under `SIGNING_KEY_ENCRYPTION_KEY`. The first pod that
+needs a store's key makes it. How it is sealed is in `.claude/rules/ucp-signatures.md`.
 
-### Provisioning a new environment
+Nothing evicts the keys: they have no expiry, and `redis-gateway` refuses writes when it is full instead of
+dropping records.
 
-1. Generate a 32-byte key with `openssl rand -base64 32` and store it in Bitwarden (personal vault, GrooveShop) first.
-2. In `grooveshop-infrastructure`, add `SIGNING_KEY_ENCRYPTION_KEY` to `untracked/secrets/unsealed/agent-gateway-secrets.yaml` (never committed) and run `untracked/secrets/seal.sh <environment>` to write `overlays/<environment>/sealed-agent-gateway-secrets.yaml`. Keep the key in the plaintext file, because `seal.sh` re-seals the entire secret.
-3. Pods refuse to start without it. At startup (`AwaitKEK`), pods verify they can open stored keys before becoming ready, retrying while Redis is unreachable (`signing keys not checked yet; retrying`) and exiting if stored keys exist and none opens (`SIGNING_KEY_ENCRYPTION_KEY opens none of the stored signing keys`).
+### A new environment
 
-**Never change `SIGNING_KEY_ENCRYPTION_KEY` in place.** Pods started with a different key exit on `AwaitKEK` and serve no traffic; rotating the KEK requires re-sealing every stored key, which has no tooling yet.
+Do this before its first pod starts.
 
-### Rotating one store's key (e.g. after a leak)
+1. Make the encryption key with `openssl rand -base64 32`, and save it in Bitwarden (personal vault, GrooveShop)
+   before anything else.
+2. In `grooveshop-infrastructure`, add it as `SIGNING_KEY_ENCRYPTION_KEY` to the environment's plaintext
+   `agent-gateway-secrets.yaml` under `untracked/secrets/unsealed/`, which is never committed.
+3. Run `untracked/secrets/seal.sh <environment>`. It writes
+   `overlays/<environment>/sealed-agent-gateway-secrets.yaml`. The Deployment takes that secret whole, so nothing
+   else changes.
+4. Keep the key in the plaintext file. The script seals the whole secret from there, and drops a key that is
+   missing.
 
-Delete the store's Redis record and restart the gateway Deployment so pods drop the cached in-memory key and mint a new one:
+| At the start of a pod | It |
+|---|---|
+| `SIGNING_KEY_ENCRYPTION_KEY` is missing | Refuses to start |
+| Redis does not answer | Waits, not ready, and logs `signing keys not checked yet; retrying` |
+| Redis holds sealed keys, and this key opens none of them | Exits: `SIGNING_KEY_ENCRYPTION_KEY opens none of the stored signing keys`. It is another environment's key, or a changed one |
+
+### Never change the encryption key in place
+
+Keys sealed under another one do not open. So every pod would exit, and the gateway would serve nothing. Django's
+outbox keeps the order events meanwhile, until the key is right or their attempts run out. A change needs every
+record sealed again, and no command does that.
+
+### Give a store a new key, after a leak
+
+Delete the store's record, then restart the pods. Each pod holds the key it read in memory until it restarts.
 
 ```bash
 NS=grooveshop # grooveshop-staging for staging
@@ -187,4 +270,5 @@ kubectl --context grooveshop -n "$NS" exec redis-gateway-0 -c redis-gateway -- \
 kubectl --context grooveshop -n "$NS" rollout restart deploy/agent-gateway
 ```
 
-Platforms see a key rotation: `/.well-known/ucp` publishes only the new key, so webhooks signed with the old key before the restart no longer verify.
+Platforms see a changed key. The profile publishes only the new one, so a webhook signed before the restart no
+longer verifies.

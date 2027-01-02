@@ -27,7 +27,8 @@ Read this before you change the preview that an AI app shows after it edits a pa
 - Its one declared origin is the store's primary domain, in `frameDomains`, where `preview_link` builds the
   share link. Keep the script and style inline: no other origin is declared.
 - It frames the share link only when the host lists that origin in
-  `hostCapabilities.sandbox.csp.frameDomains`. Otherwise it offers the link through `ui/open-link`.
+  `hostCapabilities.sandbox.csp.frameDomains`. Otherwise it offers the link through `ui/open-link`. claude.ai
+  shows no nested frame. The storefront lets any https page frame its share-preview page.
 
 | Button | What it does |
 |---|---|
