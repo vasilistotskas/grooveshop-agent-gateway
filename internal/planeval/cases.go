@@ -1,5 +1,5 @@
 // Package planeval is the quality set of the page editor's plan mode
-// (.claude/rules/builder-assistant-sse.md): reference cases, the runs that
+// (.claude/rules/builder-plan-mode.md): reference cases, the runs that
 // send each through the plan mode with a provider's model, the scores and
 // the report. cmd/plan-eval drives it by hand; nothing runs it in CI
 // against a provider.

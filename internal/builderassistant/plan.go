@@ -24,7 +24,7 @@ import (
 	"github.com/vasilistotskas/grooveshop-agent-gateway/internal/tenant"
 )
 
-// The plan mode (.claude/rules/builder-assistant-sse.md): one model call
+// The plan mode (.claude/rules/builder-plan-mode.md): one model call
 // reads a person's reference into a page plan through a single tool,
 // propose_page_plan, which writes nothing. The gateway checks the plan
 // itself (a provider's compatibility layer need not enforce a tool's
@@ -262,7 +262,7 @@ func planTool(l planLimits) openai.ChatCompletionToolUnionParam {
 }
 
 // The failures of a plan turn the editor tells apart
-// (.claude/rules/builder-assistant-sse.md).
+// (.claude/rules/builder-plan-mode.md).
 var (
 	// errPlanInvalid: the model's plan failed the gateway's checks, and so
 	// did its one repair.

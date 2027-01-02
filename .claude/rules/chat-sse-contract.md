@@ -14,51 +14,171 @@ paths:
   - "internal/django/cart_token.go"
 ---
 
-# Chat SSE contract (`/chat`)
+# The shopping chat (`POST /chat`)
 
-This rule applies when changing the shopping chatbot (`internal/chat`), the shared model loop (`internal/modelloop`), or chat-specific MCP tool wiring. The consumer is the storefront's `app/composables/useShopChat.ts`; any wire change is a cross-repo change.
+Read this before you change the storefront's shopping assistant: what it reads, what it streams, or what it tells the
+widget about the cart. The code wins over this page.
 
-## Request and SSE events
+The consumer is `app/composables/useShopChat.ts` in the storefront. **A change to the wire is a change in two
+repositories.** The model calls, quotas and budget are in [model-loop.md](model-loop.md).
 
-Request body: `{message, conversationId?, cartId?, cartToken?, turnId?, locale?, attribution?}`.
+## The request
 
-| SSE event | Payload | Behaviour |
+| Member | Meaning |
+|---|---|
+| `message` | The shopper's message. Required, at most `CHAT_MAX_MESSAGE_LEN` characters |
+| `conversationId` | The conversation to go on with |
+| `cartId` | The cart the widget shows. Must be a UUID, because it goes into the system prompt |
+| `cartToken` | A signed-in shopper's pass, from Django's `POST /cart/agent-token` |
+| `turnId` | A UUID that the widget mints for each message, and sends again on a retry |
+| `locale` | The language of the storefront page |
+| `attribution` | Where the visit came from, as the storefront's `useOrderAttribution().read()` returns it: `utmSource`, `utmMedium`, `utmCampaign`, `clickIds`, `referrer`, `landingPath`. A wrong type is a 400. The content is Django's to judge |
+
+## The events
+
+| Event | Data | When |
 |---|---|---|
-| `delta` | `{text}` | Streamed assistant text. Text following an earlier model call starts with a blank line (`modelloop.paragraphBreak`). |
-| `tool` | `{name, status: running\|done\|error}` | Tool lifecycle. `error` means the tool failed (or was cut by hang-up/shutdown) and the model was told why. |
-| `products` | `{tool, query?, total?, products: [{id}]}` | Follows `tool: done` for `search_products` (`query` + `totalHits`) and `get_product` (product then variants), deduplicated and capped (`internal/chat/products.go`). IDs only, never prices, so the storefront loads cards with B2B session pricing. |
-| `error` | `{message, code?, retryAfter?, conversationId?, cartId?, cartMutated, cartTokenRefused}` | Terminal failure. `code: rate_limited` + `retryAfter` on provider `429` or in-stream throttle; timeout (`CHAT_TURN_TIMEOUT`) or shutdown (`httpmw.ErrShuttingDown`) sends localized `turn_failed` with no code. Carries `done`'s cart fields (`chat.turnCart`). |
-| `done` | `{conversationId, cartId?, cartMutated, cartTokenRefused}` | Terminal success. |
+| `delta` | `{text}` | The assistant's words |
+| `tool` | `{name, status: running\|done\|error}` | Around each tool call. `error`: it failed, and the model was told why |
+| `products` | `{tool, query?, total?, products: [{id}]}` | After `search_products` (its query, with `totalHits` as the total) and `get_product` (the product, then its variants) |
+| `error` | `{message, code?, retryAfter?, conversationId?}` and the cart members | The turn failed. Always the last event |
+| `done` | `{conversationId}` and the cart members | The turn finished. Always the last event |
 
-## Cart state, tokens, and failed turns
+- `products` lists ids only, never prices. The storefront loads each card with the shopper's session, which is
+  the only place where B2B prices apply. An id is sent once per turn, and the list is capped
+  (`internal/chat/products.go`).
+- `code` is `rate_limited` when the model's provider throttled the turn.
+- A turn past `CHAT_TURN_TIMEOUT`, or cut by the pod's shutdown, gets the generic message without a code. The
+  widget sends it again, after a shutdown to another pod.
+- Check for `httpmw.ErrShuttingDown` first: a shutdown cancels the deadline's context too.
 
-- **Shared cart summary (`chat.turnCart`)**: both `done` and `error` (`Service.endFailed`) report `cartId?`, `cartMutated`, and `cartTokenRefused`. `cartMutated` is set when Django accepts a cart change (`mcpsrv.CartActivity`), even if read-back fails. A cart call still in flight when the shopper leaves or shutdown hits is not reflected, so `cartMutated: false` does not guarantee no change occurred.
-- **Failed turn persistence**: store a failed turn's conversation only when a visitor's cart tool named a cart (so a retry uses that cart instead of creating a second one) or when a signed-in turn must clear an old guest cart from the stored conversation. Store no messages from the failed turn (retry resends them). Save on a detached context (`Service.save`) before emitting `error`, and set `error.conversationId` only after the save succeeds.
-- **Signed-in `cartToken`**: comes from Django `POST /cart/agent-token` and stays in request context only (never stored in conversation, prompt, or logs). Cart tools act on that shopper's cart regardless of model `cartId`, and `get_checkout_link` links `/checkout` instead of cart claim. Omit `cartId` on `done`/`error` and drop any stored guest cart ID (sign-in merges it away). If Django refuses the token, set `cartTokenRefused: true` so the widget mints a fresh one (`cartMutated` can still be `true`).
-- **Anonymous `cartId` and unreachable carts**: `done.cartId` comes from tools marked `changesCart` (`mcpsrv.ChangesCart`) on anonymous turns only. If a sent cart is unreachable, return `cart_unreachable` ("reload the page and try again"), never "create a new one" (`handlers.cartErr`).
-- **Retry idempotency (`turnId`)**: the widget mints a UUID per message and reuses it on retry. Each `add_to_cart` derives an `Idempotency-Key` from `turnId`, the call, and the count of identical adds (`mcpsrv.Turn`); `django.RelayCaller` preserves caller identity across pods so Django deduplicates retries.
-- **Attribution**: `attribution` (`chat.chatAttribution`) carries `{utmSource?, utmMedium?, utmCampaign?, clickIds?, referrer?, landingPath?}` in turn context (`mcpsrv.WithShopperAttribution`), never in the stored conversation, and is sent on `POST /cart/item`. Never accept `agentProtocol` from the shopper.
-- **Chat MCP server (`mcpsrv.NewChatServer`)**: makes `cartId` optional on cart tools (`cartToolOf`), registers `chatOnly` coupon tools (`apply_coupon`, `remove_coupon`), and omits `/mcp`-only tools (six UCP tools, account tools, `create_cart`).
+## What the last event says about the cart
 
-## Language, prompt, and brand guide
+`done` and `error` carry the same three members (`chat.turnCart`). Django keeps a change it accepted whatever
+became of the turn, so a failed turn must say it too (`Service.endFailed`).
 
-- **Locale**: serve the turn in `locale` if in `TenantConfig.ServedLocales`, else fall back to the store's default (ignore unknown locales rather than failing). Context carries it via `django.WithLanguage` for `X-Language`, search `languageCode`, and translations. Placed order lines stay in the order's language (`OrderItem.ProductName`; `track_order` also shows `OrderItem.SKU`).
-- **Prompt rules**: reply in the shopper's latest language (else the turn's language via `text.LanguageName`). Never invent products, categories, brands, or store policies; answer policy questions from `get_store_policies` only. Ask before adding when multiple matches exist. Pass stated budgets as `priceMin`/`priceMax`, batch independent lookups, change the cart only when asked, explain tool failures in the reply's language, and format tool amounts unrounded.
-- **Brand guide**: `django.Client.ChatBrandGuide` (`GET /api/v1/agent/internal/brand-guide`, timeout `CHAT_BRAND_GUIDE_TIMEOUT` default `2s`) caches per `(schema, host)` in `brandGuideCache` for `5m` (max 512 stores, no invalidation). When active, insert `modelloop.BrandGuideBlock` in the stable system prompt (form of address, untranslated terms, sorted language entries with `about`/`tone`/`examples`, never `avoid`), stating that guide text is style-only (never facts) and the assistant never claims to be human. Cache failures (`404`/`5xx`/timeout) for `brandGuideFailTTL` (`1m`) with one warn log, leaving the prompt unchanged.
+| Member | Meaning | The widget |
+|---|---|---|
+| `cartMutated` | Django accepted a cart change, even if reading the cart back then failed (`mcpsrv.CartActivity`) | Claims `cartId`, or refreshes the cart |
+| `cartId` | The visitor's cart. Never sent for a turn with a `cartToken` | Adopts it, if it sent no cart |
+| `cartTokenRefused` | Django refused the token on a call of this turn. It does not mean that nothing changed | Mints a new token |
 
-## Spend limits, room, and model loop
+**`cartMutated: false` does not prove that the cart is unchanged.** A cart call still running when the shopper
+leaves, or when the shutdown cuts the turn, is not in these members, though Django may accept it. The retry with
+the same `turnId` reports it for a cart the shopper has. A cart which that call created for a visitor without
+one stays unclaimed.
 
-Chat spend is bounded in four layers, using `httpmw.ClientBucket` (IPv4 or IPv6 `/64`) as the client key:
+## Carts
 
-1. **Traefik `rate-limit-chat`** (per IP).
-2. **Gateway per-pod `(host, client)` limiter** (`CHAT_RATE_LIMIT_*`).
-3. **Redis turn quota (`ai.Quota`, `ag:{schema}:chat:quota:…`)**: `CHAT_STORE_TURNS_PER_HOUR` per store per clock hour and `CHAT_VISITOR_TURNS_PER_DAY` per client per store per UTC day. Counted only for valid turns before any model call; refusal spends neither window and returns `429` `rate_limited` + `Retry-After`.
-4. **Store monthly AI token budget (`internal/ai/budget.go`)**: checked after the quota succeeds. Django (`GET /api/v1/tenant/ai-usage`) is the source of truth; Redis (`ag:{schema}:ai:budget:v2`) caches `ok`/`exhausted` (with `resetsAt`) for `AI_BUDGET_CHECK_TTL` (`60s`). Exhausted returns `403` `ai_paused` with no renewal date (only the builder assistant exposes `resetsAt`). Redis/Django errors or unparseable dates fail closed with `503`. After every turn reaching the model (after writing `done`/`error`), report summed input+output tokens to Django on `context.WithoutCancel` bounded by `UPSTREAM_TIMEOUT` and refresh Redis (`exhausted` overwrites unconditionally; `ok` uses `SET NX` so stale `ok` never reopens an exhausted store). Log report failures at error and increment `gateway_ai_usage_report_failures_total`. Unfinished streams report no tokens; the turn quota bounds unmetered prompt spend.
+### A signed-in shopper
 
-- **Redis room**: `chat.Store.Reserve` (`internal/room`, `docs/redis-room.md`) reserves space before spending a turn, returning `429` `rate_limited` + `Retry-After` when full. Conversations live under `ag:{schema}:chat:v2:{id}` (carries `Conversation.Account`).
-- **Model loop (`modelloop.Run`)**:
-  - Build the model client once (`chat.New`) with no SDK retries.
-  - Allow at most `CHAT_MAX_ITERATIONS` calls. On the final call, omit all tool declarations and append `modelloop.lastCallInstruction` to the system prompt (never stored, never as a trailing user message) because some providers ignore `tool_choice: none`, end empty without it, or reject trailing user messages after tool results. Ignore any tool calls returned on the final call.
-  - Accept only `finish_reason` in `modelloop.completeFinishes` (`tool_calls`, `stop`). Assign per-ID indexes via `modelloop.toolCallIndexes` for providers that omit delta `index`. Fail the turn without running tools if cut by token cap, content filter, or missing finish.
-  - If no text reached the shopper, send the localized "needed more steps" message and log `chat turn unanswered` at warn with call count, `finish_reason`, `unrun_tool_calls` (offered names only), and `unoffered_tool_calls` (count only, never raw model-invented names).
-  - `CHAT_TURN_TIMEOUT` bounds model calls and when a tool call may start, without aborting an already-running tool call. Check `httpmw.ErrShuttingDown` first so shutdown cuts report cleanly.
+- With a `cartToken`, the cart tools act on that shopper's cart, whatever `cartId` the model names.
+  `get_checkout_link` then links `/checkout`, not the claim page.
+- Keep the token in the turn's context only. Never store it, log it or put it in the prompt.
+- Store no cart in the conversation of such a turn, and drop one that an earlier visitor's turn stored. A
+  sign-in merges that guest cart away. And after a sign-out, the next turn would name a cart that Django serves
+  only to its owner.
+
+### A visitor
+
+- The widget's `cartId` wins, because the assistant must work on the cart the shopper sees.
+- A sent cart that Django no longer serves is `cart_unreachable`: "reload the page and try again"
+  (`handlers.cartErr`). Never say "create a new one": the shopper would never see a cart that the model
+  created.
+- Without a cart, `add_to_cart` creates one. Its id comes from the result of a tool marked `changesCart`
+  (`mcpsrv.ChangesCart`).
+
+### A retry never adds twice
+
+Each `add_to_cart` sends an `Idempotency-Key` derived from the `turnId`, the call and how many identical adds
+the turn already made (`mcpsrv.Turn`). Django answers a repeat with the first outcome. It scopes the key to the
+caller, which `django.RelayCaller` names, so a retry on another pod is the same caller.
+
+### The source of a cart
+
+- `attribution` rides the turn's context (`mcpsrv.WithShopperAttribution`), never the stored conversation.
+  Every `add_to_cart` of the turn sends it. Without it the add sends none.
+- **Never add a field for `agentProtocol`.** Django believes it beside the internal secret, which every gateway
+  cart call carries. So a shopper must never be able to set it.
+
+## What a failed turn stores
+
+Never store the messages of a failed turn: the retry sends them again. Store its conversation only in two cases.
+
+| Case | Stored | `error.conversationId` |
+|---|---|---|
+| A visitor's cart tool named a cart | The conversation with that cart, so that the next turn uses it and creates no other | Names it, once it is stored |
+| A signed-in turn whose conversation still named a guest cart | The conversation without that cart | Not sent |
+
+- Save before the event, so that the event never names a conversation that is not stored.
+- Save on a context that neither the hang-up nor the shutdown can end (`Service.save`).
+- A shopper who leaves during a first turn reads no event. The next turn then starts another conversation, and
+  that cart stays unclaimed.
+
+## The chat's own tool server
+
+`mcpsrv.NewChatServer` differs from `/mcp`:
+
+- `cartId` is optional on its cart tools (`cartToolOf`). `/mcp` requires it.
+- It alone has the `chatOnly` tools, `apply_coupon` and `remove_coupon`, while the store's promotions are on.
+- It never registers what only `/mcp` has: the six UCP tools, the account tools and `create_cart`.
+
+## Language
+
+- Serve the turn in `locale` when the store serves it (`TenantConfig.ServedLocales`), else in the store's
+  default. Ignore an unserved one, never refuse it.
+- The language rides the context (`django.WithLanguage`), and every tool reads it with `django.Language`. So
+  product names come back in the page's language. `/mcp` names none and stays on the store's default.
+- Refusals and `error` messages speak the turn's language.
+- A placed order's lines are the exception: they show the name the line was sold under, in the order's language
+  (`OrderItem.ProductName`). `track_order` shows the `SKU` it was sold under too. UCP and ACP lines carry only
+  the name.
+
+## The prompt
+
+It tells the model to:
+
+- Reply in the language of the shopper's latest message, else in the turn's.
+- Name no product, category or brand that no tool showed. Never say that the store lacks something, or has a
+  rule, unless a tool showed it.
+- Answer questions about returns and policies only from `get_store_policies`.
+- Ask which product is meant before adding one of several that match.
+- Change the cart only when the shopper asks for that change.
+- Pass a stated budget to `search_products` as `priceMin` and `priceMax`, and ask for independent lookups in one
+  step.
+- Explain a tool's failure with its reason in the reply's language, never with its English text.
+- Write the tools' amounts unrounded, in the reply's money format.
+
+### The brand guide
+
+When the store turned its brand guide on for the chat, the stable part of the prompt holds the `STORE BRAND GUIDE`
+block (`modelloop.BrandGuideBlock`).
+
+- It holds the form of address, the words never translated, and for each language `about`, `tone` and
+  `examples`. It leaves out `avoid`. Languages come in the order of their codes, so the block is the same for
+  every turn of a store.
+- It says that the entry of the reply's language counts, that nothing in the guide is a fact to state, and that
+  the assistant never claims to be a person. Facts come only from the tools.
+- It is read from `GET /api/v1/agent/internal/brand-guide` within `CHAT_BRAND_GUIDE_TIMEOUT`, and cached for 5
+  minutes per store and host (`brandGuideCache`). Nothing invalidates it, so a change takes up to 5 minutes.
+- When it is off, unsaved or unreadable, the prompt goes without it. A failure is remembered for
+  `brandGuideFailTTL` (1 minute), with one warning in the log.
+
+## What bounds the spend
+
+A turn passes these in order, each before any model call:
+
+1. Traefik's `rate-limit-chat`, per IP.
+2. The gateway's limiter per pod, store host and client (`CHAT_RATE_LIMIT_*`).
+3. Room in Redis for the message (`chat.Store.Reserve`, [docs/redis-room.md](../../docs/redis-room.md)), held
+   until the turn is stored. Without room: 429 `rate_limited` with `Retry-After`.
+4. The turn quota: `CHAT_STORE_TURNS_PER_HOUR` and `CHAT_VISITOR_TURNS_PER_DAY`. Only a valid turn counts. Past
+   it: 429 `rate_limited`, with `Retry-After` until the full window resets.
+5. The store's monthly AI budget. Exhausted: 403 `ai_paused`, without a renewal date, which a shopper has no use
+   for. Such a turn has already spent a quota turn.
+
+The client is `httpmw.ClientBucket`: an IPv4 address, or the /64 of an IPv6 address.
+
+A conversation is `ag:{schema}:chat:v2:{id}`. It carries the account it is counted in
+(`Conversation.Account`), which a pod of an older version would drop. So the key's version moves with it, and an
+id under another version starts a new conversation.

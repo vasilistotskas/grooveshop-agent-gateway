@@ -41,7 +41,7 @@ import (
 const Path = "/builder/assistant"
 
 // PlanPath is the route of the plan mode, which reads a person's reference
-// (.claude/rules/builder-assistant-sse.md). It is a route of its own so
+// (.claude/rules/builder-plan-mode.md). It is a route of its own so
 // that the larger body its images need is known before a byte of any
 // request is read: every other request is held to the ordinary cap.
 const PlanPath = "/builder/assistant/plan"
