@@ -17,8 +17,8 @@ What each surface streams is in [chat-sse-contract.md](chat-sse-contract.md) and
 ## One turn (`modelloop.Run`)
 
 - A turn makes at most a set number of model calls, within a deadline counted from its start.
-- The deadline bounds the model calls and when a tool call may start. **A tool call already running is never
-  cut,** because a change the store accepted would go unrecorded.
+- The deadline bounds the model calls and when a tool call may start. **It never cuts a tool call already running,**
+  because a change the store accepted would go unrecorded. Only the person's hang-up or the shutdown does.
 - The client is built once, without SDK retries.
 - Text that follows an earlier call's words starts with a blank line (`modelloop.paragraphBreak`).
 - Show tool progress around every call. One that the person's hang-up or the shutdown cuts still ends with

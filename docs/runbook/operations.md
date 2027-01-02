@@ -39,7 +39,10 @@ starting another". Every release you may roll back to does (v1.44.0 and later).
 
 ### Check before you deploy
 
-List the checkouts whose order exists or may. Run this from your own machine. It runs in the container's shell, so
+Run the first check for every move of the session key, and the second as well when the release moves the
+idempotency keys.
+
+**1. The checkouts whose order exists or may.** Run this from your own machine. It runs in the container's shell, so
 a failure ends the check and not your shell.
 
 ```bash
@@ -72,6 +75,39 @@ CHECK
 | "none being placed or awaiting payment" | Deploy. It is printed only when every read succeeded: `-e` makes `redis-cli` fail when Redis refuses a command |
 | "sessions scanned: 0" while agent checkouts are in use | Stop. This is the wrong Redis or database |
 | Sessions are listed | Wait until they leave the list, or deploy and accept that those platforms are told to check for an order |
+
+**2. The kept answers that name an order.** A key keeps its answer for 24 hours, and a complete sent again with a new
+key keeps the placed session's answer for another 24, longer than the session itself. So the first check can list
+nothing while a promised replay is still there. This one prints the session of each (UCP's answers of a signed
+platform have none) and how long it is kept, never the answer.
+
+```bash
+NS=grooveshop # grooveshop-staging for staging
+kubectl --context grooveshop -n "$NS" exec -i redis-gateway-0 -c redis-gateway -- sh -s <<'ANSWERS'
+R="redis-cli -e -n 0"
+$R ping | grep -qx PONG || { echo "Redis did not answer PONG: nothing was checked"; exit 1; }
+keys=$($R --scan --pattern 'ag:*:idem:*:complete:*') || { echo "the scan failed: nothing was checked"; exit 1; }
+echo "kept completes scanned: $(printf '%s\n' "$keys" | grep -c .)"
+found=0
+while read -r key; do
+  [ -n "$key" ] || continue
+  value=$($R GET "$key") || { echo "GET $key failed: the list is incomplete, do not deploy on it"; exit 1; }
+  case $value in
+    *'"refusedAs":'* | *'"answer":{"status":4'*) continue ;; # a refusal: no order
+    *'"answer":'*) ;;
+    *) continue ;; # it ended since the scan, or the call still runs
+  esac
+  echo "order answered: $(printf '%s' "$key" | cut -d: -f2,5-7), kept $(($($R TTL "$key") / 60)) more minutes"
+  found=1
+done <<EOF
+$keys
+EOF
+[ "$found" = 1 ] || echo "no kept answer names an order"
+ANSWERS
+```
+
+"no kept answer names an order": deploy. Any other: wait until none is left, or tell the platform that a key sent again
+after the deploy does not get its old answer.
 
 When a listed session leaves the list:
 

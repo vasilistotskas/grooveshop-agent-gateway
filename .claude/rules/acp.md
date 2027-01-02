@@ -77,8 +77,9 @@ ACP and UCP share one record and one rule (`checkout.Store.TakeKey`). On ACP:
   lock.
 - The answer is written to a `heldResponse`, and sent only after the key is settled by it (`settle`). So a
   key keeps what was sent.
-- The same key with an equivalent body answers the same status and bytes, with
-  `Idempotent-Replayed: true`, for 24 hours. It does so whatever became of the session.
+- The same key with an equivalent body gets a kept answer again: the same status and bytes, with
+  `Idempotent-Replayed: true`, for 24 hours, whatever became of the session. An answer that frees its key is not
+  repeated: the call runs again ("What a key keeps", below).
 - The same key with another body is 422 `idempotency_conflict`.
 - Bodies are compared as JSON, decoded and encoded again (`checkout.Fingerprint`):
 

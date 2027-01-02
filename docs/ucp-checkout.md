@@ -16,7 +16,7 @@ Business outcomes come back as a result with `messages`, never as a tool error (
 A refused update, complete or cancel is answered with the checkout (`withRefusal`):
 
 - It is the checkout as stored, never the snapshot on which the request was applied.
-- The refusal is first among its messages and `recoverable`. An open checkout reads `incomplete`, so that a
+- The refusal is first among its messages and `recoverable`, except the two named below. An open checkout reads `incomplete`, so that a
   platform reads the messages.
 - A call that finds the lock taken reads the checkout without it (`busy`). The spec requires this for an update
   sent while the order is being placed.

@@ -6,8 +6,9 @@ paths:
 
 # Configuration (`internal/config`)
 
-Read this before you add or change an environment variable. `.env.example` lists every one with its default. The code
-wins over this page.
+Read this before you add or change an environment variable. `.env.example` lists every one with a value for
+development, which is not always the default (`ENV` is `development` there, and `production` by default); some have no
+default and must be set. The defaults are in `config.Load`. The code wins over this page.
 
 - **Settings of a store never belong here.** They come from Django's `tenant/resolve` with each request
   ([tenant.md](tenant.md)).
