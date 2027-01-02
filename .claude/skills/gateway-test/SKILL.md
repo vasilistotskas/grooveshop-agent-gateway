@@ -44,11 +44,13 @@ REALSTACK_GATEWAY_IMAGE=agent-gateway:real-stack \
 Without them the package exits at once (`REALSTACK_DJANGO_IMAGE is
 required`): report that, not a failure.
 
-## Do not add `-race` locally
+## `-race`
 
-CI runs the tests with `-race`. `-race` requires cgo; the local Go builds
-with `CGO_ENABLED=0` and has no C compiler, so `go test -race` fails at once
-with `-race requires cgo`. Run it in CI.
+CI runs the tests with `-race`. It needs cgo and a C compiler: locally it
+works where `go env CGO_ENABLED` prints `1` and `gcc` is installed.
+Without them `go test -race` stops at once with `-race requires cgo`.
+That is the machine, not the code. Add `-race` when you change code that
+runs in several goroutines. Otherwise CI covers it.
 
 ## Integration tests need Docker
 

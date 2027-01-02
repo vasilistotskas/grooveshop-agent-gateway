@@ -46,8 +46,8 @@ go run ./cmd/gateway                                  # Run (export the variable
 docker build -t agent-gateway .                       # Production image
 ```
 
-- **Do not add `-race` locally.** It needs cgo, and the local Go builds with `CGO_ENABLED=0` and no C compiler.
-  CI runs it.
+- CI runs the tests with `-race`, which needs cgo and a C compiler. Locally it works where `go env CGO_ENABLED`
+  prints `1` and `gcc` is installed.
 - CI fails below `COVERAGE_FLOOR` (`ci.yml`), over the unit and the integration tests together. Raise the floor as
   coverage grows. Never lower it to make a run pass.
 - The real-stack test needs `REALSTACK_DJANGO_IMAGE`, `REALSTACK_GATEWAY_IMAGE` and much memory. CI runs it
