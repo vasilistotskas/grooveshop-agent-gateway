@@ -91,7 +91,7 @@ docker build -t agent-gateway .                       # Production image
 
 - CI also runs the tests with `-race`, which needs cgo. Run it locally only with a C toolchain.
 - CI measures the coverage of both test runs and fails below `COVERAGE_FLOOR` (`ci.yml`). The run's summary shows
-  the total, and its `coverage-report` artifact holds the HTML report.
+  the total, and its `coverage-report` artifact holds the HTML report. On `main`, that total redraws the badge above.
 
 To see the unit tests' coverage locally:
 

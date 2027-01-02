@@ -31,7 +31,8 @@ These are reached only inside the cluster:
 
 ## Commands
 
-Run them from the repository root. The `/gateway-test` skill wraps them.
+Run them from the repository root. The `/gateway-test` skill wraps them. Hooks run `gofmt` and `go vet` on each Go
+file that Claude Code edits.
 
 ```bash
 go build ./...                                        # Compile
@@ -89,7 +90,8 @@ still sends a field. The consumer contract does that.
 
 ## Layers
 
-Each row imports only rows below it, and within a row only along its arrows.
+Each row imports only rows below it, and within a row only along its arrows. `go list -f '{{.Imports}}'` shows a
+package's imports.
 
 ```text
 cmd/gateway    cmd/ucp-sign                  wiring and serve; sign as a platform

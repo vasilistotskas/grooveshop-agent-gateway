@@ -163,6 +163,20 @@ What a complete does next, before any read:
 With a legal text missing, tell the buyer to contact the store. Read the same checkout again once the store has
 published it, and start no other checkout.
 
+## The tests behind these tables
+
+They are in `internal/integration`, against a fake Django, unless a row says otherwise.
+
+| Subject | Test files |
+|---|---|
+| The wrong surface | `checkout_surface_test.go`. The answers before the ACP handler: `TestACPAnswersBeforeTheHandlerAreSpecErrors` in `internal/server` |
+| Refused before the cart is written | `TestRefusedPaymentLeavesTheCartAlone`, `TestRegionLookupFailureLeavesTheCartAlone`, `TestARefusedACPCallLeavesTheCartAlone` |
+| Keys | `idempotency_test.go`, `acp_idempotency_test.go`, `ucp_idempotency_key_test.go` |
+| One checkout per cart | `checkout_cart_test.go`, and against a real Django `internal/realstack/cart_checkout_test.go` |
+| Interrupted and resumed completions | `completion_fence_test.go`, `checkout_truth_test.go`, `checkout_after_order_test.go`, `checkout_snapshot_test.go` |
+| A changed total, cart or legal text | `checkout_quote_test.go`, `checkout_legal_test.go`, and `TestTermsEditedAfterTheCheckoutLinkedThemAreNotAccepted` in `internal/realstack` |
+| Lengths and room | `buyer_field_lengths_test.go`, `checkout_room_test.go`, `chat_room_test.go` |
+
 ## Behaviour that looks wrong and is right
 
 - **An unknown `pay_way_id` is stored by an update.** The answer then reads `incomplete` with an error at

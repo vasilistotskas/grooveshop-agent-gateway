@@ -13,10 +13,13 @@ Read this before you change the public documents that tell an agent what a store
 | Document | Built by |
 |---|---|
 | `/.well-known/ard.json`, `/.well-known/ai-catalog.json` | One entry, `mcpsrv.storeEntry`, so they cannot differ |
-| `/mcp/server-card` | `ServerCardHandler`. It lists no tools |
+| `/mcp/server-card` | `ServerCardHandler`. It lists no tools, which a client reads from `tools/list` |
 
 - All take the name, title and description from `mcpsrv.IdentityFor`
   (`TestARDEntryNamesWhatTheServerCardReports`).
+- The Server Card's name, title and version are those of `initialize`.
+- The AI Catalog carries the full entry, name and description included, because Lighthouse checks it against the ARD
+  schema.
 - `identifier` is `urn:air:<primary domain in ASCII>:mcp:store`.
 - Every endpoint names the store's **primary** domain. A client refuses to link an account on a host other than
   the resource that the OAuth metadata names.

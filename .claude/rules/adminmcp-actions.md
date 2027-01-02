@@ -95,7 +95,7 @@ Forms alone are not enough.
 |---|---|---|
 | Applied | Any | Done. Only this state is reported as done |
 | Still waiting | `accept`, which only says that the link was opened | `awaiting_approval`. The request is not sent again, because the client would show it twice without a reason |
-| Still waiting | `decline` or `cancel` | The ordinary proposal with its link. A client also answers this when it cannot show the request |
+| Still waiting | `decline` or `cancel` | The ordinary proposal with its link. A client also answers this when it cannot show the request, such as a link whose host starts with `xn--` in Claude's chat |
 | Declined in the admin | Any | `proposal_declined` |
 | Not decided in time | Any | `proposal_expired` |
 | Cannot be read | Any | An error that names the proposal, so that it is not proposed twice |

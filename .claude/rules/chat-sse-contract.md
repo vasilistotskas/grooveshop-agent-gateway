@@ -177,6 +177,9 @@ A turn passes these in order, each before any model call:
 5. The store's monthly AI budget. Exhausted: 403 `ai_paused`, without a renewal date, which a shopper has no use
    for. Such a turn has already spent a quota turn.
 
+Within a turn, at most `CHAT_MAX_ITERATIONS` model calls run, within `CHAT_TURN_TIMEOUT`. A turn without an answer
+logs `chat turn unanswered` ([model-loop.md](model-loop.md#a-turn-without-an-answer)).
+
 The client is `httpmw.ClientBucket`: an IPv4 address, or the /64 of an IPv6 address.
 
 A conversation is `ag:{schema}:chat:v2:{id}`. It carries the account it is counted in

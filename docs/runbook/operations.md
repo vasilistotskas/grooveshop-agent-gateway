@@ -146,7 +146,8 @@ the total may be another order of the same buyer.
 
 - `$key:order` exists, or the session has an `orderUuid`: **an order exists.** Leave the session, and give the
   order to the platform or the buyer.
-- Otherwise ask Django, from a `grooveshop-infrastructure` checkout. `<schema>` and `<session id>` are the
+- Otherwise ask Django, from a `grooveshop-infrastructure` checkout. The command runs in a pod of its own
+  (`docs/deploying.md` there). `<schema>` and `<session id>` are the
   second and the last part of the key:
 
 ```bash

@@ -134,6 +134,7 @@ The store's own texts are written in every language it serves, whatever `locale`
 | A usual turn | `BUILDER_ASSISTANT_MAX_ITERATIONS` | `BUILDER_ASSISTANT_TURN_TIMEOUT` |
 | A `change` turn with a `plan`, which reads and writes once for each section | `BUILDER_REFERENCE_BUILD_MAX_ITERATIONS` | `BUILDER_REFERENCE_BUILD_TURN_TIMEOUT` |
 
+- One model answer is at most `BUILDER_ASSISTANT_MAX_TOKENS` long.
 - `review_summary` is offered, and named in the prompt, only while the store has product reviews on
   (`offeredTools`).
 - At the shutdown's cut, the model call and every tool end at once. The tools only read from Django and detach

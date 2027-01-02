@@ -134,7 +134,8 @@ Details and severities are in [docs/ucp-checkout.md](../../docs/ucp-checkout.md#
   refused.
 - Each extension composes its own copy of the checkout. So `dropRequired` removes `required: [line_items]`
   from every copy on create, where a `cart_id` can take its place.
-- The schema accepts any instrument, because the generator resolves the instrument's `{"$ref": "#"}` onto the
+- The schema accepts any instrument, because the generator (`internal/ucp/spec/requests/generator`) resolves
+  the instrument's `{"$ref": "#"}` onto the
   Payment object. `resolvePayWay` checks it.
 - `TestRequestStructsDecodeWhatTheSchemasAccept` keeps each request struct to members that its schema
   describes.
