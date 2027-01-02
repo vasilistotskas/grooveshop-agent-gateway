@@ -11,33 +11,165 @@ paths:
 
 # Checkout sessions (UCP and ACP)
 
-This rule applies when changing checkout sessions, completion, order events, pricing quotes, or cart ownership on UCP or ACP. Detailed pricing, legal-consent, cart-ownership, and order-event rules live in [docs/checkout-pricing-and-cart.md](../../docs/checkout-pricing-and-cart.md).
+Read this before you change a checkout session on either surface, how it completes, its order events or the
+cart it holds. These rules keep one checkout to one order. The code wins over this page.
 
-## Core session invariants
+| Before you change | Read |
+|---|---|
+| How an order is placed, retried or resumed; how long a session lives; order events | [docs/checkout-completion.md](../../docs/checkout-completion.md) |
+| Totals, what a checkout showed, the legal texts, a refused delivery | [docs/checkout-pricing.md](../../docs/checkout-pricing.md) |
+| Which checkout holds a cart, or a cart write | [docs/checkout-cart.md](../../docs/checkout-cart.md) |
+| What an idempotency key keeps | [docs/idempotency.md](../../docs/idempotency.md) |
+| How much a caller may store in Redis | [docs/redis-room.md](../../docs/redis-room.md) |
+| What only one surface does | [acp.md](acp.md), [ucp.md](ucp.md) |
 
-- **A missing session is never "nothing happened"**: an absent ID may mean an order was placed and the session expired or was lost. Always answer `mcpsrv.errCheckoutGone` (UCP `not_found`, `unrecoverable`, no `id`) or `acp.msgSessionGone` (ACP `404`), telling the caller to check for an order before starting another checkout.
-- **Surface and signer isolation**: `Session.Serves(checkout.Caller)` enforces `Protocol` and `Platform` (the verified UCP signer of `create_checkout`; unsigned creates are open to any caller on that surface). Read through `Store.Load` and lock through `Store.LockSession` (reads before locking so unauthorized callers take no lock); unauthorized callers get `ErrNotFound`. Only gateway-owned records (`Flow.ApplyOrderEvent`, `Store.HolderOf`) use `Store.LoadAnyProtocol`.
-- **State predicates**: decide on `Session.Open`, canceled, or `Session.MayHaveOrder` (in-progress, awaiting payment, completed) — never on `OrderUUID` or a single status. Sessions that may have an order refuse update and cancel (`acp.refuseChange`, `mcpsrv.closedTo`), and complete on non-open sessions is handled before `Flow.Complete` (`completeClosed`).
-- **Compare-and-set fence (`checkout.Store`, `saveScript`)**: every save assigns a random `Session.Revision` and writes only over the loaded revision (`ErrSessionChanged` on mismatch; `Store.Create` writes only where absent; `Store.Discard` deletes only an unpublished create). `Flow.Complete` sends `POST /order` **only** after saving `complete_in_progress`, so at most one completion reaches Django regardless of expired locks or keys.
-- **Locks and claims (`checkout.Claim`)**: `Store.Lock` (`lockSteps` upstream timeouts) only orders concurrent requests. Both locks and idempotency keys store `inflight:<token>`; `Settle` and `Release` act only on their own token, and claims last one timeout longer than locks. Every Lua script is idempotent on go-redis retries (recognises its own token, revision, or settled value).
-- **Redis save retries**: the in-progress save and post-order save retry once with the same revision. If both attempts of the in-progress save fail, `Store.wasStored` checks whether the save landed before deciding whether to place the order. A post-order save failure returns `ErrSessionNotSaved` (key spent). Lost saves answer busy/conflict (`ACP 409`, `UCP errCheckoutChanged`, order-event `503`); Redis errors answer `ErrUnavailable`.
+## One session places one order
 
-## Completion, detach, and resume
+Django can take longer than any lock or key lasts. So every guard can expire while its holder still works,
+and no rule below rests on a guard that expires.
 
-- **Detach after in-progress save**: `Flow.Complete` runs on the caller's context until the in-progress save, then detaches (`context.WithoutCancel`) under a `completionSteps` (3× `UPSTREAM_TIMEOUT`) budget. If the caller disconnects or shutdown cuts before detach, no order is placed. Shutdown's final window covers `checkout.CompletionTail` (`.claude/rules/shutdown.md`). `Flow.Complete` returns `checkout.Placement` (`OrderMayExist` or `NothingPlaced`).
-- **Pre-flow saves**: handlers save caller-submitted choices (ACP buyer; UCP first payment method with no fee) only for open sessions before calling `Flow.Complete`. After `Flow.Complete`, handlers only map errors and settle their idempotency key on a non-cancellable context — never save the session again.
-- **Order retry within completion (`Flow.createOrder`)**: sends `POST /order` with `AgentCheckout` up to `ORDER_CREATE_ATTEMPTS` (max `5`) separated by `ORDER_CREATE_RETRY_DELAY` inside one `UPSTREAM_TIMEOUT`. Django refusals are never retried; `429`/`401`/`403` (`beforeTheView`) refuses a first send but returns `ErrOrderOutcomeUnknown` on any repeat. Log an error if Django's response omits `AgentCheckout`.
-- **Resume past deadline (`Flow.Resumable`, `Flow.Resume`)**: both surfaces check `Flow.Resumable` before answering a non-open session. Past `Flow.CompletionDeadline` (or immediately for `Session.Unconfirmed`), `complete` resumes from the in-progress save without re-validating cart/pay-way; Django deduplicates by `AgentCheckout` and returns `201` with the existing order. Follow online orders as they stand (`Flow.follow`). Unknown outcomes free the idempotency key so the same key resumes. Update, cancel, and reads past the deadline answer `order_outcome_unknown` (ACP `502`, UCP `errOutcomeUnknown`).
-- **Handler snapshot exits**: `update`, `complete`, and `cancel` never write HTTP/MCP responses directly after loading a session; they return `answer`/`sessionAnswer` (`fromSnapshot` vs `afterSave`) resolved by `finish`. `fromSnapshot` verifies the stored revision still matches before answering (answering with the current stored state on mismatch); `afterSave` is used only after an accepted save.
-- **Retention (`terminalTTL`, `Session.ExpiresAt`)**: open and canceled sessions live `30m`; placed or `Unconfirmed` sessions live `24h` (or until `ExpiresAt` if later). `ExpiresAt` never moves earlier than published; awaiting-payment sessions use Django's `paymentDecidedBy`. Never mint a second payment link (`ResumePayment`).
+- **Every save is a compare-and-set** (`saveScript`). It gives the session a new random
+  `Session.Revision`, and writes only over the revision that the request loaded. Otherwise it writes
+  nothing and returns `ErrSessionChanged`.
+- Never write a session in any other way. `Store.Create` writes only where no session is stored.
+- `Store.Discard` is the one delete outside the save script. Use it only for a session that its create
+  stored, or may have stored, and gave to nobody.
+- The revision is random, never a counter or a time. Two requests that save in the same clock tick would
+  write the same bytes, and neither could tell its own write from the other's.
+- **The save of `complete_in_progress` is the fence.** `Flow.Complete` sends `POST /order` only after that
+  save was accepted. So of all the completions that loaded one ready session, one reaches Django. The
+  others get `ErrSessionChanged` with `NothingPlaced`.
+- go-redis sends a command again when its reply was lost. So every script must recognise its own earlier
+  run and report it as done: a claim its token, a save its revision, a settle its value.
 
-## Idempotency, room, and pricing summary
+## A missing session is never "nothing happened"
 
-- **Idempotency (`internal/checkout/idempotency.go`, `docs/idempotency.md`)**: one store and rule for UCP and ACP. Claim keys before reading or locking. Keep final answers (including refusals) and free retryable ones. Non-order kept answers count against `room.Answers` (`HeldKey.Keep`, `HeldKey.KeepUnchanged` cap `mostKept`); order answers take no room.
-- **Never show an unrecorded refusal**: a refused UCP complete renders the checkout, settles the key first, and only then stores `Session.Shown` (`refusedToPlace`), returning `errRefusalUnsettled` if Redis does not confirm the key.
-- **Lengths and Redis room (`docs/redis-room.md`)**: validate caller text via `Session.CheckLengths` against `django.OrderCreate` limits and reserve room (`Store.Reserve`, including discount codes) before any Django or session write.
-- **Quote, legal consent, cart ownership, and order events**: every checkout total comes from `POST /cart/quote` (`ComputePricing`); orders send `expectedTotal`, `expectedCartDigest`, and `legalDocuments` (`Shown.Legal`, read once via `checkout.Present`); one live checkout holds each cart (`ag:{schema}:checkoutcart:{cartId}`); order events advance status via `Flow.ApplyOrderEvent`. See [docs/checkout-pricing-and-cart.md](../../docs/checkout-pricing-and-cart.md) for full details.
+An id with no stored session may have placed an order. The session can have expired, been lost to a flush
+or a restore, or been stored under another key version.
 
-## Session key version
+- Answer with `mcpsrv.errCheckoutGone` on UCP (`not_found`) or `acp.msgSessionGone` on ACP (404). Both say
+  to check for an order first: by the order id if the caller holds one, else by the store's order
+  confirmation.
+- Never answer with only "start a new one".
+- On UCP it is the spec's error response: `ucp.status: error`, `unrecoverable`, and no `id`, because that
+  schema is closed.
 
-Sessions live under `ag:{schema}:cs:v10:{id}` (lock `:lock`, placed order `:order`). Bump the version whenever an older pod writing the key could drop or violate state a newer pod relies on; `TestSessionKeyIsVersioned` pins it. `ag:{schema}:checkoutcart:{cartId}` (`cartKey`) is a separate key family.
+## Who reaches a session
+
+- A session answers only on the surface that created it. One that a platform signed the creation of answers
+  only that platform. `Session.Serves(checkout.Caller)` decides, on `Session.Protocol` and
+  `Session.Platform`.
+- `Session.Platform` is the verified signer of `create_checkout`. It is empty for an unsigned create, which
+  any caller of that surface reaches.
+- Read with `Store.Load` and lock with `Store.LockSession`. A session the caller may not reach is
+  `ErrNotFound`, so it gets the missing-session answer.
+- `LockSession` reads the session before it writes the lock. The lock is keyed by the id alone, so a caller
+  that may not reach the session must take none.
+- Use `Store.LoadAnyProtocol` only where a record of the gateway's own leads to the session: an order event
+  (`Flow.ApplyOrderEvent`) and a cart's holder (`Store.HolderOf`).
+- `Store.Lock` reads nothing. Use it only for a session being created and for a cart's holder being
+  superseded.
+
+## The three states to decide on
+
+Every session is open, canceled, or may have an order. Decide on `Session.Open` and
+`Session.MayHaveOrder`, never on `OrderUUID` or on one status.
+
+- `MayHaveOrder` is true while the order is being placed, while it awaits its payment, and once completed.
+- Such a session takes no update and no cancel, because neither would touch the order
+  (`acp.refuseChange`, `mcpsrv.closedTo`).
+- No answer may send the caller to a new checkout while an order for the old one may exist.
+- A complete of a session that is not open is answered before the flow (`completeClosed`), so
+  `Flow.Complete` only sees an open one. First ask `Flow.Resumable`: a session past its deadline is
+  [resumed](../../docs/checkout-completion.md#resume-a-completion-that-never-ended).
+
+## Locks and claims
+
+A lock and an idempotency key are both a `checkout.Claim`: a Redis key that holds
+`inflight:<the request's token>` until it expires.
+
+- The lock only makes requests take turns (`Store.Lock`, `ErrLocked`). It lasts `lockSteps` upstream
+  timeouts. A request that runs longer loses the lock, never the fence.
+- A claim lasts one upstream timeout more than the lock.
+- `Settle` and `Release` act only on a key that still holds their own token. `Settle` also writes where
+  nobody holds the key. So a request that outlived its claim never touches the next holder's.
+- A request that lost its claim answers by what it did: the order it placed, or the session it saved.
+
+## A handler answers only through `finish`
+
+Once `update`, `complete` or `cancel` has loaded its session, it holds a snapshot. The lock can lapse, and
+another request can place the order meanwhile. What Django then says (the cart is empty, a line is gone) is
+that request's doing.
+
+- The body of these three never writes a response. On ACP it returns an `answer`, on UCP a
+  `sessionAnswer`. Only `finish` turns one into a response.
+- `fromSnapshot` is an answer made from the loaded session or from what Django said: a refusal, a render, a
+  retry already applied. `finish` gives it only while the stored revision is still the loaded one.
+  Otherwise it answers by what is stored now.
+- `afterSave` is the answer of a request whose own save was just accepted. It is given as it is. **Never use
+  it without such a save:** the types do not catch that mistake.
+- Show a refused request the stored session, never the snapshot, on which the request may have been applied.
+- A create and a read hold no snapshot across a wait, so they answer directly.
+
+## Idempotency keys
+
+One record and one rule serve both surfaces (`internal/checkout/idempotency.go`). Change the table in
+[docs/idempotency.md](../../docs/idempotency.md) first, then the code: a test holds each row.
+
+- Take the key before the session is read or locked. It is scoped to the caller (surface, signing platform),
+  the operation and, unless a platform signed, the session.
+- Keep every final answer, refusals included. Free the key only for an answer that asks for the same call
+  again. Each surface maps its own answers (`acp.keptAgainstKey`, `mcpsrv.nextAfter`).
+- An answer that placed no order is counted in the caller's room for answers, a pool apart from checkouts
+  (`HeldKey.Keep`, `room.Answers`). Answers are kept a day and an open checkout half an hour, so in one pool
+  they would hold up new checkouts.
+- One checkout's keys keep at most `mostKept` answers to calls that changed nothing
+  (`HeldKey.KeepUnchanged`).
+- Past either limit (`ErrNotKept`), a refused complete is `throttled` and shows nothing (`errNotKept`). Every
+  other answer is given and its key freed.
+- Never drop a kept answer to make room: its call would run again.
+- An answer that placed an order takes no room and waits for none. Neither does any of ACP's.
+- Quote a text of the request that has no length limit with `mcpsrv.quoted`, because the answer is stored.
+
+### Show a refused checkout only after its key is settled
+
+Showing an open checkout stores its total, and the next order is placed at it. A platform that lost the
+answer and sent the same call again would order at a total nobody saw. So `refusedToPlace` works in this
+order:
+
+1. Render the checkout.
+2. Keep that answer against the key.
+3. Only then store what it shows.
+
+- A failure before step 3 leaves the total last shown.
+- When Redis does not confirm the key's write, or another call has the key, nothing is shown or stored. The
+  answer is `unavailable`, and says to send the same call again (`errRefusalUnsettled`).
+- A refusal that frees its key shows no open checkout.
+
+## Lengths and room
+
+- Judge a submission with `Session.CheckLengths` as soon as it is read, by the lengths that
+  `django.OrderCreate` declares.
+- A text a session keeps of its caller must be a field of that order body, or have a bound of its own.
+- Reserve room with `Store.Reserve` before the first write anywhere: Django's cart, or the checkout being
+  replaced. No save is ever refused for room, so a later step cannot fail on it.
+- Include the discount codes in the reservation (`WithDiscountCodes`), which the session takes only later.
+- Without room it is a `*room.FullError`, UCP `throttled`.
+- Every script that writes or deletes a session updates the ledgers in the same step (`room.Lua`).
+- `Session.Account` says whose room a session takes. A session with an order has none.
+
+## The session key and its version
+
+| Key | Holds |
+|---|---|
+| `ag:{schema}:cs:v10:{id}` | The session |
+| The same with `:lock` | Its lock |
+| The same with `:order` | The uuid of the order it placed |
+| `ag:{schema}:checkoutcart:{cartId}` | The session that holds the cart. A family of its own, because every key under `cs:` belongs to one session |
+
+- The version is of how sessions are written, not only of their shape. Bump it when an older pod, writing
+  the key its own way, could drop or undo what a newer one relies on.
+- Pods of two versions then never share a session. A session under another version is not found.
+- `TestSessionKeyIsVersioned` pins the version, and the comment at `sessionKey` says what each one protects.
+- Before you ship a bump, read "Deploying a release that moves the checkout session key" in
+  [docs/runbook/operations.md](../../docs/runbook/operations.md).
