@@ -6,51 +6,49 @@ paths:
 
 # Configuration (`internal/config`)
 
-Loads when working on the environment configuration. The code wins over this page.
+Read this before you add or change an environment variable. `.env.example` lists every one with a value for
+development, which is not always the default (`ENV` is `development` there, and `production` by default); some have no
+default and must be set. The defaults are in `config.Load`. The code wins over this page.
 
-- `internal/config` — env config, fail-fast `Load()`: a value that would
-  boot and then misbehave refuses to boot. Unknown `ENV` or `LOG_LEVEL`
-  (parsed once, into `Config.LogLevel`); a
-  `DJANGO_BASE_URL` that is not an absolute http(s)
-  URL with a host and no user info, query or fragment; an image URL
-  template without `{assets_host}` and `{path}`, with another
-  placeholder than those and `{schema}`, or with a `#` (it starts a
-  fragment no client sends; a colour is written `%23`); an `INTERNAL_EVENTS_SECRET`
-  that is not a valid header value (control characters, leading or
-  trailing blanks) or, in production and staging, shorter than
-  `minInternalSecretLen`; a `SIGNING_KEY_ENCRYPTION_KEY` (required in
-  every ENV, never logged) that is not standard base64 of exactly 32
-  bytes (it also keys, derived, `/mcp/admin`'s approval request states,
-  `.claude/rules/adminmcp.md`); or, checked once Redis answers (`ucp.Keys.AwaitKEK`), one
-  that opens none of the sealed signing keys Redis holds when it holds
-  any, which ends the process; `FEED_STALE_TTL` shorter than
-  `FEED_FRESH_TTL`; `ORDER_CREATE_ATTEMPTS` (3) above 5 (Django's
-  budget of 10 order creations a minute per cart, of which a completion
-  leaves the next complete half); `ORDER_CREATE_ATTEMPTS` and
-  `ORDER_CREATE_RETRY_DELAY` (2s) whose waits between the attempts take
-  `UPSTREAM_TIMEOUT` or more, since every attempt of a completion's
-  order shares that one timeout (`checkout.OrderRetry`); `REDIS_ROOM_BYTES`
-  (20 MiB, `docs/redis-room.md`) under `minRedisRoom`; any numeric
-  setting at zero or below (among them
-  `AI_BUDGET_CHECK_TTL`, 60s: how long Redis caches a store's monthly AI
-  token budget status from Django; `UCP_SIGNATURE_MAX_AGE`, 5m, and
-  `UCP_SIGNATURE_CLOCK_SKEW`, 1m: the
-  window a platform's request signature's `created` and `expires` are
-  held to, when it carries them). `ENV`
-  (production | staging | development | test) is folded into
-  `AllowLocalWebhooks`, `PaymentHandlerEnv` and the secret's minimum
-  length there so no handler compares environment strings.
-  A refusal names the variable and never repeats a value that can
-  carry a credential: the base URLs, the hosts and the image URL
-  templates (user info), the internal secret, the key-encryption key,
-  and a `REDIS_URL` that does not parse (`config.RedisOptions` drops
-  go-redis's and net/url's reason too, which repeat the URL)
-  (`TestLoadRefusalsNeverRepeatACredential`). The refusal is the boot
-  failure's log line.
-  The infra staging overlay sets `ENV=staging`: production network
-  rules, sandbox handler label. `STOREFRONT_DEFAULT_LOCALE` (required, a
-  bare language code) is the storefront build's `DEFAULT_LOCALE`
-  (`i18n/locales.ts`): the language its unprefixed pages render on
-  every tenant, whatever the tenant's own default.
-  Per-tenant values come from Django `tenant/resolve` at request time,
-  never env.
+- **Settings of a store never belong here.** They come from Django's `tenant/resolve` with each request
+  ([tenant.md](tenant.md)).
+- A value that would start and then misbehave stops the start (`config.Load`).
+- `ENV` (`production`, `staging`, `development` or `test`) is turned into settings here:
+  `AllowLocalWebhooks`, `PaymentHandlerEnv` and the shortest internal secret. No handler compares `ENV`.
+  Staging has production's network rules with the sandbox payment label.
+
+## What stops the start
+
+| Setting | Refused when |
+|---|---|
+| `ENV`, `LOG_LEVEL` | Unknown |
+| Any number or duration | Zero or below |
+| `DJANGO_BASE_URL` | Not an absolute http(s) URL with a host, or with user info, a query or a fragment |
+| An image URL template | Without `{assets_host}` and `{path}`, with a placeholder other than those and `{schema}`, or with a `#`. Write a colour as `%23`, because a client never sends a fragment |
+| `INTERNAL_EVENTS_SECRET` | Not a valid header value, or in production and staging shorter than `minInternalSecretLen` |
+| `SIGNING_KEY_ENCRYPTION_KEY` | Missing in any `ENV`, or not standard base64 of exactly 32 bytes |
+| `FEED_STALE_TTL` | Shorter than `FEED_FRESH_TTL` |
+| `ORDER_CREATE_ATTEMPTS` | Above 5. Django allows 10 order creations a minute for a cart, and the next complete needs the other half |
+| `ORDER_CREATE_RETRY_DELAY` | The waits between the attempts take `UPSTREAM_TIMEOUT` or more, because all attempts share that one timeout |
+| `REDIS_ROOM_BYTES` | Below `minRedisRoom` ([docs/redis-room.md](../../docs/redis-room.md)) |
+| `STOREFRONT_DEFAULT_LOCALE` | Missing, or not a bare language code |
+| `BUILDER_REFERENCE_MAX_BODY_BYTES` | Too small for the other limits of a reference ([builder-plan-mode.md](builder-plan-mode.md)) |
+
+- `SIGNING_KEY_ENCRYPTION_KEY` is checked once more when Redis answers. The process ends when Redis holds sealed
+  signing keys and this key opens none of them (`ucp.Keys.AwaitKEK`). It also derives the key for the approval
+  requests of `/mcp/admin`.
+- `STOREFRONT_DEFAULT_LOCALE` is the storefront build's `DEFAULT_LOCALE`: the language of its pages without a
+  prefix, on every store, whatever the store's own default is.
+- `UCP_SIGNATURE_MAX_AGE` and `UCP_SIGNATURE_CLOCK_SKEW` bound `created` and `expires` of a platform's signature.
+- `AI_BUDGET_CHECK_TTL` is how long Redis keeps a store's AI budget status from Django.
+
+## A refusal never repeats a credential
+
+The message becomes the log line of the failed start. So it names the variable, and never the value of one that
+can carry a credential:
+
+- the base URLs, the hosts and the image URL templates, which can hold user info;
+- the internal secret and the key-encryption key, which is never logged anywhere;
+- a `REDIS_URL` that does not parse. `config.RedisOptions` drops the library's reason too, which repeats the URL.
+
+Guard: `TestLoadRefusalsNeverRepeatACredential`.

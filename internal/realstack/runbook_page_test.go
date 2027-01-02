@@ -19,13 +19,23 @@ var (
 	shellVarSet     = regexp.MustCompile(`(?m)(?:^|[\s;])([A-Z_][A-Z0-9_]*)=`)
 )
 
-// readRunbook returns the page as a reader sees it, whatever the checkout's line
-// endings.
+// readRunbook returns the runbook index and all split pages under docs/runbook/
+// joined as one text, whatever the checkout's line endings.
 func readRunbook(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "agent-protocols-runbook.md"))
+	paths := []string{filepath.Join("..", "..", "docs", "agent-protocols-runbook.md")}
+	split, err := filepath.Glob(filepath.Join("..", "..", "docs", "runbook", "*.md"))
 	require.NoError(t, err)
-	return strings.ReplaceAll(string(raw), "\r\n", "\n")
+	paths = append(paths, split...)
+
+	var b strings.Builder
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		require.NoError(t, err)
+		b.WriteString(strings.ReplaceAll(string(raw), "\r\n", "\n"))
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 // Only some blocks can run against the test stack, but a person copies all of

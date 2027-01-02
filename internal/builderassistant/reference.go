@@ -24,7 +24,7 @@ import (
 // are measured before they are decoded and then re-encoded, which drops
 // whatever else a file carried (metadata, appended data), and the HTML is
 // parsed into a text outline, never rendered
-// (.claude/rules/builder-assistant-sse.md).
+// (.claude/rules/builder-plan-mode.md).
 
 // The image formats a reference may be: what image.DecodeConfig names them.
 const (

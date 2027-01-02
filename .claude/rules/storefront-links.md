@@ -7,23 +7,20 @@ paths:
   - "internal/ucp/**"
 ---
 
-# Storefront links (`internal/storefront`)
+# Links into the storefront (`internal/storefront`)
 
-Loads when working on a link into the Nuxt storefront. The paths are a cross-repo contract with the storefront. The code wins over this page.
+Read this before you build a URL to a page of a store. The paths are a contract with the storefront's `app/pages` and
+`server/routes`.
 
-- `internal/storefront` — every link into the Nuxt storefront (product,
-  cart claim, order success, legal pages, OAuth metadata). The paths are
-  a cross-repo contract with the Nuxt `app/pages` and `server/routes`
-  trees; build URLs here, never with a `"https://" + domain + path`
-  literal in a renderer. Page links are in a language: `storefront.Site`
-  (built once from `STOREFRONT_DEFAULT_LOCALE`) hands out
-  `Links(domain, lang)`, which leave the build default unprefixed and
-  put any other language under `/<code>` (@nuxtjs/i18n
-  `prefix_except_default`). The cart claim is a Nitro server route, not
-  a page, so it takes no prefix: it carries a `locale=<code>` query instead,
-  only for a language other than the build default, and the storefront
-  redirects to the cart in it. A tool builds its links in the turn's
-  language (`mcpsrv` `linksFor`: `django.Language`), so a chat turn on
-  `/en` links `/en/...` and `/mcp` links the store's default; ACP, the
-  UCP order webhooks, the Server Card and the feeds link the store's
-  default.
+- Build every such link here: products, the cart claim, a placed order, the legal pages, the OAuth metadata.
+  Never write `"https://" + domain + path` anywhere else.
+- Build one `storefront.Site` from `STOREFRONT_DEFAULT_LOCALE`, and take `Links(domain, lang)` from it.
+- A page in the build's default language has no prefix. Any other language has `/<code>` in front. That is what
+  the storefront's `prefix_except_default` serves.
+- The cart claim is a server route, not a page, so it takes no prefix. It carries `locale=<code>` as a query, only
+  for a language other than the build's default. The storefront then redirects to the cart in that language.
+
+| Who builds the link | Language |
+|---|---|
+| A tool (`linksFor`) | The turn's: a chat on `/en` links `/en/…`, and `/mcp` links the store's default |
+| ACP, UCP order webhooks, the Server Card, the feeds | The store's default |

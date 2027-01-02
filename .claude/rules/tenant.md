@@ -3,107 +3,104 @@ paths:
   - "internal/tenant/**"
 ---
 
-# Tenant resolution (`internal/tenant`)
+# Which store a request is for (`internal/tenant`)
 
-Loads when working on the resolver, its caches or the tenant middleware. The code wins over this page.
+Read this before you change how a host becomes a store, the caches behind it, or how a store's credentials are kept.
+The code wins over this page.
 
-- `internal/tenant` — resolver (process memory 5m → Redis `ag:tenant:<version>:{host}`
-  → Django; singleflight; 60s negative cache; stale-if-error) + middleware
-  (tenant from the **real Host header only** — inbound X-Forwarded-Host is
-  deliberately ignored; spoofing it must never switch tenants). A store
-  it cannot resolve is a 503 with an error line, unless the caller hung
-  up (`context.Canceled`), which logs nothing. That line is each
-  request's own, under its own id; the shared resolve's lines carry the
-  id of the request that started it (`.claude/rules/httpmw-obs.md`).
-  Credentials (`aiProfile`, `acpBearerToken`) live in process memory
-  only: Redis holds the public config, so `/chat` and `/acp/*`
-  (`MiddlewareWithSecrets`) top a Redis-tier tenant up with
-  `EnsureSecrets`, which asks Django through the resolve's own path
-  (`fromDjango`), so a top-up counts its answer on
-  `gateway_tenant_cache_total` (each lookup counts the answer it serves
-  once, where it returns it; a failure is not counted) and rewrites the
-  public Redis entry as a resolve does; a store Django
-  answers 404 for is a 404 there too and is cached as the negative entry
-  in memory and Redis.
-  - **Held credentials.** A memory entry keeps the last tenant this pod
-    got from Django (`memEntry.held`) through a Redis hit. They belong
-    to a store, not a host: `storeLocked` keeps them only while the
-    tenant known for the host has the same `SchemaName`, and drops them
-    for a gone store or a host that moved to another store.
-  - **When Django cannot give the credentials** (down, or the token not
-    recognised), the answer for credential callers is decided once, by
-    `rememberLocked`, in the same lock section as the call that found
-    out: the resolve's (`serveStale`, or an unrecognised answer in
-    `fromDjango`) or the top-up's (`answerSecrets`).
-    - The answer is the entry's current config with the held
-      credentials (`withCredentials`), marked `Stale`, until two
-      `TENANT_CACHE_TTL`s after the pod fetched them (`secretsUntil`);
-      otherwise it is the failure, wrapped in `errNoCredentials`, and
-      the route answers 503.
-    - It is remembered on the entry (`memEntry.topUp`) for the negative
-      TTL, capped at the bound. It is logged once, by the first
-      credential caller that receives it (`receiveLocked`, `logTopUp`),
-      never by a plain resolve: a Django failure on a route that needs
-      no credential logs only the stale config's warning. The
-      middleware does not log a remembered failure again. The result is
-      one Django call and at most one error line per decision. A resolve
-      and a top-up each decide at most once per host per pod per negative
-      TTL, and a resolve that meets the outage while a top-up's answer
-      is remembered decides again.
-    - It never replaces the entry's tenant, which stays the freshest
-      config Django, Redis or the stale-if-error path gave. The other
-      routes serve that config, without credentials. The held answer
-      carries the config the entry had when the answer was decided, so
-      its features gate the credential routes as they gate the others
-      then; a Redis refill that replaces the entry's config meanwhile
-      reaches the credential routes only when the remembered answer
-      ends, within one negative TTL.
-    - A fresh recognised answer ends what was remembered.
-    - `EnsureSecrets` serves credentials only for the store the
-      caller's request resolved (`errAnotherStore`), so a caller that
-      joined a flight decided before the host moved gets nothing of the
-      old store.
-  - **Rotation.** An ACP bearer rotated in Django is refused by a pod
-    within one TTL while Django answers, and within two while it cannot;
-    the chat key the same.
-  - **Unrecognised token.** A resolve Django answered without
-    recognising the gateway's internal token (a rotation that reached
-    one side) is logged once at error with its cause ("Django did not
-    recognise the gateway's internal token") and cached as a public
-    config, in memory and Redis, never
-    as a store without credentials. The plain routes serve it; the
-    credential routes take the failed top-up's path above. Once Django
-    recognises the token, credentials load within one negative TTL. A
-    resolve that meets it counts a `miss`, like any Django answer; a
-    top-up counts the held answer it serves as `stale`.
-  - **Stale config.** A stale config carries no credentials and still
-    has no age bound. A stale answer never replaces an entry another
-    flight made live meanwhile.
+## From a host to a store
 
-## Cache key version
+1. **Read the store from the real `Host` header only.** Never from `X-Forwarded-Host`, or a caller could switch
+   stores.
+2. Look in the pod's memory (`TENANT_CACHE_TTL`), then in Redis (`ag:tenant:<version>:{host}`), then ask Django's
+   `tenant/resolve`. Requests that miss at the same time share one call.
+3. Remember a host that Django does not know for `TENANT_NEGATIVE_CACHE_TTL`.
 
-The tenant cache `ag:tenant:<version>:{host}` is
-versioned with the cached `TenantConfig` shape: bump `redisKeyVersion`
-(`internal/tenant/resolver.go`) when a field is added, or entries an
-older pod wrote decode it as its zero value.
-`TestCachedShapeMatchesKeyVersion` pins the shape (a golden in
-`internal/tenant/cacheguard_test.go`) to that version: a changed shape
-fails until the golden is updated, which prompts the bump, and the
-golden's diff shows a shape change in review. A field Django leaves out
-of its schema (`contract:"undocumented"`) is one it sends only to the
-gateway's authenticated call, and none of those is written to the shared
-Redis entry: `publicConfig` clears each, and
-`TestPublicConfigClearsEveryUndocumentedField` finds them by reflection.
+| Result | Answer |
+|---|---|
+| Django does not know the host | 404 |
+| Django cannot be asked, and an older config is known | That config, marked stale |
+| Django cannot be asked, and nothing is known | 503 with an error line |
+| The caller hung up | Nothing is logged |
 
-## How to add a per-tenant config field
+- Each request logs its own failure, under its own id. The lines of the shared call carry the id of the request
+  that started it ([httpmw-obs.md](httpmw-obs.md)).
+- `gateway_tenant_cache_total` counts the answer each lookup serves, once, where it returns it. A failure is not
+  counted.
 
-Each step names the guard that fails when it is skipped.
+### A stale config
 
-**A per-tenant config field** (`django.TenantConfig`, from
-`tenant/resolve`, never env): the field and its fixture, the contract
-regenerated, then `redisKeyVersion` bumped with the golden in
-`internal/tenant/cacheguard_test.go`. A credential Django sends only to
-the gateway's authenticated call is `contract:"undocumented"` and is
-cleared from the shared Redis entry. Guards:
-`TestCachedShapeMatchesKeyVersion`,
-`TestPublicConfigClearsEveryUndocumentedField`.
+- It carries no credentials, and its age has no limit.
+- It never replaces an entry that another call made live meanwhile.
+
+## Credentials stay in memory
+
+A store's `aiProfile` and `acpBearerToken` are in the process's memory only. Redis holds the public config.
+
+- A route that needs them uses `MiddlewareWithSecrets`: `/chat`, `/acp/*` and the page editor's assistant. When
+  the store came from Redis, `EnsureSecrets` asks Django for them (a **top-up**).
+- A top-up goes the way of a normal resolve (`fromDjango`): it is counted, and writes the public entry to Redis.
+  A 404 is a 404 here too, and is remembered in memory and Redis.
+- Serve credentials only for the store that the caller's request resolved (`errAnotherStore`). A caller may
+  join a call that was decided before the host moved to another store.
+
+### Credentials held from before
+
+An entry in memory keeps the last store this pod got from Django (`memEntry.held`), also when Redis refreshed the
+entry since. They belong to a store, not to a host. So `storeLocked` drops them when the host belongs to another
+`SchemaName`, or the store is gone.
+
+### How fast a rotated credential stops working
+
+An ACP bearer or a chat key that was changed in Django is refused by a pod within one `TENANT_CACHE_TTL` while
+Django answers, and within two while it does not.
+
+## When Django cannot give the credentials
+
+Django is down, or it did not recognise the gateway's internal token. The answer for routes that need
+credentials is then decided **once**, under the lock, by the call that found out (`rememberLocked`).
+
+| This pod | The answer |
+|---|---|
+| Holds credentials that it fetched less than two `TENANT_CACHE_TTL`s ago (`secretsUntil`) | The entry's current config with them (`withCredentials`), marked `Stale` |
+| Otherwise | The failure, wrapped in `errNoCredentials`. The route answers 503 |
+
+- The decision is remembered for the negative TTL (`memEntry.topUp`), never past `secretsUntil`. So Django is
+  asked once in that time, not once for each request.
+- It is logged once, by the first caller that needed credentials (`receiveLocked`, `logTopUp`). The middleware
+  does not log it again. A route that needs none logs only the warning about the stale config.
+- A normal resolve that meets the outage while such an answer is remembered decides again.
+- **It never replaces the entry's store.** The other routes keep serving the freshest config, without
+  credentials. The remembered answer carries the config of the moment it was decided, so a newer one from Redis
+  reaches the credential routes only when it ends.
+- A fresh answer in which Django recognises the token ends it at once.
+
+### Django did not recognise the internal token
+
+This happens when the secret was rotated on one side only.
+
+- It is logged once at error: "Django did not recognise the gateway's internal token".
+- The answer is cached as a public config, **never as a store without credentials**.
+- Routes without credentials serve it, counted as a `miss`. The others follow the table above, and a held answer
+  counts as `stale`.
+- Once Django recognises the token, credentials load within one negative TTL.
+
+## The cache key's version
+
+Bump `redisKeyVersion` (`internal/tenant/resolver.go`) when a field is added to `TenantConfig`. Otherwise an entry
+that an older pod wrote gives the new field its zero value.
+
+- `TestCachedShapeMatchesKeyVersion` holds the shape to the version through a golden in
+  `internal/tenant/cacheguard_test.go`. A changed shape fails until you update it.
+- A field that Django sends only to the gateway's own call is tagged `contract:"undocumented"`. `publicConfig`
+  clears each before Redis, and `TestPublicConfigClearsEveryUndocumentedField` finds them by itself.
+
+## How to add a setting of a store
+
+Never add it as an environment variable.
+
+1. Add the field to `django.TenantConfig` and to its recorded response.
+2. Generate the consumer contract again ([django-client.md](django-client.md)).
+3. Bump `redisKeyVersion`, and update the golden.
+4. For a credential: tag it `contract:"undocumented"`, clear it in `publicConfig`, and restore it in
+   `withCredentials` (`TestWithCredentialsRestoresWhatPublicConfigClears`).

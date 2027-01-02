@@ -5,80 +5,75 @@ paths:
   - "internal/server/**"
 ---
 
-# Middleware and observability (`internal/httpmw`, `internal/obs`)
+# Middleware, logs and health
 
-Loads when working on the global middleware chain, logging, metrics or health. The code wins over this page.
+Read this before you change the middleware that every request passes, how the gateway logs, its metrics or its health
+endpoints. The code wins over this page.
 
-- `internal/httpmw` — request-id, access log, rate limit, RED metrics,
-  recover, outermost first (`server.withGlobalChain`). The rate
-  limiter's middleware names the request's caller in its context
-  (`ClientFrom`, as `ClientBucket` names it), which the budgets kept per
-  caller further in read (UCP discovery's share). It skips the routes only
-  callers in the cluster reach (`server.exceptInCluster`): `/internal/*`
-  and the page editor's assistant, `POST /builder/assistant`, whose
-  storefront pods would put every editor in one client bucket; the
-  assistant's own turn quota bounds it. The chain sits inside the
-  server's `surfaceErrors` ("ACP errors are the spec's",
-  `.claude/rules/acp.md`). Recover wraps
-  the mux (through `server.unrouted`), so a handler panic is logged and still gets its access
-  line and metric: a 500, or the status already sent if the response
-  had begun (the status writer keeps the first one). An MCP tool
-  handler is the exception: the SDK runs it on a goroutine of its own,
-  out of Recover's reach, so `mcptool.Add` recovers it. The panic is
-  logged with its stack, the call's line has outcome `panic`, and the
-  caller gets the tool error `unavailable`. A panic in the
-  middleware itself is outside it: net/http recovers it, drops the
-  connection and logs it at error through the gateway's logger
-  (`Server.ErrorLog` in `serve.go`), with no access line or metric.
-  `http.ErrAbortHandler` is passed on to net/http, which aborts the
-  response silently. Metrics sits right around Recover and sees the
-  `r.Pattern` the mux sets. Its `method` label is one of net/http's
-  method constants, any other method `other` (`methodLabel`). An
-  inbound `X-Request-Id` keeps its visible ASCII only, trimmed and cut
-  to 64 bytes (the 64 characters Django keeps of `X-Correlation-ID`),
-  else one is minted.
-- `internal/obs` — slog JSON to stdout, Prometheus registry, health.
-  The logger's context handler adds `request_id` and `tenant` to every
-  line logged with a request's context (`obs.WithRequestID`; the tenant
-  slot the access log installs and the tenant middleware fills with
-  `obs.SetTenant`, as do the `/internal/*` routes from their body). A
-  context detached with `context.WithoutCancel` keeps both, so work
-  that outlives its caller and `obs.Recover` still name the request. Log
-  with the context whenever one is in scope (sloglint enforces it); a
-  line naming a store uses the key `tenant` (`obs.KeyTenant`), never
-  `schema`, and only where no request context carries it.
-  - **Every line is JSON, through one handler.** `cmd/gateway` builds
-    the logger (`obs.NewLogger`) before the configuration loads, at
-    info until `LOG_LEVEL` sets its `slog.LevelVar`; `env` is added
-    once the configuration names it (`logging.configure`), so a
-    failure after that carries it. A boot failure is one JSON `fatal`
-    line at error, and the process exits 1. Its error never repeats a
-    configuration value that can carry a credential: a URL or host
-    with user info, a secret, an invalid `REDIS_URL`
-    (`.claude/rules/config.md`). go-redis's own lines (one logger per
-    process, `redis.SetLogger`, set by `newRedis` with the client) go
-    through it too (`obs.RedisLogger`): `redis client`, its text in
-    `detail`, at warn, except a panic go-redis recovered on a
-    goroutine of its own (its text says "panic"), at error, so it is
-    kept at any `LOG_LEVEL`. One go-redis logs with a request's
-    context names the request; most (a dial, the pool's upkeep) run on
-    its own.
-  - **A shared flight logs under its leader; each waiter's outcome
-    under its own request.** Work that singleflight shares (the tenant
-    resolve, the bearer probe, the feed sweep, the UCP profile fetch)
-    runs on the context of the request that started it, detached
-    (`context.WithoutCancel`): its own lines carry that request's id
-    and store, once. That includes the Django client's, and go-redis's
-    where go-redis logs with the caller's context. What
-    each request then answers is its own, and so is any line it logs
-    about it (`store resolution failed`, `token verification failed`,
-    its access line): logged with its own context, never inside the
-    flight. `TestASharedResolveLogsEachOutcomeUnderItsOwnRequest` and
-    `TestASharedProbeLogsEachOutcomeUnderItsOwnRequest` hold it.
-  `/healthz` is process-only; `/readyz` gates on Redis and on the
-  startup checks (`started`: the signing keys, `ucp.Keys.Checked`) —
-  Django-down must never flip readiness (agents get actionable errors,
-  not 502s). The server answers from boot while the check waits for
-  Redis, so a pod booting during a Redis restart is unready, not
-  crash-looping; no order webhook is signed before the check passed
-  (`ucp.Webhooks.Send`).
+## The middleware chain
+
+`server.withGlobalChain` builds it. From the outside in:
+
+| Layer | Does |
+|---|---|
+| `surfaceErrors` | Mounts a surface's own error shape on its paths ([acp.md](acp.md)) |
+| Request id | Keeps an inbound `X-Request-Id`: its visible ASCII, trimmed and cut to 64 bytes, which is what Django keeps. Otherwise it makes one |
+| Access log | One line a request. It installs the slot for the store's name |
+| Rate limit | Per caller. It also names the caller on the context (`ClientFrom`), for budgets further in, such as UCP discovery |
+| `django.RelayCaller` | Puts the caller's address and browser on the context, for the calls to Django ([django-client.md](django-client.md)) |
+| Metrics | Rate, errors, duration. It sees the route pattern that the mux sets |
+| `Recover` | Turns a panic into a 500 |
+| The mux | Through `server.unrouted`, which answers its 404 and 405 |
+
+- The rate limiter skips the routes that only the cluster reaches (`server.exceptInCluster`): `/internal/*`
+  and the page editor's assistant. The storefront's pods would put every editor in one bucket. The assistant's
+  turn quota bounds it instead.
+- The `method` label is one of `net/http`'s methods, else `other` (`methodLabel`). **Never add a label whose
+  values a client chooses, and never a store label.**
+
+### Panics
+
+| Where | What happens |
+|---|---|
+| A handler | `Recover` logs it. The request keeps its access line and its metric, as a 500, or as the status already sent |
+| An MCP tool | The SDK runs it on a goroutine of its own, out of `Recover`'s reach. So `mcptool.Add` recovers it: the stack is logged, the call's outcome is `panic`, and the caller gets `unavailable` |
+| The middleware itself | `net/http` recovers it, drops the connection and logs it at error through the gateway's logger (`Server.ErrorLog`). No access line, no metric |
+| `http.ErrAbortHandler` | Passed on to `net/http`, which aborts the answer without a word |
+
+## Logging (`internal/obs`)
+
+- Log with the context whenever one is in scope. `sloglint` enforces it. The handler then adds `request_id` and
+  `tenant`.
+- The tenant middleware fills `tenant` with `obs.SetTenant`, and the `/internal/*` routes do so from their
+  body.
+- A context from `context.WithoutCancel` keeps both. So detached work still names its request.
+- Where no request context names the store, use the key `tenant` (`obs.KeyTenant`), never `schema`.
+
+**Every line is JSON, through one handler.**
+
+- `cmd/gateway` builds the logger before it loads the configuration, at info until `LOG_LEVEL` is known. `env`
+  is added after that (`logging.configure`).
+- A failed start is one `fatal` line at error, and the process exits 1. It never repeats a value that can carry
+  a credential ([config.md](config.md)).
+- go-redis logs through it too (`obs.RedisLogger`): `redis client` at warn, its text in `detail`. A panic that
+  go-redis recovered is at error, so that no `LOG_LEVEL` hides it.
+
+### Work that several requests share
+
+The tenant resolve, the bearer probe, the feed sweep and the profile fetch run once for all who wait
+(`singleflight`).
+
+- The work runs on the context of the request that started it, detached. Its lines carry that request's id.
+- **What each request then answers, it logs itself, with its own context, outside the shared work.** Guards:
+  `TestASharedResolveLogsEachOutcomeUnderItsOwnRequest`, `TestASharedProbeLogsEachOutcomeUnderItsOwnRequest`.
+
+## Health
+
+| Endpoint | Says |
+|---|---|
+| `/healthz` | The process runs |
+| `/readyz` | Redis answers, and the check of the signing keys at start has passed (`ucp.Keys.Checked`) |
+
+- **Never let Django decide readiness.** With Django down, agents must get an error they can act on, not a 502.
+- The server answers from its start, while the signing-key check waits for Redis. So a pod that starts during a
+  Redis restart is not ready, and does not crash in a loop.

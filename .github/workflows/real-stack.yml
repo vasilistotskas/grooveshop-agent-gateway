@@ -14,6 +14,7 @@ on:
       - 'internal/realstack/**'
       - '.github/workflows/real-stack.yml'
       - 'docs/agent-protocols-runbook.md'
+      - 'docs/runbook/**'
       - 'scripts/agent-*.sh'
 
 permissions:

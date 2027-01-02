@@ -3,66 +3,62 @@
 
 # grooveshop-agent-gateway
 
-Go service that makes every GrooveShop store shoppable by AI agents: MCP commerce tools, UCP and
-ACP agentic checkout, product feeds and the storefront's shopping chatbot, plus an MCP server for
-the store's own team and the AI assistant of the store's page editor.
+A Go service that lets AI agents shop in every GrooveShop store: MCP tools, UCP and ACP checkout, product feeds and
+the storefront's shopping chat. It also serves the store's own team, with an MCP server and the AI assistant of the
+page editor.
 
-GrooveShop is a multi-tenant e-commerce platform: a Django API, a Nuxt storefront, a media stream,
-this agent gateway, Kubernetes infrastructure and a documentation site. The gateway is a protocol
-adapter. Traefik path-routes its surfaces on each store's own domain, so an agent talks to
-`https://<store-domain>/mcp`; the gateway resolves the store from the `Host` header and serves it
-from the Django REST API. All commerce state lives in Django, sessions and caches live in Redis,
-and the gateway holds no database and no payment-provider secrets. See the
-[platform architecture](https://docs.grooveshop.space/dev/platform/architecture) (developer docs,
-behind basic auth).
+GrooveShop is a multi-tenant e-commerce platform: a Django API, a Nuxt storefront, a media stream, this gateway,
+Kubernetes infrastructure and a documentation site. The gateway is a protocol adapter:
 
-## Features
+- Traefik routes its paths on each store's own domain to it. An agent talks to `https://<store-domain>/mcp`.
+- The gateway finds the store by the `Host` header, and serves it from the Django API.
+- All commerce state is in Django. Sessions and caches are in Redis. The gateway holds no database and no secrets
+  of payment providers.
 
-| Path | What it serves |
+The [platform architecture](https://docs.grooveshop.space/dev/platform/architecture) is in the developer docs,
+behind basic auth.
+
+## What it serves
+
+| Path | Serves |
 |---|---|
-| `POST /mcp` | MCP server (stateless streamable HTTP): catalogue, cart, shipping, pickup-point, store-policy, order-tracking and restock/price-drop alert tools, the UCP checkout capability's canonical tools, and account tools for shoppers who linked their account over OAuth |
-| `POST /mcp/admin` | Store-admin MCP server: the store's own team reads orders, sales, profit, products and stock, customers, reviews and contact messages from their own AI app, and edits page-builder drafts (never publishes), by role, with a staff token from Django's staff issuer; the store's other writes are tools listed from Django's action catalogue, and those that change what customers see wait for someone on the store's team to approve them in the store admin |
-| `GET /mcp/server-card`, `GET /.well-known/ard.json`, `GET /.well-known/ai-catalog.json` | Agent discovery: the MCP Server Card, the ARD manifest and the AI Catalog, built from the tools the store actually serves |
-| `GET /.well-known/ucp` | UCP business profile, with the platform's own payment handler (`space.grooveshop.payments`) |
-| `/acp/*` | ACP agentic checkout REST, enabled per store |
+| `POST /mcp` | MCP for shoppers' agents: catalogue, cart, shipping, pickup points, store policies, order tracking, restock and price alerts, the UCP checkout tools, and account tools for shoppers who linked their account |
+| `POST /mcp/admin` | MCP for the store's own team, by role: orders, sales, profit, products, stock, customers, reviews and messages, and drafts of pages, which it never publishes. The store's other actions come from Django's catalogue. Those that change what customers see wait for a person's approval in the store admin |
+| `GET /mcp/server-card`, `/.well-known/ard.json`, `/.well-known/ai-catalog.json` | Discovery: what the store's `/mcp` offers |
+| `GET /.well-known/ucp` | The store's UCP profile, with the platform's payment handler |
+| `/acp/*` | ACP checkout as REST, enabled for each store |
 | `/feeds/*` | Product feeds: `google.xml`, `meta.xml`, `tiktok.xml`, `acp.json` |
-| `POST /chat` | Backend of the storefront's shopping chatbot (server-sent events): an OpenAI-compatible model looping over the same commerce tools |
-| `POST /builder/assistant` | The page editor's AI assistant (server-sent events), called in the cluster by the storefront's server for a person signed in to the editor: the model runs `/mcp/admin`'s page tools on a copy of the edited page and streams the proposed changes; the person keeps them in the editor. Its `plan` mode, `POST /builder/assistant/plan`, reads a person's screenshots and one HTML file into a checked page plan, which a later turn builds |
-| `/internal/*` | Cluster-only, shared secret: Django's order events, sent by its outbox (delivered to agents as signed UCP order webhooks within the call) and feed invalidation |
-| `GET /healthz`, `GET /readyz`, `GET /metrics` | Liveness, readiness (gated on Redis and the signing keys' startup check, never on Django) and Prometheus metrics |
+| `POST /chat` | The storefront's shopping chat, as a stream of events |
+| `POST /builder/assistant`, `/builder/assistant/plan` | The page editor's AI assistant, called only by the storefront's server. It proposes changes, and the person keeps them in the editor. The plan route reads screenshots or an HTML file into a page plan |
+| `/internal/*` | Inside the cluster only: Django's order events, sent on to platforms as signed webhooks, and feed invalidation |
+| `GET /healthz`, `/readyz`, `/metrics` | Health and Prometheus metrics. Readiness never depends on Django |
 
-- **Tenant resolution.** The store comes from the real `Host` header only (an inbound
-  `X-Forwarded-Host` is ignored), resolved through Django's `GET /api/v1/tenant/resolve` and cached
-  in process memory and Redis. Every Django call then carries the store's domain.
-- **Store features apply everywhere.** A feature the store has switched off (customer accounts,
-  catalogue, cart, reviews, alerts, loyalty, favourites, promotions) is neither listed nor callable
-  over MCP, not advertised in discovery, and refused by checkout, feeds and chat. Staff AI access
-  is its own switch, off by default: without it the store has no `/mcp/admin`.
-- **Payments.** Agent checkouts complete through Viva Wallet's hosted authorization (the agent
-  hands the buyer a `continue_url`) or a collect-later method such as cash on delivery. Delegated
-  card payments are refused for now.
-- **Identity linking.** Django is the OAuth 2.1 authorization server; a bearer token on `/mcp` is
-  verified against Django and forwarded only to the account tools. A staff token on `/mcp/admin`
-  comes from Django's staff issuer and is checked for its scope, role and team on every call.
-- **Signed UCP requests.** A platform's RFC 9421 signature is verified against the keys its UCP
-  profile publishes; `get_order` takes only signed requests, and a checkout a platform signed the
-  creation of answers only that platform.
-- **Chat and the editor's assistant.** The AI provider, model and key are the store's own (from
-  `tenant/resolve`). Spend is bounded by rate limits, per-store and per-visitor (or per-staff-member)
-  turn quotas in Redis, and the store's monthly AI token budget recorded in Django.
+## How it behaves
+
+- **The store comes from the real `Host` header only.** An inbound `X-Forwarded-Host` is ignored.
+- **A feature that the store switched off is off everywhere:** not listed, not callable, not advertised, and
+  refused by checkout, feeds and chat. The team's access for AI apps is a switch of its own, off by default.
+- **Payments.** The agent hands the buyer over to Viva Wallet's hosted page, or the buyer pays later, such as in cash
+  on delivery. Card payments delegated to an agent are refused.
+- **Sign-in.** Django is the OAuth 2.1 server. A shopper's token on `/mcp` is verified with Django and passed only
+  to the account tools. A staff token on `/mcp/admin` comes from Django's staff issuer, and its scope, role and
+  team are checked on every call.
+- **Signed requests.** A UCP platform's RFC 9421 signature is verified with the keys of its profile. `get_order`
+  takes only signed requests, and a checkout that a platform signed answers only that platform.
+- **AI spend.** The chat and the assistant use the store's own AI provider, model and key. Rate limits, turn quotas
+  and the store's monthly token budget bound them.
 
 ## Tech stack
 
-- Go 1.27 (the exact toolchain is in `go.mod`), standard library `net/http` routing
+- Go 1.27 (the exact toolchain is in `go.mod`), with the standard library's `net/http` routing
 - [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), [openai-go](https://github.com/openai/openai-go)
-- Redis: the gateway's own instance, `noeviction` with AOF persistence
-- golangci-lint (v2 config), testcontainers for the integration tests
-- Distroless container image
+- Redis: an instance of its own, with `noeviction` and AOF persistence
+- golangci-lint (v2 config), testcontainers for the integration tests, a distroless image
 
 ## Getting started
 
-Prerequisites: Go per `go.mod`, a running Django API and Redis (the GrooveShop dev stack), and
-Docker for the integration tests.
+You need Go as in `go.mod`, a running Django API and Redis (the GrooveShop dev stack), and Docker for the
+integration tests.
 
 ```bash
 git clone https://github.com/vasilistotskas/grooveshop-agent-gateway.git
@@ -73,9 +69,12 @@ set -a; . ./.env; set +a   # the gateway reads the environment, not .env
 go run ./cmd/gateway       # listens on :8080
 ```
 
-`.env.example` lists every setting: the required ones first (startup fails without them), then the
-optional ones with their defaults. Per-store values (ACP token, AI provider/model/key, feature flags) are never
-environment variables; they arrive from Django's `tenant/resolve`.
+`.env.example` lists every setting: first the required ones, without which it does not start, then the optional
+ones with their defaults. A store's own values (its ACP token, AI provider and features) are never environment
+variables. They come from Django.
+
+To try `/mcp` locally, run the gateway in Docker as in [docs/runbook/setup.md](docs/runbook/setup.md#local-docker).
+The MCP SDK refuses a store's `Host` on a loopback connection.
 
 ## Common commands
 
@@ -83,84 +82,98 @@ environment variables; they arrive from Django's `tenant/resolve`.
 go build ./...                                        # Compile
 go test ./internal/...                                # Unit tests
 go test -tags integration ./internal/integration/...  # Integration tests (Docker)
-go test -tags realstack ./internal/realstack/...      # Against a real Django (images, ~12 min)
+go test -tags realstack ./internal/realstack/...      # Against a real Django (images, about 12 minutes)
 golangci-lint run                                     # Lint
 go tool govulncheck ./...                             # Known vulnerabilities the code reaches
 go mod tidy -diff                                     # go.mod and go.sum are tidy
 docker build -t agent-gateway .                       # Production image
 ```
 
-CI also runs the tests with `-race`, which needs cgo; run it locally only if you have a C toolchain.
+- CI also runs the tests with `-race`, which needs cgo. Run it locally only with a C toolchain.
+- CI measures the coverage of both test runs and fails below `COVERAGE_FLOOR` (`ci.yml`). The run's summary shows
+  the total, and its `coverage-report` artifact holds the HTML report. On `main`, that total redraws the badge above.
 
-CI also measures coverage over both test runs and fails below a floor (`COVERAGE_FLOOR` in `ci.yml`); the run's summary shows the total and its `coverage-report` artifact holds the HTML report. Locally: `go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/... && go tool cover -html=coverage.out`.
+To see the unit tests' coverage locally:
+
+```bash
+go test -coverpkg=./internal/... -coverprofile=coverage.out ./internal/... && go tool cover -html=coverage.out
+```
 
 ## Project layout
 
 ```text
 cmd/
-├── gateway/        # Wiring: config, clients, mux, graceful shutdown
-└── ucp-sign/       # Signs requests to a running gateway as a UCP platform
+├── gateway/          # Wiring: config, clients, mux, graceful shutdown
+├── plan-eval/        # Measures the assistant's plan mode, run by hand
+└── ucp-sign/         # Signs requests to a running gateway as a UCP platform
 internal/
-├── server/         # Route registration and the internal endpoints
-├── tenant/         # Host-based tenant resolver and middleware
-├── django/         # Typed Django API client
-├── mcpsrv/         # MCP server, tools, Server Card and discovery documents
-├── adminmcp/       # Store-admin MCP server (/mcp/admin)
-├── mcptool/        # What the tools of every MCP server answer with
-├── ucp/            # UCP profile, negotiation, payment handler, order webhooks
-├── httpsig/        # RFC 9421 HTTP message signatures
-├── acp/            # ACP checkout REST
-├── checkout/       # Checkout sessions shared by UCP and ACP
-├── feeds/          # Product feeds
-├── ai/             # Shared OpenAI-compatible model client, AI budget and turn quotas
-├── modelloop/      # The model loop the AI surfaces share, and its MCP bridge
-├── chat/           # Chatbot handler and its conversations
-├── builderassistant/ # The page editor's assistant (/builder/assistant)
-├── identity/       # Bearer verification for /mcp and /mcp/admin
-├── storefront/     # Every link into the Nuxt storefront
-├── integration/    # Docker-backed integration tests
-├── realstack/      # The gateway image against a real Django
-└── ...             # config, httphdr, httpmw, media, money, obs, text
-contract/           # The gateway's Django consumer contract (OpenAPI)
-testdata/           # Recorded Django responses for the decode tests
+├── server/           # Route registration and the internal endpoints
+├── tenant/           # Finds the store by the host
+├── django/           # Typed Django API client
+├── mcpsrv/           # /mcp: tools, Server Card and discovery documents
+├── adminmcp/         # /mcp/admin
+├── mcptool/          # What the tools of every MCP server answer with
+├── ucp/              # UCP profile, negotiation, payment handler, order webhooks
+├── httpsig/          # RFC 9421 HTTP message signatures
+├── acp/              # ACP checkout
+├── checkout/         # Checkout sessions, shared by UCP and ACP
+├── room/             # How much a caller may store in Redis
+├── feeds/            # Product feeds
+├── ai/               # Model client, AI budget and turn quotas
+├── modelloop/        # The model loop of the chat and the assistant
+├── chat/             # The shopping chat
+├── builderassistant/ # The page editor's assistant
+├── planeval/         # The cases and the report of cmd/plan-eval
+├── identity/         # Bearer verification for both MCP servers
+├── storefront/       # Every link into the storefront
+├── integration/      # Docker-backed integration tests
+├── realstack/        # The gateway image against a real Django
+└── ...               # config, httphdr, httpmw, media, money, obs, text
+contract/             # What the gateway needs from Django (OpenAPI, generated)
+docs/                 # Reference pages and the runbook
+testdata/             # Recorded Django responses, and made-up plan cases
+whats-new/            # Release notes for store staff
 ```
-
-[`AGENTS.md`](AGENTS.md) holds the architecture, the cross-repository contracts and the
-conventions; `.claude/rules/` holds each area's detail, loaded with that area's files.
 
 ## Deployment and release
 
-A release is a pushed tag, not a merge. Merging to `main` runs CI (lint, tests, build) and
-publishes nothing. Pushing a `vX.Y.Z` tag runs `release.yml`: the full test suite, then the image
-build (version stamped into the binary) published to Docker Hub
-(`gro0ve/grooveshop-agent-gateway`) and the GitHub Container Registry, then the GitHub Release.
+A release is a pushed tag, not a merge. A merge to `main` runs CI and publishes nothing.
 
 ```bash
 git tag vX.Y.Z origin/main
 git push origin vX.Y.Z
 ```
 
-The cluster runs the version pinned in the GitOps repository `grooveshop-infrastructure`, whose
-deploy gate checks `contract/django-consumer.openapi.json` against the pinned Django API; Argo CD
-deploys it.
+`release.yml` then runs the full tests, the real-stack test included, builds the image with its version, and
+publishes it to Docker Hub (`gro0ve/grooveshop-agent-gateway`) and the GitHub Container Registry. The GitHub
+Release comes last.
+
+The cluster runs the version pinned in `grooveshop-infrastructure`, which Argo CD deploys. Its deploy gate checks
+`contract/django-consumer.openapi.json` against the pinned Django. After a production change, run the smoke check
+of the [runbook](docs/agent-protocols-runbook.md).
 
 ## Documentation
 
-- [Agent gateway developer docs](https://docs.grooveshop.space/dev/gateway/) and the
-  [agentic commerce flow](https://docs.grooveshop.space/dev/flows/agentic-commerce) (behind basic
-  auth).
-- [docs.grooveshop.space](https://docs.grooveshop.space): the platform documentation site.
+| Where | What |
+|---|---|
+| [AGENTS.md](AGENTS.md), `.claude/rules/` | The rules of the code, by area |
+| [docs/agent-protocols-runbook.md](docs/agent-protocols-runbook.md) | Checking the protocols by hand, and operating the gateway |
+| [docs/checkout-completion.md](docs/checkout-completion.md), [checkout-pricing.md](docs/checkout-pricing.md), [checkout-cart.md](docs/checkout-cart.md) | How a checkout places one order, at the total it showed, from one cart |
+| [docs/idempotency.md](docs/idempotency.md), [docs/redis-room.md](docs/redis-room.md) | Repeated calls, and what a caller may store in Redis |
+| [docs/ucp-checkout.md](docs/ucp-checkout.md), [ucp-fulfillment.md](docs/ucp-fulfillment.md), [ucp-orders.md](docs/ucp-orders.md) | What UCP platforms are answered |
+| [Gateway developer docs](https://docs.grooveshop.space/dev/gateway/), [agentic commerce flow](https://docs.grooveshop.space/dev/flows/agentic-commerce) | The same across services, behind basic auth |
+| [docs.grooveshop.space](https://docs.grooveshop.space) | The platform's documentation site |
 
 ## Related repositories
 
-- [grooveshop-django-api](https://github.com/vasilistotskas/grooveshop-django-api): Django REST API, admin, and background jobs; the platform's source of truth
-- [grooveshop-storefront-ui-node-nuxt](https://github.com/vasilistotskas/grooveshop-storefront-ui-node-nuxt): Nuxt server-rendered storefront for every store
-- [grooveshop-media-stream](https://github.com/vasilistotskas/grooveshop-media-stream): NestJS image processing and caching service
+- [grooveshop-django-api](https://github.com/vasilistotskas/grooveshop-django-api): Django REST API, admin and background jobs, the platform's source of truth
+- [grooveshop-storefront-ui-node-nuxt](https://github.com/vasilistotskas/grooveshop-storefront-ui-node-nuxt): the Nuxt storefront of every store
+- [grooveshop-media-stream](https://github.com/vasilistotskas/grooveshop-media-stream): image processing and caching
 - grooveshop-infrastructure (private): Kubernetes manifests deployed by Argo CD
-- [grooveshop-docs](https://github.com/vasilistotskas/grooveshop-docs): the documentation site at docs.grooveshop.space
+- [grooveshop-docs](https://github.com/vasilistotskas/grooveshop-docs): the documentation site
 
 ## Licence
 
-Source-available under the [PolyForm Strict License 1.0.0](LICENSE.md): you may use it for
-noncommercial purposes; you may not distribute it or make changes or new works based on it.
-Commercial use needs a separate licence from the author.
+Source-available under the [PolyForm Strict License 1.0.0](LICENSE.md): you may use it for noncommercial purposes; you
+may not distribute it or make changes or new works based on it. Commercial use needs a separate licence from the
+author.
