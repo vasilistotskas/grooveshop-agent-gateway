@@ -1,39 +1,74 @@
 # Room in the gateway's Redis
 
-How long a buyer's fields may be, and how much of the gateway's Redis checkouts and chat conversations may hold. The code wins over this page: `internal/django/lengths.go`, `internal/room`.
+This page explains the length limits on buyer input and the Redis memory pools that bound checkouts, chat conversations, and kept idempotency answers. Read it before adding a caller-written Redis value, changing a buyer field, or sizing `redis-gateway`. The code wins over this page.
 
-## A buyer's fields have the store's lengths
+## Buyer field lengths
 
-Every text a caller sends for a checkout is at most as long as Django takes it, without the white space around it, which is not kept. The length stands once, on the field of the request body that carries it to Django (`contract:"maxLength=150"` on `django.OrderCreate`, `QuoteRequest` and the others), and is read in three places:
+Every text a caller submits for a checkout must fit Django's limit after surrounding whitespace is trimmed. Surrounding whitespace is not stored.
 
-- a checkout is asked as soon as a submission is read (`Session.CheckLengths`), before anything is looked up or stored. UCP answers `invalid` and names the member; ACP answers 400 `invalid` at the member on a create or a complete, and on an update the session with the message at the member;
-- the Django client asks each body before it sends it (`Client.do`), so a cart, coupon, alert or order lookup tool is refused the same way without a request;
-- the consumer contract carries it, so the deploy gate refuses a Django release that takes less.
+Each limit is declared once as `contract:"maxLength=<n>"` on the Django request struct (`django.OrderCreate`, `QuoteRequest`, and the other request types) and enforced in three places:
 
-Django's schema gives most lengths. It gives none for an order's email (255) and phone (128), which are its models'. A region has none of its own: a caller may name it by its code or its name, and only the store's code is kept. The gateway has two lengths of its own: a submission lists at most 10 discount codes (the store applies one, and each other one is listed as refused), and a platform's URL (its profile's, its order webhook's) has at most 512 bytes. A discount code longer than any coupon's is refused as a code, as before, and fails no checkout.
+1. **Checkout submission (`Session.CheckLengths`).** Checked as soon as the submission is read, before any lookup or write. UCP returns `invalid` naming the member; ACP returns 400 `invalid` at the member on create or complete, and returns the session with the error at the member on update.
+2. **Django client (`Client.do`).** Checked before every request, so cart, coupon, alert, and order-lookup tools are refused without an upstream call.
+3. **Consumer contract.** Exported into `contract/django-consumer.openapi.json`, so the deploy gate refuses a Django release that lowers a limit.
 
-## Checkouts and conversations have a limit
+Exceptions and gateway-only limits:
 
-The gateway's Redis drops nothing to make room (`noeviction`). So a checkout, an answer an idempotency key keeps for a caller, and a conversation of the chat are counted from the write that stores it to the end of its life, by its bytes and 384 more for its keys. There are four pools, each with `REDIS_ROOM_BYTES` of its own that the others cannot take:
+- **Email (255) and phone (128).** Django's OpenAPI schema omits these lengths, so the gateway uses Django's model limits.
+- **Region.** No length check runs on the raw input because callers may send a region code or name; only the store's resolved code is stored.
+- **Discount codes.** A submission may list at most 10 codes. The store applies one and lists the rest as refused. A code longer than a coupon's max length is refused as an invalid code without failing the checkout.
+- **Platform URLs.** A platform's profile URL and order webhook URL are capped at 512 bytes.
+
+## Redis memory pools
+
+The gateway's Redis uses `maxmemory-policy noeviction` and never evicts keys to make space. Every caller-created value is therefore counted from the write that stores it until its expiry, by its byte size plus 384 bytes of key overhead.
+
+Four pools divide this space. Each pool gets its own `REDIS_ROOM_BYTES` allowance that other pools cannot borrow:
 
 | Pool | What it holds |
 |---|---|
-| `guests` | The checkouts of callers without a sign-in |
-| `customers` | The checkouts of customers whose sign-in was verified. A platform's signature makes no caller a customer: any platform can sign |
-| `chat` | The chat's conversations, by the visitor who started each |
-| `answers` | The answers UCP's idempotency keys keep that placed no order, by the caller. They are kept 24 hours and an open checkout half an hour, so in one pool a day's answers would hold up new checkouts |
+| `guests` | Checkouts of callers without a verified customer sign-in |
+| `customers` | Checkouts of signed-in customers. A platform's RFC 9421 signature does not make a caller a customer, because any platform can sign |
+| `chat` | Storefront chat conversations, keyed by the visitor who started each |
+| `answers` | Answers kept by UCP idempotency keys that placed no order, keyed by caller. Separate from checkout pools because answers live 24 hours while open checkouts live 30 minutes, so a day's answers would otherwise block new checkouts |
 
-One caller, and one store, may hold only a part of a pool (`internal/room`), so neither takes it from the others.
+Within each pool, one store may hold at most half (`1/2`) and one caller at most a sixth (`1/6`), so neither can starve the others.
 
-- **A checkout.** A new one, or an update that makes one longer, has its room reserved before anything is done for it, the cart it would make or write and the checkout it would replace included (`checkout.Store.Reserve`). Without room the answer is `throttled` with `retryAfterSeconds`, and nothing was written; with it, no later step is refused for room. What is stored already goes on: a read, a cancel and a complete never wait for room, and a checkout that placed its order is counted no more. A checkout of the store's own platform (ACP, which carries the store's token) is not counted.
-- **An answer a key keeps** ([idempotency.md](idempotency.md)) for 24 hours is counted when it placed no order: a refused complete, a cancel, a read-back. It is stored only while there is room, and one checkout's keys keep at most 20 to calls that changed nothing. A complete refused past either is `throttled` without a wait, and its key is free: a complete that places its order needs no room, so the platform reads the checkout, settles what it says and completes at once. A cancel there is no room to keep the answer of is done all the same, and its key is free. The answer to a complete that placed its order waits for no room and takes none.
-- **A chat turn** reserves room for the shopper's message in the conversation, before it spends a turn or calls the model, and is refused as every limit of the chat is: 429 `rate_limited` with `Retry-After`. The answer it leads to is stored however long it is.
-- **A reservation** (`room.Ledger.Reserve`) judges what is stored only after other work: a checkout, a chat turn. It counts at once what the value will grow by, so calls at the same moment never share the same room, and is given back when the value is stored or the call fails; one whose pod died ends by itself. The write itself is counted and never refused. A kept answer comes after its call's work, so the script that stores it judges it (`checkout.HeldKey.Keep`).
-- **The ledger** is kept by the script that writes the value, in the same step (`room.Lua`), so every pod counts in one place, by Redis's clock. It is a hash of five-minute slots to the bytes that end in them. A value carries its account, so whoever writes it next takes it off the right one.
-- **`gateway_room_refusals_total{pool}`** counts the refusals. Django's own throttle of a tool has the same `throttled` outcome in `gateway_tool_calls_total`, and the call limiter counts on `gateway_rate_limited_total`.
+### How each surface uses room
 
-A new kind of value a caller can cause to be stored takes a `room.Account`, in one of the pools or its own, and is encoded with `text.JSON`, so it is as long as what was sent.
+- **Checkouts.** Creating a checkout, or updating one so it grows, reserves room before any other work (`checkout.Store.Reserve`), including the cart it creates or writes and any checkout it replaces. If room is full, nothing is written and the call returns `throttled` with `retryAfterSeconds`. Once room is reserved, no later step is refused for room.
+- **Existing and placed checkouts.** Reads, cancels, and completes never wait for room. A checkout that placed its order is no longer counted. ACP checkouts carry the store's own token and are not counted.
+- **Kept idempotency answers.** Answers to calls that placed no order (a refused complete, a cancel, or a read-back) are kept for 24 hours ([idempotency.md](idempotency.md)) only while there is room. One checkout's keys keep at most 20 answers to calls that changed nothing.
+  - A refused complete past either limit returns `throttled` with no wait and frees its key. Because a complete that places an order needs no room, the platform can read the checkout, resolve the issue, and complete immediately.
+  - A cancel with no room to store its answer still cancels the checkout and frees its key.
+  - A complete that placed an order waits for no room and takes none.
+- **Chat turns.** A turn reserves room for the shopper's message before spending a turn or calling the model. Without room, it returns 429 `rate_limited` with `Retry-After`. The assistant's reply is stored regardless of length.
 
-## Sizing
+### Reservations and the ledger
 
-`REDIS_ROOM_BYTES` is 20 MiB by default. Redis rounds its allocations up, by a quarter at some lengths, so four full pools can take 100 MiB of its memory. The rest of its `maxmemory` is for what is not counted: the catalog feeds, placed orders and their links, ACP's idempotency records, the signing keys. Raise `maxmemory` first and `REDIS_ROOM_BYTES` with it, before a pool comes near its limit: the refusals counter says when.
+- **Reservations (`room.Ledger.Reserve`).** Used when work happens before the value is written (checkouts and chat turns). The reservation counts the expected growth immediately so concurrent calls cannot claim the same space. It is released when the value is written or the call fails, and expires automatically if the pod dies. The final write is counted and never refused.
+- **Direct writes (`checkout.HeldKey.Keep`).** Kept answers are written after the call finishes, so the write script checks and updates room in one step.
+- **Atomic ledger (`room.Lua`).** The Lua script that writes a value updates the ledger in the same step using Redis's clock, so all pods agree. Each ledger is a hash of 5-minute slots mapping to bytes expiring in that slot. Every stored value carries its `account` field so the next writer deducts it from the right account.
+- **Adding a new caller-stored value.** Assign it a `room.Account` in an existing pool or a new pool, and encode it with `text.JSON` so HTML escaping does not inflate its stored size.
+
+## Sizing and monitoring
+
+`REDIS_ROOM_BYTES` defaults to 20 MiB (minimum 4 MiB). Redis rounds allocations up by up to a quarter at some sizes, so four full pools can consume about 100 MiB.
+
+The rest of Redis `maxmemory` must cover uncounted data: catalog feeds, placed orders and their links, ACP idempotency records, and signing keys. Raise `maxmemory` first and `REDIS_ROOM_BYTES` alongside it before a pool nears its limit.
+
+Watch `gateway_room_refusals_total{pool}` to see when a pool is full. Do not confuse it with Django's tool throttle (which also reports `throttled` in `gateway_tool_calls_total`) or the request rate limiter (`gateway_rate_limited_total`).
+
+## Source files
+
+| File | What it does |
+|---|---|
+| `internal/django/lengths.go` | `CheckLengths` and `contract:"maxLength=<n>"` validation |
+| `internal/checkout/session.go` | `Session.CheckLengths` |
+| `internal/checkout/discounts.go` | 10-code cap (`maxDiscountCodes`) |
+| `internal/ucp/platform_url.go` | 512-byte platform URL cap (`maxPlatformURL`) |
+| `internal/room/room.go` | Pools, shares, `room.Lua` ledger, `Reserve`, and `Set` |
+| `internal/checkout/store.go` | `Store.Reserve` for checkout sessions |
+| `internal/checkout/idempotency.go` | `HeldKey.Keep`, `KeepUnchanged`, and the 20-answer cap (`mostKept`) |
+| `internal/chat/store.go` | `Store.Reserve` for chat conversations |
+| `internal/config/config.go` | `REDIS_ROOM_BYTES` default and `minRedisRoom` floor |
