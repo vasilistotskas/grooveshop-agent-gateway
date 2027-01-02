@@ -4,68 +4,35 @@ paths:
   - "internal/httphdr/**"
 ---
 
-# Product feeds (`internal/feeds`)
+# Product feeds (`internal/feeds`, `internal/httphdr`)
 
-Loads when working on the feeds or the header parsing they share with the Server Card. The code wins over this page.
+This rule applies when changing product feed generation, feed caching, or the `If-None-Match` / `Accept-Encoding` header parsing shared with the Server Card.
 
-- `internal/feeds` — one catalog sweep renders every feed, cached in
-  Redis (`ag:{schema}:feed:{format}` plus `:meta`) between
-  `FEED_FRESH_TTL` and `FEED_STALE_TTL`. Three documents (`formats`):
-  Google's RSS (`google`), the RSS Meta and TikTok share (`rss`), and
-  ACP's JSON (`acp`). The two RSS documents differ in two things.
-  `g:brand` for a product without a brand of its own: the store's name
-  for Meta and TikTok, which require one, and none for Google, which
-  asks for the manufacturer's (`newGoogleWriter`, `newMetaTikTokWriter`).
-  `g:identifier_exists` `no`, on Google's document only, for a product
-  Django declares without identifiers (`hasNoIdentifiers`); otherwise
-  the element is left out. Meta counts the brand its document always
-  carries as an identifier, and TikTok's and ACP's have no such field.
-  And the unit pricing of a product with a `pricePerUnit` (`unit.go`):
-  Google gets the measures (`g:unit_pricing_measure` with at most two
-  decimals, in a smaller unit where a third would be lost, and
-  `g:unit_pricing_base_measure`), the other RSS document Meta's
-  `unit_price` (TikTok lists no such field) and ACP its `unit_price`.
-  Neither Google nor Meta has a unit for a wash or a dose; ACP's labels
-  are free. The price of one unit is Django's, never computed here.
-  Each document is written an item at a time into its gzip stream (`docStream`), which hashes and
-  counts it for the ETag and `Meta.Size`: no feed is ever whole and
-  uncompressed in memory, so a sweep costs the fetch window plus the
-  gzip output, about a tenth of the documents (`memory_measure_test.go`,
-  build tag `feedmem`, measures it). A failed generation is logged
-  once with the request that started it, counted
-  (`gateway_feed_generation_failures_total`) and marked
-  (`ag:{schema}:feed:failed`, `failureBackoff`): until the mark expires
-  or an invalidation drops it, a stale feed is served without a refresh
-  and a missing one answers 503 without a sweep. A generation whose feed
-  is gone again before it is read back is marked too; a read-back that
-  failed is not (the feed was written): the request gets that error,
-  its own context's when the crawler left, with no log line and no
-  mark. A failure an invalidation overtook (its epoch moved) is not
-  marked, and one that failed before reading the epoch always is. A revalidation reads the meta key
-  and only TOUCHes the blob (the two keys can be lost apart, by a
-  flush or a restore, and TOUCH, unlike EXISTS, marks the blob read
-  with the meta key): an
-  entry without its blob is a miss and regenerates, and so is one whose
-  blob is not whole: every body read checks the gzip header and the
-  trailer's ISIZE against the stored size, in constant time, with no
-  decoding. The gzip coding writes the blob as stored; only an identity
-  GET decodes it, streamed under its declared length and never past it,
-  with its last `holdBack` bytes written only once gzip has verified the
-  CRC and the length. A decode that fails cuts the response short of
-  `Content-Length` (net/http closes the connection), and the blob is
-  logged and dropped (`dropBlob`, as the header check does), so the next
-  request regenerates it. The drop is a compare-and-delete on the meta
-  record read with the blob, so a blob a generation wrote since stays. One weak ETag covers the gzip and
-  the identity body; a 200 (and a HEAD) declares `Content-Length` in
-  either coding, a 304 carries only `ETag`, `Cache-Control` and `Vary`,
-  and an error answer none of the three. The sweep is
-  detached from the request (`context.WithoutCancel`) and names no
-  caller to Django (`django.WithoutCaller`): it is the store's work, not
-  the crawler's. It keeps the request's id and store, so every line it
-  logs, the Django client's included, names both
-  (`TestASweepsDjangoLinesNameTheStoreAndRequest`). Field limits are the strictest of Google, Meta and
-  TikTok, named at the top of `rss.go`. A description drops what the
-  storefront does not show: raw-text elements and any element carrying
-  `hidden` (`plainText`). `internal/httphdr` parses
-  `If-None-Match` and `Accept-Encoding` for the feeds and the Server
-  Card alike.
+## Formats and field rules
+
+One catalog sweep renders all three feed documents and caches them in Redis (`ag:{schema}:feed:{format}` and `:meta`) between `FEED_FRESH_TTL` and `FEED_STALE_TTL`.
+
+| Format | Key | Brand fallback | `g:identifier_exists` | Unit pricing (`unit.go`) |
+|---|---|---|---|---|
+| Google RSS | `google` | None (manufacturer brand only, `newGoogleWriter`) | `no` when Django sets `hasNoIdentifiers`; omitted otherwise | `g:unit_pricing_measure` (max 2 decimals; downscale unit if a 3rd would be lost) and `g:unit_pricing_base_measure` |
+| Meta / TikTok RSS | `rss` | Store name (`newMetaTikTokWriter`) | Omitted (Meta counts the always-present brand as an identifier; TikTok has no field) | Meta `unit_price` (TikTok has no field) |
+| ACP JSON | `acp` | — | — | `unit_price` (free labels) |
+
+- Always use Django's `pricePerUnit`; never compute unit prices in the gateway. Neither Google nor Meta defines a unit for a wash or a dose.
+- Apply the strictest field limits across Google, Meta, and TikTok (declared at the top of `rss.go`).
+- Strip HTML descriptions (`plainText`) by dropping raw-text elements and any element with `hidden`, matching what the storefront hides.
+
+## Streaming, caching, and corruption checks
+
+- Stream each document item by item into its gzip buffer (`docStream`), hashing and counting bytes for `ETag` and `Meta.Size`. Never hold a full uncompressed feed in memory (`memory_measure_test.go`, build tag `feedmem`).
+- On revalidation, read the `:meta` key and `TOUCH` the blob (unlike `EXISTS`, `TOUCH` marks the blob read with `:meta`). If the blob is missing or fails its constant-time gzip header and ISIZE trailer check against `Meta.Size`, treat it as a miss and regenerate.
+- Serve gzip responses directly from the stored blob. Only identity `GET` decodes the blob, streaming up to its declared length and holding back the final `holdBack` bytes until gzip verifies the CRC and length.
+- If decoding fails, cut the response short of `Content-Length` (so `net/http` closes the connection), log the error, and drop the blob (`dropBlob`). `dropBlob` uses a compare-and-delete against the meta record read with the blob so a newer generation stays intact.
+- Use one weak `ETag` for both gzip and identity bodies. `200` and `HEAD` always declare `Content-Length`. `304` carries only `ETag`, `Cache-Control`, and `Vary`; error responses carry none of the three.
+
+## Failure backoff and sweep context
+
+- Detach catalog sweeps from the caller (`context.WithoutCancel`) and omit caller headers to Django (`django.WithoutCaller`) because a sweep is store work, not crawler work. Keep the leader's `request_id` and `tenant` so sweep and Django logs carry both (`TestASweepsDjangoLinesNameTheStoreAndRequest`).
+- Log a failed generation once under the leader request, increment `gateway_feed_generation_failures_total`, and set the backoff mark (`ag:{schema}:feed:failed`, `failureBackoff`). While marked (until expiry or invalidation), serve stale feeds without refreshing and answer `503` for missing feeds without sweeping.
+- Mark a generation whose written feed disappears before read-back, and any failure before reading the invalidation epoch. Do not mark a failure overtaken by an invalidation (epoch moved), or a read-back failure after a successful write (return the error to the caller with no mark or log line).
+- `internal/httphdr` parses `If-None-Match` and `Accept-Encoding` for both feeds and the Server Card.
