@@ -5,52 +5,82 @@ paths:
   - "testdata/fixtures/django/**"
 ---
 
-# Django client and consumer contract
+# The Django consumer contract (`contract/`)
 
-This rule applies when changing `internal/django`, its recorded fixtures, or `contract/django-consumer.openapi.json`.
+Read this before you change what the gateway reads from Django or sends to it. How the client behaves, and how to add
+a call, is in [django-client.md](django-client.md).
 
-## Client conventions (`internal/django`)
+`encoding/json` gives a field that Django stops sending its zero value. A removed field would then serve wrong
+data, such as a price of 0 in a feed, without any error. So the gateway declares what it needs:
+`contract/django-consumer.openapi.json` holds every endpoint it calls, the credential, query and body it sends,
+and only the response properties that its DTOs decode.
 
-### Headers and caller relay
+The deploy gate in `grooveshop-infrastructure` compares that file with Django's `schema.yml`, for each pair of
+releases. It refuses a Django release that drops, loosens or retypes one of those properties. The "API contract"
+workflow runs the same check on a pull request.
 
-- Tenant-scoped calls send `X-Forwarded-Host: <tenant domain>`, `X-Forwarded-Proto: https`, and `X-Language`.
-- Every call (tenant-scoped or not) sends `X-Internal-Gateway` set in `Client.do` and nowhere else. Django uses it for throttles, agent order attribution, checkout IDs, and `feature_gate:refused` logs; it is omitted from the consumer contract.
-- Every call with a request context sends its request ID as `X-Correlation-ID`.
-- `django.RelayCaller` (mounted in `server.New`) relays `CF-Connecting-IP` as `X-Real-IP`, plus `X-Forwarded-For`, `X-Origin-Verify`, and `User-Agent` as received so Django throttles and idempotency scopes see the visitor, not the pod. Never relay inbound `X-Real-Ip` (Traefik's peer).
-- `ResolveTenant` detects whether Django recognised the internal token by key presence of `acpBearerToken` (decoded beside `TenantConfig` in `tenantResolve`, never inside it). Absent or null `aiProfile` means no AI profile is configured.
+## The file is generated
 
-### Retries, idempotency, and redirects
+Never edit it. `internal/django/contract_test.go` builds it from its registry of calls and the DTOs.
 
-- Retry `GET` twice on `5xx` or lost connections (before headers or during body read). Never retry after `UPSTREAM_TIMEOUT` or a cancelled context.
-- Send mutations, `/readyz` pings, and `GetCart` with no cart ID (Django creates a guest cart) once.
-- Send `Idempotency-Key` only on endpoints Django deduplicates by it (`core/middleware/idempotency.py`), currently chat's `add_to_cart`, because `net/http` retries requests carrying `Idempotency-Key` on dead keep-alive connections.
-- `POST /order` sends no `Idempotency-Key`; Django deduplicates by `agentCheckout` in the body (trusted beside `X-Internal-Gateway`) and returns `201` on repeat. Retry decisions belong to `checkout.Flow` (`ORDER_CREATE_ATTEMPTS`), never the transport.
-- Builder draft writes (`PUT /builder/documents/{key}/draft`, `POST /builder/documents/{key}/versions/{number}/restore`) and share links (`POST /builder/preview-links`) run once via `c.send` using `If-Match` or `revisions` for concurrency control.
-- Staff action runs (`POST /agent/staff/actions/{name}`, `RunStaffAction`, `200` or `202` `StaffActionRun`) and reads (`POST /agent/staff/actions/{name}/read`, `ReadStaffAction`) run once via `c.send`; failed reads report `unavailable`. Proposals read via `GET /agent/staff/proposals/{id}` (`StaffProposal`).
-- Never follow redirects: return `ErrUpstreamDown` without retrying (even if the redirect body is cut).
+```bash
+go test ./internal/django -run TestDjangoConsumerContract -update
+```
 
-### Errors and metrics
+Without `-update`, a stale file fails that test.
 
-- Branch on sentinels in `internal/django/errors.go` with `errors.Is`, never on raw status codes: `ErrNotFound`, `ErrConflict`, `ErrValidation`, `ErrThrottled`, `ErrUpstreamDown`, `ErrUnauthorized`, `ErrForbidden`, `ErrCartUnreachable`, `ErrCartTokenRefused`, `ErrCartHasUnpaidOrder`, `ErrTotalChanged`, `ErrCartChanged`, `ErrLegalDocumentChanged`, `ErrLegalDocumentUnavailable`.
-- Log error responses at debug with the route template, status, and Django `code` — never Django's `detail`.
-- Body read failures return `ErrUpstreamDown` (or `context.Canceled` if the caller hung up). Complete invalid JSON returns a decode error. Context deadlines return `ErrUpstreamDown` and are logged; caller cancellations wrap `context.Canceled` only and are not logged. Transport errors name the route template.
-- Count each attempt once when finished (`canceled`, `error`, or HTTP status), with duration covering headers and body read.
+## Every call is registered
 
-### Cart targeting
+`TestDjangoContractCoversEveryCall` reads the `Client` methods from the source. It fails when a `c.get` or
+`c.send` is missing from the registry, or differs from it in path, method, query keys, credential or types.
 
-- Django answers an unreachable anonymous cart (a signed-in shopper's or deleted guest cart) with `200`/`201` and a new guest cart. Every cart call naming a cart checks `servedNamed` and returns `ErrCartUnreachable` on mismatch, except `RemoveCartItem` (`204` has no body; `TestCartCallsWithoutATokenNameTheCart`).
-- Signed-in chat shoppers pass `django.CartToken` in context. Allowlisted cart routes (`cartTarget`) send `X-Cart-Token` instead of `X-Cart-Id` and trust the returned cart (`401` maps to `ErrCartTokenRefused`).
-- Read-only shipping calls (`/shipping/options`, BOX NOW `lockers/nearest`, `shippingCartHeaders`) and `LookupOrder` (`POST /order/lookup`) forward `X-Cart-Token` when present. Stock and payment calls never carry it.
+- Write a path as a templated literal, `/product/{id}`, with the real one in `rawPath`.
+- List a call that Django's OpenAPI document does not describe in `outsideOpenAPI`, with the reason: `Ping`, and
+  `StaffIssuerScopes`, which reads from the root of the host (`request.atRoot`).
+- Give a body that is a free-form object a named map type (`StaffActionArgs`). It needs no component name.
 
-## Consumer contract (`contract/django-consumer.openapi.json`)
+## The credential of a call (`auth`)
 
-`encoding/json` zero-fills missing fields, so a dropped Django field would serve wrong data silently. `contract/django-consumer.openapi.json` declares every endpoint, credential, query parameter, request body, and decoded response property the gateway relies on. `api-contract.sh` runs `oasdiff breaking` against Django's `schema.yml` to block breaking releases.
+It names the security schemes of Django's document that the call may carry.
 
-- **Never edit manually**: `internal/django/contract_test.go` generates the file from its call registry and DTO reflection. Regenerate with `go test ./internal/django -run TestDjangoConsumerContract -update`.
-- **Every call is registered**: `TestDjangoContractCoversEveryCall` parses all non-test `Client` methods and fails if any `c.get`/`c.send` call is missing or disagrees on path, method, query keys, credential, or types. Paths must be templated literals (concrete path in `rawPath`). Endpoints absent from Django's OpenAPI schema belong in `outsideOpenAPI` with a reason (`Ping` and `StaffIssuerScopes`, which uses `request.atRoot`). Free-form object bodies (`StaffActionArgs`) use a named map type with no component name.
-- **Credentials (`auth`)**: empty means anonymous (refuses Django adding auth). Endpoints Django serves anonymously that receive a credential belong in `anonymousWithCredential` (`ResolveTenant`). Keep `agentAuth` (shopper) separate from `staffAgentAuth` (staff), and pick the right staff auth kind (`anyStaffToken` for shared assistant/adminmcp reads, `staffTokenAuth` for `BuilderStaffSession`, `staffAgentAuth` for the rest) — naming fewer kinds silently drops the guard.
-- **Struct tags**: Go types drive required/nullable (value = required non-null; pointer = optional and nullable unless `omitempty`; `omitempty` = optional). Use `contract:` tags only where Django's schema is intentionally looser and readers handle zero values: `optional`, `nullable`, `untyped` (`oneOf`), `undocumented` (e.g. `aiProfile`), `format=email|uri|double`, `pattern=<regexp>`, `maxLength=<n>` (`lengths.go`, `docs/redis-room.md`). Match Django's JSON wire type (`targetPrice` is `json.Number`). Never tag a field to silence a real break.
-- **Local verification**: `oasdiff` uses `--flatten-allof` and `--severity-levels contract/oasdiff-levels.txt` (removing optional read properties or changing request body types/formats is an error; enum/union growth, undeclared max lengths, request ranges, and query/path parameter types are informational):
+| The registry says | The check refuses a Django that |
+|---|---|
+| Nothing: the call is anonymous | Starts to ask for a sign-in there |
+| A credential | Stops accepting it |
+
+- List a credential sent to an endpoint that Django serves to anyone in `anonymousWithCredential`, with what it
+  adds (`ResolveTenant`).
+- The test compares only the headers that the source sets. Two things stay with you:
+  - A shopper's bearer (`agentAuth`) and a staff member's (`staffAgentAuth`) are the same header. The contract
+    check finds a mix-up, because Django accepts only one of them on a route.
+  - The callers decide which kind of staff credential a method gets. Use `anyStaffToken` for the reads that the
+    page editor's assistant shares with `/mcp/admin`, `staffTokenAuth` for `BuilderStaffSession`, and
+    `staffAgentAuth` for the others. **An entry that names fewer kinds than the callers send loses its guard
+    without any failure.**
+
+## Required, nullable and tags
+
+| Go field | In the contract |
+|---|---|
+| A value | Required, not null |
+| A pointer | Optional, and nullable unless it has `omitempty` |
+| `omitempty` | Optional |
+
+Where Django's schema is looser than the Go type, and the readers already treat the zero value as "not set", a
+tag says so:
+
+| Tag | Meaning |
+|---|---|
+| `contract:"optional"`, `contract:"nullable"` | Django may leave it out, or send null |
+| `contract:"untyped"` | Django declares a union |
+| `contract:"undocumented"` | Read, but absent from Django's schema, such as `aiProfile` |
+| `contract:"format=email\|uri\|double"`, `contract:"pattern=<regexp>"` | A sent value has Django's declared format |
+| `contract:"maxLength=<n>"` | The longest text Django takes. The client sends nothing longer, and a checkout is judged by it (`lengths.go`, [docs/redis-room.md](../../docs/redis-room.md)) |
+
+- A sent value must marshal to Django's JSON type. `targetPrice` is a `json.Number`, sent as a number.
+- **Never tag a field to silence a real break.** Fix the DTO or the call.
+
+## Check a pair of releases locally
 
 ```bash
 docker run --rm -v "$PWD/contract:/c" tufin/oasdiff:<pinned> breaking \
@@ -60,11 +90,9 @@ docker run --rm -v "$PWD/contract:/c" tufin/oasdiff:<pinned> breaking \
   https://raw.githubusercontent.com/vasilistotskas/grooveshop-django-api/<tag>/schema.yml
 ```
 
-## How to add a Django call
-
-1. Add a `Client` method using `c.get` or `c.send` with a minimal camelCase DTO (money as `json.Number`).
-2. Add a recorded response under `testdata/fixtures/django/` and a decode test.
-3. Register the call and its credential in `internal/django/contract_test.go`.
-4. Run `go test ./internal/django -run TestDjangoConsumerContract -update` and commit `contract/django-consumer.openapi.json`.
-
-Guards: `TestDjangoContractCoversEveryCall`, `TestDjangoConsumerContract`, and `.github/workflows/api-contract.yml`.
+- `--flatten-allof` is needed because Django nests objects as `allOf`.
+- `contract/oasdiff-levels.txt` makes two more changes an error: removing an optional property that the gateway
+  reads, and changing the type or format of a sent one.
+- It only informs about enum values and unions, which are Django's to extend, and about limits that Go types
+  cannot state. Query and path parameters are declared as strings on purpose, because that is what a URL
+  carries.

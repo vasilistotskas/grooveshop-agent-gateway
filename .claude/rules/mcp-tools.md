@@ -7,68 +7,105 @@ paths:
   - "internal/modelloop/bridge.go"
 ---
 
-# MCP tools (`internal/mcptool`, `/mcp`, chat, `/mcp/admin`)
+# MCP tools
 
-This rule applies when changing MCP tool registration, tool error formatting, output schemas, unit pricing, or agent discovery across all three MCP servers.
+Read this before you add or change a tool on any of the three MCP servers: `/mcp` for shoppers' agents, the chat's own
+server, and `/mcp/admin` for a store's team. The code wins over this page.
 
-## Registration, logging, and safety (`internal/mcptool`)
-
-Register every tool on `/mcp`, chat, and `/mcp/admin` through `mcptool.Add`.
-
-- **Annotations and titles**: give every tool an annotation (`mcptool.ReadOnly`, `Adds`, `Replaces`, or `Changes`; none open-world) with its title. `Add` sets both `annotations.title` and `Tool.Title` because older `2025-03-26` clients read only `annotations.title`.
-- **Output schemas**: represent empty lists as `[]`, never `null` (`TestToolOutputsListNothingAsEmptyArrays`). `mcptool.OutputSchema` declares lists as `array` (never `["null","array"]`) and leaves objects open so clients a release behind still validate responses.
-- **Untrusted text**: wrap customer- or store-authored text with `MarkUntrusted`, and append `UntrustedNote` to the tool description (`get_brand_guide` uses `adminmcp.brandGuideUntrustedNote`). On `/mcp` and chat, `get_product_reviews` marks reviewer names and comments.
-- **Call logging and metrics**: `Add` logs one info line (`"tool call"`) with `server` (`ServerMCP`, `ServerChat`, `ServerAdmin`, `ServerBuilderAssistant`), tool name, outcome (`ok`, error code, `error`, or `panic`), duration, and up to `maxLoggedProblems` problem entries (`code`, `page`, sanitised `path` replacing non-identifier segments with `"…"`). Never log arguments, results, or problem messages/details. Count calls on `gateway_tool_calls_total{server,tool,outcome}`, folding store/coupon codes to `mcptool.OutcomeRefused`.
-- **SDK validation refusals**: unknown tools and schema-invalid arguments on `/mcp` and `/mcp/admin` are rejected by the SDK without logging or counting (prevents log floods). In-process AI bridges (`modelloop.Bridge.Call`) log model argument mistakes once at warn via `Recorder.Refused` (matching the SDK's `validating "arguments": ` prefix) with schema keyword and sanitised path, counting them as `invalid`.
-- **Request framing**: `mcptool.ReadBody` reads POST bodies once under SDK size bounds. Reject JSON-RPC batches with `400` when `Mcp-Protocol-Version` is `2025-06-18` or later (removed batching), or when earlier versions (including no header, treated as `2025-03-26`) exceed `MaxBatchMessages` (`8`).
-- **Panics and shutdown**: `Add` recovers handler panics (`.claude/rules/httpmw-obs.md`) and cancels handler contexts at shutdown via `httpmw.ErrShuttingDown` (`.claude/rules/shutdown.md`).
-- **List caching**: `mcptool.Cacheable` sets `TENANT_CACHE_TTL` caching on `tools/list` (`public` on `/mcp`, `private` on `/mcp/admin`). Clients can see a toggled feature's tools for up to ~3 TTLs, but server execution still enforces the pod's feature set and Django's gates.
-
-## Unit pricing
-
-Every `/mcp` or chat tool returning a product price must include Django's `pricePerUnit` (`pricePerUnitOf`, with `priorPrice` unit price after it) for Directive 98/6/EC, and end its description with `sayPerUnit` (`TestToolsWithAPriceTellTheAppToSayThePricePerUnit`). Never compute unit prices in the gateway. Checkout quote lines (UCP/ACP) and staff reads (`/mcp/admin`) omit it because Django sends none there.
-
-## Tool failures and error codes
-
-Business failures return `CallToolResult{IsError: true}` containing a JSON `mcptool.ToolError` (returning a plain Go error from a typed handler produces this). Never return a `*jsonrpc.Error` for a business condition, except the two protocol errors below.
-
-- **Django failures (`upstreamErr`)**: render `code`, `detail` (or validation `fields`), optional `problems` (`{Page, Path, Code, Message, Detail}` where `Detail` is marked `Untrusted`), `retryAfterSeconds` on throttles, and a `hint`. Return `unavailable` on `5xx` or network errors with no raw upstream text.
-- **403 mapping**: map to `not_found` on `/mcp` and chat; on `/mcp/admin`, map to `agent_cannot_publish` when Django returns that code, else `not_allowed` (`.claude/rules/adminmcp.md`).
-- **Staff actions and builder errors (`/mcp/admin`)**: `adminmcp.actionErr` preserves Django's action codes (`scope_not_granted`, `permission_denied`, `unknown_action`, `400` fields as `problems`, `409`). Proposal states use `awaiting_approval`, `proposal_declined`, `proposal_expired`. A lost write-action answer is `outcome_unknown` (never retry blindly); a lost read-action answer is `unavailable` with `retryAfter`. Builder `409` maps `*django.BuilderRevisionConflict` to `revision_conflict` with revision/time in the hint (never the saver's name, which `get_page` marks untrusted); `400` maps `*django.BuilderDocumentInvalid` into `problems`.
-- **Gateway-minted codes**: `unauthorized` (no linked account), `not_granted` (missing token scope), coupon refusal reason codes, `no_cart` (`mcpsrv.noCart` on cart tools without `cartId` or signed-in shopper; `apply_coupon` tells the model to ask for a product first, never add one just to test a code), `errCheckoutUnavailable` (with `retryAfterSeconds`), and `cart_line_limit` (`django.CartLineLimitError`).
-- **Cart tool errors (`handlers.cartErr` / `handlers.cartGoneErr`)**: a `404` with `django.CodeCartNotFound` or a `403` means the cart is gone; a bare `404` is a feature gate (`not_found` + `featureOff`). On `/mcp`, an unreachable or gone cart is `not_found` telling the agent to call `create_cart` (`update_cart_item` and `remove_cart_item` keep the line-not-found hint). In chat, it is `cart_unreachable` telling the shopper to reload the page (never create a new cart). A checkout write that failed after another landed prepends that fact via `withHint`.
-- **Pickup points**: `find_pickup_points` treats Django's `400` from BOX NOW's nearest lookup as no locker found. Each returned point carries `destinationId` (`ucp.PickupLocation.DestinationID`) with its country; lockers without a country are omitted.
-- **UCP checkout refusals**: the five canonical UCP tools answer business refusals as structured results via `refusalOf` (`internal/mcpsrv/ucp_refusal.go`, `.claude/rules/ucp.md`), logged and counted via `mcptool.Refusal`. Only `unavailable`, `throttled`, `unauthorized`, and pre-negotiation input errors (`invalid`) remain tool errors.
-
-| UCP refusal code | Meaning |
+| Before you change | Read |
 |---|---|
-| `invalid` | Input error past the schema (`invalidInput`) |
-| `not_found` | Checkout session not stored (`errCheckoutGone`) |
-| `out_of_stock`, `item_unavailable`, `quantity_too_large`, `cart_line_limit` | Store line refusals or full cart |
-| `conflict` | Session lock held (`errCheckoutBusy`, retry shortly) or completion in flight (`errCompletionInFlight`, read instead of completing again) |
-| `checkout_closed` | Canceled or completed checkout (`closedTo`, never retry) |
-| `missing` | Not ready to complete or missing payment method |
-| `unsupported` | Payment method unsupported for delivery or surface |
-| `total_changed`, `cart_changed`, `legal_document_changed` | Drift since last shown; refusal carries refreshed checkout |
-| `legal_document_unavailable` | No legal text in checkout language (not retryable) |
-| `order_placed`, `order_outcome_unknown`, `payment_link_failed` | Order placed/unconfirmed/link failed; never start a new checkout (`order_outcome_unknown` says to retry the same call with the same key) |
+| What a tool answers when it fails | [mcp-tool-errors.md](mcp-tool-errors.md) |
+| The discovery documents | [mcp-discovery.md](mcp-discovery.md) |
+| Which store gets which tool | [store-features.md](store-features.md) |
+| A UCP checkout tool | [ucp.md](ucp.md) |
+| A staff tool | [adminmcp.md](adminmcp.md) |
 
-- **JSON-RPC protocol errors (the only two exceptions)**:
-  - `-32000` (`idempotency_conflict`, `errKeyReused`): idempotency key reused with different arguments.
-  - `-32001` / `-32000` (UCP discovery, `mcpsrv.negotiate`): `-32001` when a platform profile cannot be fetched, validated, or version-matched; `-32000` with `retry_after` (`ucp.DiscoveryRetryAfter`) when the discovery budget is exhausted.
+## Register every tool through `mcptool.Add`
 
-## How to add a feature-gated tool
+`Add` gives a tool these, so never register one with the SDK directly:
 
-1. Add the `tool` in `internal/mcpsrv/server.go`, wrapped in `onlyWith(<feature>On, ...)` (`.claude/rules/store-features.md`) and its surface trait (`chatOnly`, `mcpOnly`, or `account`).
-2. Add a `mcptool` annotation (`ReadOnly`, `Adds`, `Replaces`, or `Changes`) and register via `mcptool.Add`.
-3. Ensure empty slices serialise as `[]`.
+- **One log line for each call** that reaches the handler ("tool call"): the server (`ServerMCP`, `ServerChat`,
+  `ServerAdmin`, `ServerBuilderAssistant`), the tool, the outcome and the duration.
+- **One count** on `gateway_tool_calls_total{server,tool,outcome}`. A code that Django or a coupon gave is
+  counted as `refused` (`mcptool.OutcomeRefused`), because its values are not the gateway's. The log line keeps
+  the code.
+- **Recovery of a panic** ([httpmw-obs.md](httpmw-obs.md)): the caller gets `unavailable`.
+- **The shutdown cut** on the handler's context, on any protocol ([shutdown.md](shutdown.md)).
+- **An output schema** in which every list is an `array` (`mcptool.OutputSchema`).
 
-Guards: `TestEveryToolIsAnnotatedAndTheListCacheable`, `TestStoreIsServedOnlyTheToolsOfItsFeatures`, `TestToolOutputsListNothingAsEmptyArrays`, `TestARDCapabilitiesAreTheRegisteredTools`, `TestChatServerListsNoToolThatNeedsMeta`.
+### Annotations and title
 
-## Agent discovery
+- Give each tool one annotation: `mcptool.ReadOnly`, `Adds`, `Replaces` or `Changes`. None of them is open-world.
+- The annotation takes the title. `Add` sets it as `Tool.Title` too, because a client on protocol 2025-03-26
+  reads only `annotations.title`. The transport assumes that protocol for a request that names none.
 
-- `/.well-known/ard.json` and `/.well-known/ai-catalog.json` share one entry (`mcpsrv.storeEntry`), keeping them identical.
-- `ServerCardHandler` builds `/mcp/server-card` without tools, using the same `mcpsrv.IdentityFor` (`TestARDEntryNamesWhatTheServerCardReports`).
-- `identifier` is `urn:air:<primary domain in ASCII>:mcp:store`, and endpoints use the primary domain so OAuth account linking matches the resource metadata.
-- `capabilities` come from `toolNamesFor` on the store's feature-filtered `toolset`; `representativeQueries` live beside the tool definitions.
-- Discovery endpoints share `/mcp`'s agent-commerce gate (`404` when off) and the Server Card's CORS, `ETag`, and cache headers.
+### Answers
+
+- Answer an empty list as `[]`, never `null` (`TestToolOutputsListNothingAsEmptyArrays`). The SDK checks each
+  result against the schema.
+- Leave objects in an output schema open. A client checks results against the tool list it holds, which can be
+  a release older than the pod that answers.
+
+### Text that someone else wrote
+
+- Mark it with `mcptool.MarkUntrusted`, and add `UntrustedNote` to the tool's description. Otherwise a
+  customer's words could instruct the model.
+- `get_product_reviews` marks the reviewer's name and comment, because the chat reads them into a model that
+  holds cart tools.
+- `get_brand_guide` has a note of its own (`brandGuideUntrustedNote`), because the model should follow that text
+  for wording and style.
+
+## What the log may hold
+
+- Never log arguments, results, or the message or detail of a problem. They can carry what a person wrote.
+- A refusal with problems logs each as its code, page and path, at most `maxLoggedProblems`, then a count. A
+  path segment that is not an identifier becomes "…", because a path can hold a key the model made up.
+
+Some calls never reach a handler. The SDK refuses an unknown tool, and arguments that fail the schema.
+
+| Server | Such a call |
+|---|---|
+| `/mcp`, `/mcp/admin` | Neither logged nor counted, because an outside agent could flood the log |
+| The chat and the editor's assistant, through `modelloop.Bridge.Call` | Logged once at warn and counted as `invalid` (`Recorder.Refused`), with the schema keyword and path and never the values. It recognises the SDK's text `validating "arguments": ` |
+
+## Request bodies
+
+`mcptool.ReadBody` reads each POST to `/mcp` and `/mcp/admin` once, within the SDK's own bound, before anything
+decodes it. It refuses a JSON-RPC batch with 400:
+
+- on protocol 2025-06-18 or later, which removed batches;
+- on an earlier protocol, or without a version header, when it holds more than `MaxBatchMessages`.
+
+## How long a client may keep the list
+
+`mcptool.Cacheable` lets a client keep `tools/list` for `TENANT_CACHE_TTL`: public on `/mcp`, private on
+`/mcp/admin`.
+
+A pod can serve a store's features up to about two TTLs old. So a client can list the tools of a switched
+feature for about three. A call is still checked, first by the pod's copy of the features and then by Django.
+
+## Prices carry the price per unit
+
+Directive 98/6/EC requires it beside a product's price.
+
+- A tool on `/mcp` or the chat that answers a product's price answers Django's price per unit too, in one
+  `pricePerUnit` string (`pricePerUnitOf`): "8.67 EUR per litre", followed by the one at `priorPrice`.
+- End the tool's description with `sayPerUnit` (`TestToolsWithAPriceTellTheAppToSayThePricePerUnit`). The chat's
+  prompt says the same.
+- Never work one out in the gateway. Django sends none for the lines of a checkout quote or for the staff
+  product reads, so those answers have none.
+
+## How to add a tool that depends on a store feature
+
+1. Add a `tool` to the toolset in `internal/mcpsrv/server.go`, wrapped in `onlyWith(<feature>On, …)`.
+2. Give it its surface trait when it is not for both: `chatOnly`, `mcpOnly` or `account`.
+3. Give it an annotation from `mcptool`.
+4. Make its output list nothing as `[]`.
+
+Discovery advertises it by itself. These tests fail when a step is skipped:
+
+- `TestEveryToolIsAnnotatedAndTheListCacheable`
+- `TestStoreIsServedOnlyTheToolsOfItsFeatures`
+- `TestToolOutputsListNothingAsEmptyArrays`
+- `TestARDCapabilitiesAreTheRegisteredTools`
+- `TestChatServerListsNoToolThatNeedsMeta`

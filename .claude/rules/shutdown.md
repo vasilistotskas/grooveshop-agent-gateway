@@ -10,23 +10,53 @@ paths:
 
 # Serving and shutdown (`cmd/gateway`)
 
-This rule applies when changing server wiring, shutdown timing, HTTP timeouts, or work that must finish during shutdown. `cmd/gateway` wires config, clients, and mux, then delegates serving to `serve` (`cmd/gateway/serve.go`).
+Read this before you change how the server starts and stops, a server timeout, or work that must finish while a pod
+stops. The code wins over this page.
 
-## Shutdown timeline
+`cmd/gateway` wires configuration, clients and mux. `serve` (`serve.go`) is its one piece of logic.
 
-1. **Pre-stop sleep (`10s`)**: Kubernetes runs the Deployment's `preStop` sleep before sending `SIGTERM`, giving Traefik time to drop the pod.
-2. **Drain (`10s`)**: In-flight requests continue with live contexts so active Django calls are not aborted mid-flight.
-3. **Cut (`httpmw.ErrShuttingDown`)**: Every request context is cancelled with cause `httpmw.ErrShuttingDown`. Because the MCP SDK only cancels a tool's context with its request from protocol `2026-07-28`, `serve` also attaches the cut via `httpmw.WithShutdown` and `mcptool.Add` cancels each tool handler via `httpmw.UntilShutdown`.
-4. **Final window**: Open work finishes before forced close:
-   - Streams write their final event (chat sends `turn_failed`, builder assistant sends `shutting_down`), then report AI usage via `modelloop.Reporter` (one Django POST and one Redis SET on `context.WithoutCancel`, bounded by one `UPSTREAM_TIMEOUT`).
-   - Any order completion detached before the cut finishes within `completionTail` (`checkout.CompletionTail` + `1s` `answerSlack`). Its post-order steps (settle idempotency key, release session lock) each run on a `Store.Settling` context bounded by one `UPSTREAM_TIMEOUT`.
-5. **Force close**: After `drain + final`, remaining connections are closed, logged at warn, and the process exits `0`.
+## What happens at SIGTERM
 
-## Timeouts and Redis deadlines
+| Step | Lasts | What happens |
+|---|---|---|
+| Before the signal | 10 s | The Deployment's `preStop` sleep, in which Traefik drops the pod |
+| Drain | 10 s | Running requests go on with live contexts. Cancelling them now would abort calls to Django midway |
+| The cut | | Every request's context is cancelled with the cause `httpmw.ErrShuttingDown` |
+| Final window | 51 s with `UPSTREAM_TIMEOUT=10s` | What is still open finishes (below) |
+| Close | | What is left is closed and logged at warn. The process exits 0 |
 
-- **Final window size**: `max(5s, completionTail)`. At `UPSTREAM_TIMEOUT=10s`, `final` is `51s` and total shutdown is `61s`. The Deployment's `terminationGracePeriodSeconds` must cover the `10s` sleep, `61s` shutdown, and a `5s` margin (`76s`). Each extra second of `UPSTREAM_TIMEOUT` adds `5s` to both; the infrastructure pre-commit check enforces this.
-- **Redis deadlines**: `config.RedisOptions` sets `ContextTimeoutEnabled: true` so every Redis command honours its context deadline and never retries past it.
-- **Request holding**: Both checkout surfaces keep the request open while completion finishes. ACP calls the flow directly; the stateless MCP handler returns only after its tool returns.
-- **HTTP server timeouts**: `ReadHeaderTimeout` is `10s`. `ReadTimeout` is `30s` (half of Traefik's `60s` entrypoint `readTimeout`) and is cleared once the body is read so streams outlive it. `IdleTimeout` is `120s` (above Traefik's `90s` backend idle timeout). Never set `WriteTimeout` because it cuts SSE and streamable MCP.
+- The MCP SDK ends a tool's context with its request only from protocol 2026-07-28. So `serve` also carries the
+  cut as a value (`httpmw.WithShutdown`), and `mcptool.Add` ends each handler's context on it
+  (`httpmw.UntilShutdown`).
 
-Guards: `TestACompletionsStepsAfterItsOrderFitTheShutdownWindow`, `TestServeWaitsForAToolThatOutlivesItsRequest`.
+## What runs in the final window
+
+- **A stream writes its last event.** The chat sends its error, the page editor's assistant its
+  `shutting_down`. Then each reports the turn's AI usage: one call to Django and one to Redis, within one
+  `UPSTREAM_TIMEOUT` (`modelloop.Reporter`).
+- **An order completion finishes** that had left its caller before the cut
+  ([docs/checkout-completion.md](../../docs/checkout-completion.md)). `completionTail` is its budget, the key
+  settle, the lock release and a second to write the answer (`answerSlack`).
+
+Both checkout surfaces keep the request open until the completion ends: ACP's handler calls the flow, and the MCP
+handler returns only after its tool (`TestServeWaitsForAToolThatOutlivesItsRequest`).
+
+## Keep the window long enough
+
+- The window is the longer of 5 seconds for a stream (`streamFinal`) and `completionTail`.
+- A new step after an order must be counted in `checkout.CompletionTail`.
+  `TestACompletionsStepsAfterItsOrderFitTheShutdownWindow` counts the steps and their limits.
+- Kubernetes must wait for the sleep, the drain, the window and 5 seconds more:
+  `terminationGracePeriodSeconds` is 76 with `UPSTREAM_TIMEOUT=10s`. Each second of `UPSTREAM_TIMEOUT` adds 5 to
+  it. A pre-commit check in `grooveshop-infrastructure` refuses a value that does not follow.
+- Every Redis command ends at its context's deadline, and is not retried past it
+  (`ContextTimeoutEnabled` in `config.RedisOptions`). Keep that: the steps above count on it.
+
+## Server timeouts
+
+| Timeout | Value | Why |
+|---|---|---|
+| `ReadHeaderTimeout` | 10 s | |
+| `ReadTimeout` | 30 s | Half of Traefik's. The server clears it once the body is read, so streams outlive it |
+| `IdleTimeout` | 120 s | Above Traefik's 90 s, so that Traefik closes an idle connection first |
+| `WriteTimeout` | **None. Never set it** | It would cut every stream |

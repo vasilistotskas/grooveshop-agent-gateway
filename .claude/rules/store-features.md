@@ -17,31 +17,64 @@ paths:
 
 # Store features and store facts
 
-This rule applies when gating tools or surfaces on store features, or when reading store-specific facts from Django.
+Read this before you gate a tool or a surface on a store's feature, or read a fact about a store.
 
-## Store feature gates
+## A feature that is off is off on every surface
 
-A store feature switched off in Django must be off on every surface. Django folds each plan flag and store setting into one boolean under `features` on `tenant/resolve` (`TenantConfig.Features`); read nothing else.
+Django folds the plan flag and the store's setting into one boolean under `features` on `tenant/resolve`
+(`TenantConfig.Features`). Read nothing else.
 
-| Feature flag | Surfaces and tools gated |
+| Feature | What needs it |
 |---|---|
-| `catalogue` | Catalog MCP tools; product feeds (`ProductFeedsOn`) |
-| `cart` (Django folds `catalogue` into it) | Cart, shipping, payment-method, checkout-link, and 5 canonical UCP checkout tools; UCP profile and `/acp/*` (`CheckoutOn`) |
-| `catalogue` + `productReviews` | `get_product_reviews`; when off, catalog tools also omit ratings and review counts (Django ratings use a 1–10 scale) |
-| `catalogue` + `productAlerts` | `subscribe_product_alert` |
-| `catalogue` + `favourites` | `my_favourites` |
+| `catalogue` | The catalog tools. The product feeds (`ProductFeedsOn`) |
+| `cart`, into which Django folds `catalogue` | The cart, shipping, payment-method and checkout-link tools, and the five UCP checkout tools. The UCP profile and `/acp/*` (`CheckoutOn`) |
+| `catalogue` and `productReviews` | `get_product_reviews`. Without it the catalog tools show no rating or review count either. Django's ratings are 1 to 10 |
+| `catalogue` and `productAlerts` | `subscribe_product_alert` |
+| `catalogue` and `favourites` | `my_favourites` |
 | `loyalty` | `my_loyalty_points` |
-| `customerAccounts` | Every `account` tool, including `my_orders` (Django also folds it into reviews, favourites, and loyalty) |
-| `promotions` | Chat coupon tools; when off, `checkout.ApplyDiscountCodes` refuses every code as `discount_code_invalid` and clears old cart coupons best-effort, ACP omits the discount extension, and UCP omits `dev.ucp.shopping.discount` (`ucp.BusinessCapabilities`) so UCP codes are ignored |
+| `customerAccounts` | Every account tool, `my_orders` included. Django folds it into reviews, favourites and loyalty too |
+| `promotions` | The chat's coupon tools, and discount codes (below) |
 
-- Order lookup tools (other than `my_orders`) and `get_store_policies` stay open regardless of feature flags, because return terms still bind placed orders.
-- Register feature-gated MCP tools with `onlyWith` in `internal/mcpsrv/server.go`. Per-store MCP servers (cached per feature set) neither list nor execute disabled tools, discovery omits them, and the chat bridge (built once with `EveryFeature`) filters through `mcpsrv.Offered`.
-- Mark surface-specific tools on their definition (`tool.on`): `chatOnly` (coupon tools), `mcpOnly` (the six UCP tools requiring `meta`, and `create_cart`), and `account` (MCP-only linked-account tools).
+The other order tools and `get_store_policies` stay open, because return terms bind orders already placed.
 
-## Store facts come from the store
+- Wrap a gated tool in `onlyWith` (`internal/mcpsrv/server.go`). The store's server, cached for each set of
+  features, then neither lists nor serves it, and discovery does not advertise it.
+- The chat shares one server built with `EveryFeature`, and filters through `mcpsrv.Offered`.
 
-Never hardcode store defaults when Django provides the fact:
+With `promotions` off:
 
-- **`find_pickup_points`**: search only pickup carriers that the store's `/shipping/options` lists as `pickup_point` for the requested country, limited to supported networks (ACS, BOX NOW). Evaluate `FitsCart` only in chat (via the shopper's cart token); `/mcp` takes no cart so it excludes no carrier for cart size. If a store has no matching carrier, answer plainly rather than returning an error.
-- **BOX NOW**: `lockers/nearest` requires city, street, and postal code. Call it only when all three are present; otherwise tell the model to ask for the missing fields.
-- **`get_store_policies`**: read `RETURN_WINDOW_DAYS` and `RETURN_FEES` from `/settings/public` (`PUBLIC_SETTING_KEYS`). Omit `0` or `""` as unstated, and fail the call on missing or malformed values. Include `Links.ReturnPolicy` only while `/content-page/return-policy` returns a published page (a `404` means unpublished).
+- `checkout.ApplyDiscountCodes` refuses every code as `discount_code_invalid` without asking Django, whose 404
+  would fail the whole request. It clears the cart's old coupon when it can.
+- ACP sessions do not declare the discount extension.
+- The UCP profile does not offer `dev.ucp.shopping.discount`, so a code sent there is ignored.
+
+## Which surface serves a tool
+
+The tool's definition says it (`tool.on`):
+
+| Trait | Tools | Why |
+|---|---|---|
+| `chatOnly` | The coupon tools | |
+| `mcpOnly` | The six UCP tools | Their input requires `meta`, which a model cannot supply |
+| `mcpOnly` | `create_cart` | The chat works on the shopper's own cart |
+| `account` | The tools of a linked account | They need a linked bearer, which only `/mcp` has |
+
+## Facts come from the store
+
+Never put a default of your own where Django has the fact.
+
+**`find_pickup_points`**
+
+- Search only the carriers that the store's `/shipping/options` list as `pickup_point` for the country, among
+  ACS and BOX NOW.
+- Judge the cart (`FitsCart`) only in the chat, through the shopper's cart token. The tool takes no cart, so on
+  `/mcp` no carrier is left out for the cart's size.
+- A store without such a carrier gets an answer that says so, not an error.
+- BOX NOW needs a city, a street **and** a postal code. Call it only with all three, else tell the model to ask
+  for the rest.
+
+**`get_store_policies`**
+
+- Read `RETURN_WINDOW_DAYS` and `RETURN_FEES` from `/settings/public`. `0` and an empty text mean "not stated",
+  so leave them out. A missing or malformed value fails the call.
+- Link `Links.ReturnPolicy` only while `/content-page/return-policy` is published. A 404 means it is not.
