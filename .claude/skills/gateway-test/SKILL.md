@@ -1,7 +1,7 @@
 ---
 name: gateway-test
 description: Run the agent-gateway Go checks — unit tests, Docker-backed integration tests, lint, build, and the real-stack test. Use when asked to test, lint, or verify grooveshop-agent-gateway, or after changing anything under internal/ or cmd/.
-argument-hint: "[unit|integration|lint|build|realstack|all]"
+argument-hint: "[unit|integration|lint|build|coverage|realstack|all]"
 arguments: [target]
 allowed-tools: Read Grep Glob Bash(go test *) Bash(go build *) Bash(golangci-lint run*) Bash(docker info*) Bash(docker build *)
 ---
