@@ -78,7 +78,7 @@ prompt says it too.
 
 | Write | Rule |
 |---|---|
-| A draft of a page | Allowed through the builder tools. No tool publishes: a person does it in the editor |
+| A draft of a page | Allowed through the builder tools (owner, 2026-11-26). No tool publishes: a person does it in the editor |
 | A store action | Allowed. Django declares and runs it, and this server only lists it |
 | Anything else | Needs the owner's approval before you build it (`grooveshop-docs/src/dev/flows/staff-mcp.md`) |
 

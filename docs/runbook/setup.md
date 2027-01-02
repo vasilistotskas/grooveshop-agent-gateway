@@ -10,8 +10,9 @@ Windows turns Greek letters in an argument into question marks.
 
 ## Staging
 
-Use the demo store. Its accounts are the ones testers may use, and it is the only staging store whose sign-in paths
-skip basic auth. It has cash on delivery, BOX NOW pay on the go and Viva.
+Use the demo store. Its accounts are the ones testers may use. It is the only staging store where a client can read
+the sign-in metadata, register and redeem a code without basic auth. The page where a person signs in still asks for
+it. The store has cash on delivery, BOX NOW pay on the go and Viva.
 
 ### Without a signature
 

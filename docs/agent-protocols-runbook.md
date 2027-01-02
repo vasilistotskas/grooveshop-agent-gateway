@@ -48,8 +48,14 @@ pages. Every other block is checked to be valid shell that sets its own variable
 | Does the draft preview work, with Keep and Undo? | Staging | [S4](runbook/staff-mcp-probes.md#s4-the-draft-view-in-an-mcp-apps-host) |
 | Does a change to what customers see wait for a person? | Staging | [S5](runbook/staff-mcp-probes.md#s5-a-change-that-waits-for-a-person) |
 
-## Probes that still need a person
+## Probes without a recorded run
 
-These have no recorded run on staging: U3 through Django's outbox, A1 and A2 (they need the demo store's ACP token,
-which an automated session may not read from the database), S2 to S5, and the sign-in of M2. The real-stack test
-covers the same flows except the edge, a real AI app and the draft view's buttons.
+| Probe | What it needs |
+|---|---|
+| The sign-in of M2 | The staging basic auth and a demo account |
+| A1, A2 | The demo store's ACP token, which an automated session may not read from the database |
+| S2 to S5 | A member of the demo store's team. S4 also needs an app that runs MCP Apps |
+| S1 on a store with the access on | Such a store. With the access off it has run |
+| U3 through Django's outbox, U5 | The local stack for U3, and a signing platform for U5 |
+
+The real-stack test covers the same flows except the edge, a real AI app and the draft view's buttons.

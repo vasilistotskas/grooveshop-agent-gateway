@@ -59,8 +59,8 @@ The order is placed at the total the buyer saw. So each render of an open checko
 `Session.Shown` what it publishes: the total, the cart digest and the versions of the legal texts. The same
 total of another cart is a change too.
 
-- Store it through `Store.StoreShown`, or with the session on a create. Storing it past the lock would make
-  the save of a running update or completion fail.
+- Store it through `Store.StoreShown`, or with the session on a create. A write that ignored
+  the lock would make the save of a running update or completion fail.
 - A call that took the lock says so in its context (`SessionLock.Held`). The save script then looks at the
   lock's holder in the step that writes. A lock that lapsed and is another call's by then is `ErrLocked`.
 - A read holds no lock, so it takes it for the write. An update or completion that arrives meanwhile is

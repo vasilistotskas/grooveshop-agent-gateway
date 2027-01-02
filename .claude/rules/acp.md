@@ -49,14 +49,15 @@ Any key of 1 to 255 characters is accepted, because the spec makes it opaque.
 | The session | update, cancel | complete |
 |---|---|---|
 | Open | Applied | Places the order |
-| Completed | 405 with `Allow` | 200 with the session |
-| Canceled | 405 with `Allow` | 405 with `Allow` |
+| Completed | 405 | 200 with the session |
+| Canceled | 405 | 405 |
 | Its order is being placed | 409 `idempotency_in_flight` | The same 409 |
 | Its order is being placed, and is known (`Flow.PlacedOrder`) | 500 `order_placed`, naming the order | The same 500 until `Flow.CompletionDeadline`, then it resumes |
 | Past the deadline, outcome unknown | 502 `order_outcome_unknown` with `Retry-After` | Resumes the completion |
 | Not stored, or not ACP's | 404 `not_found` (`msgSessionGone`) | The same 404 |
 | Its cart is gone from Django | 404 `not_found` (`msgCartGone`) | The same 404 |
 
+- A 405 always carries `Allow`: `GET, HEAD` for an update, and empty for a cancel and a complete.
 - Both 404 texts say that an order may exist. Never answer with only "create another session".
 - A complete that resumes sends the order again with the session's id. Django answers the order that the
   session placed, if it placed one. If Django still does not answer, the complete is 502

@@ -19,7 +19,7 @@ profile. UCP is the protocol an agent platform uses to buy from a store over MCP
 | `get_order`, or the webhooks that follow an order | [docs/ucp-orders.md](../../docs/ucp-orders.md) |
 | Signatures, or a store's signing key | [ucp-signatures.md](ucp-signatures.md) |
 | The session behind a checkout | [checkout.md](checkout.md) |
-| The codes of tool errors and refusals | [mcp-tools.md](mcp-tools.md) |
+| The codes of tool errors and refusals | [mcp-tool-errors.md](mcp-tool-errors.md) |
 
 The canonical tools are `create_checkout`, `get_checkout`, `update_checkout`, `complete_checkout`,
 `cancel_checkout` and `get_order`. Their files:
@@ -135,8 +135,7 @@ Details and severities are in [docs/ucp-checkout.md](../../docs/ucp-checkout.md#
 - Each extension composes its own copy of the checkout. So `dropRequired` removes `required: [line_items]`
   from every copy on create, where a `cart_id` can take its place.
 - The schema accepts any instrument, because the generator (`internal/ucp/spec/requests/generator`) resolves
-  the instrument's `{"$ref": "#"}` onto the
-  Payment object. `resolvePayWay` checks it.
+  the instrument's `{"$ref": "#"}` onto the Payment object. `resolvePayWay` checks it.
 - `TestRequestStructsDecodeWhatTheSchemasAccept` keeps each request struct to members that its schema
   describes.
 

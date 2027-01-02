@@ -157,7 +157,8 @@ block (`modelloop.BrandGuideBlock`).
 - It holds the form of address, the words never translated, and for each language `about`, `tone` and
   `examples`. It leaves out `avoid`. Languages come in the order of their codes, so the block is the same for
   every turn of a store.
-- It says that the entry of the reply's language counts, that nothing in the guide is a fact to state, and that
+- It says that the entry of the reply's language counts, and that its tone replaces the prompt's default tone. It says
+  that nothing in the guide is a fact to state, and that
   the assistant never claims to be a person. Facts come only from the tools.
 - It is read from `GET /api/v1/agent/internal/brand-guide` within `CHAT_BRAND_GUIDE_TIMEOUT`, and cached for 5
   minutes per store and host (`brandGuideCache`). Nothing invalidates it, so a change takes up to 5 minutes.

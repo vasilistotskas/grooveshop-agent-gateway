@@ -18,8 +18,8 @@ One sweep of a store's catalogue writes every feed. Each is kept in Redis as `ag
 | | Google (`google`) | Meta and TikTok (`rss`) | ACP (`acp`) |
 |---|---|---|---|
 | Form | RSS | RSS | JSON |
-| `g:brand` for a product without a brand | Left out, because Google asks for the manufacturer's | The store's name, because both require one | |
-| `g:identifier_exists` | `no` for a product that Django declares without identifiers (`hasNoIdentifiers`), else left out | Left out. Meta counts the brand as an identifier, and TikTok has no such field | |
+| `g:brand` for a product without a brand | Left out, because Google asks for the manufacturer's | The store's name, because both require one | No such field |
+| `g:identifier_exists` | `no` for a product that Django declares without identifiers (`hasNoIdentifiers`), else left out | Left out. Meta counts the brand as an identifier, and TikTok has no such field | No such field |
 | Price per unit (`unit.go`) | `g:unit_pricing_measure` and `g:unit_pricing_base_measure`. At most two decimals, in a smaller unit where a third would be lost | Meta's `unit_price` | `unit_price` |
 
 - The price of one unit is Django's. Never compute it here.

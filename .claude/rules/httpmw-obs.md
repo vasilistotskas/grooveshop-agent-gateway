@@ -20,6 +20,7 @@ endpoints. The code wins over this page.
 | Request id | Keeps an inbound `X-Request-Id`: its visible ASCII, trimmed and cut to 64 bytes, which is what Django keeps. Otherwise it makes one |
 | Access log | One line a request. It installs the slot for the store's name |
 | Rate limit | Per caller. It also names the caller on the context (`ClientFrom`), for budgets further in, such as UCP discovery |
+| `django.RelayCaller` | Puts the caller's address and browser on the context, for the calls to Django ([django-client.md](django-client.md)) |
 | Metrics | Rate, errors, duration. It sees the route pattern that the mux sets |
 | `Recover` | Turns a panic into a 500 |
 | The mux | Through `server.unrouted`, which answers its 404 and 405 |

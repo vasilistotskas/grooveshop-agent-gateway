@@ -17,7 +17,8 @@ One record and one rule serve both surfaces. Each surface only decides which of 
 
 **UCP** (`signatures.md`, "Replay Protection", and "Complete Checkout"):
 
-- A key is unique for each client and each type of operation, and is kept for at least 24 hours.
+- A key is unique for each client and each type of operation. It is kept for at least 24 hours, and 48 are
+  recommended. The gateway keeps it for 24.
 - The same key with the same payload returns the cached response. The call does not run again.
 - The same key with another payload is refused: -32000 on MCP. A platform must make a new key whenever it changes
   the payload.

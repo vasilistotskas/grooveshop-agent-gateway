@@ -59,7 +59,7 @@ editor's labels, which the catalogue does not carry. It refuses:
 
 ## Languages
 
-- A text is owed in `base`, where the draft's settings live, and in each overlay that the store serves
+- A text is required in `base`, where the draft's settings live, and in each overlay that the store serves
   (`requiredLanguages`). `get_page` lists them as `languages`.
 - An overlay the store does not serve (`optionalLanguages`) may be written and is never required, because the
   storefront never shows it.
@@ -71,7 +71,7 @@ It saves the first draft of a new page with `If-Match: "0"`, which creates the d
 
 - The key is always `page:<slug>`. The theme, the groups and the templates are fixed, so an app never creates
   one.
-- The title is owed in every language of `requiredLanguages`. It is saved as the page's `seoTitle`, the field
+- The title is required in every language of `requiredLanguages`. It is saved as the page's `seoTitle`, the field
   of the editor's own new-page form.
 - First sections are optional, in the shape of `add_section` (`NewSectionIn`, `newSection`). Their problems
   are named `/sections/<i>/…`.

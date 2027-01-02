@@ -211,8 +211,8 @@ order's link names.
   session is never completed without its order.
 - An event is a snapshot, and the states it moves a session to are final. So a late one, or one out of
   order, is still true.
-- It takes no session lock. Its save is the compare-and-set. A lost one is 503, and Django's outbox sends
-  the event again later, after ten minutes at first.
+- It takes no session lock. Its save is the compare-and-set. A lost one is 503 with a short `Retry-After`, so
+  Django's outbox sends the event again after its shortest wait, not after its usual backoff.
 
 `Store.IndexOrder` records a placed order twice, as soon as Django returns it:
 

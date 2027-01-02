@@ -38,8 +38,8 @@ behind basic auth.
 - **The store comes from the real `Host` header only.** An inbound `X-Forwarded-Host` is ignored.
 - **A feature that the store switched off is off everywhere:** not listed, not callable, not advertised, and
   refused by checkout, feeds and chat. The team's access for AI apps is a switch of its own, off by default.
-- **Payments.** The buyer pays on Viva Wallet's hosted page, to which the agent hands them over, or later, such as
-  cash on delivery. Card payments delegated to an agent are refused.
+- **Payments.** The agent hands the buyer over to Viva Wallet's hosted page, or the buyer pays later, such as in cash
+  on delivery. Card payments delegated to an agent are refused.
 - **Sign-in.** Django is the OAuth 2.1 server. A shopper's token on `/mcp` is verified with Django and passed only
   to the account tools. A staff token on `/mcp/admin` comes from Django's staff issuer, and its scope, role and
   team are checked on every call.

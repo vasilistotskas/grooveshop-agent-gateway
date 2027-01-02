@@ -34,8 +34,8 @@ starting another". Every release you may roll back to does (v1.44.0 and later).
 - **A release that also moves the chat's key** (`internal/chat/store.go`) makes open conversations start afresh.
   Their carts are not affected.
 - **A release that also moves the idempotency keys** (`keyVersion` in `internal/checkout/idempotency.go`) does not
-  read the answers kept before. A key sent again runs as a new request. It cannot order twice, because the old
-  session is not found either.
+  read the answers kept before. A key sent again runs as a new request. A complete cannot order twice, because the
+  old session is not found either: its platform gets the missing-session answer. A create makes a second session.
 
 ### Check before you deploy
 
@@ -92,8 +92,8 @@ A rollback across a key move is the same split the other way round, so run the c
   Redis until they end, and are found again if that release is deployed again before then.
 - A session stored under the old key before the upgrade is visible again, if it has not ended.
 - What the newer release protects is gone until it is deployed again. Read the comment at `sessionKey` for the
-  versions you go back over: for example, pods before `v3` let two checkouts hold one cart, and each could
-  order.
+  versions you go back over: for example, pods before `v4` (v1.44.x) do not bind a checkout to the platform that signed
+  it, so any caller of its surface reaches it.
 
 ## A checkout stuck in progress
 

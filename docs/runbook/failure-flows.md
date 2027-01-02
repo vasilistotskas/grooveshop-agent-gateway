@@ -51,7 +51,7 @@ exist and how to check, and never only "start a new one".
 | Quantity 0 or -3 | Refused on `add_to_cart`, UCP and ACP. Omitted, it is 1 on `add_to_cart` and ACP, and refused by the schema on UCP |
 | An unknown product, a missing argument, an unknown tool | A clear refusal |
 | Malformed JSON | 400 |
-| An unknown cart, or a cart id that is not a UUID | "the shopper's cart could not be reached" |
+| An unknown cart, or a cart id that is not a UUID | `/mcp`: `not_found`, and to create a new cart with `create_cart`. The chat: `cart_unreachable`, "the shopper's cart could not be reached" |
 | An ACP create without line items | 400 `missing` at `$.line_items` |
 | A checkout whose cart is empty | `missing` at `$.line_items`: UCP `incomplete`, ACP `not_ready_for_payment`. A complete orders nothing |
 | A text longer than the store takes, or more than 10 discount codes | UCP `invalid`, naming the member. ACP 400 `invalid` at the member, and on an update the session with the message there. Nothing is stored |
@@ -155,8 +155,9 @@ Nothing is placed in any of these cases.
 What a complete does next, before any read:
 
 - With the same key it gets that refusal again.
-- With a new key on UCP it places the order under what the refusal showed. A UCP answer that showed no checkout
-  (`throttled`, `unavailable`, or one that could not be rendered) stored nothing, so a new key is `missing`.
+- With a new key on UCP it places the order under what the refusal showed.
+- A UCP answer that showed no checkout (`throttled`, `unavailable`, or one that could not be rendered) stored
+  nothing. A new key is then `missing` after changed legal texts, and refused again after a changed total or cart.
 - With a new key on ACP it is `missing` after changed legal texts, and refused again after a changed total or
   cart, because its 400 showed nothing. Read the session first.
 

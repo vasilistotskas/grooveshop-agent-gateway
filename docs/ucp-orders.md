@@ -67,7 +67,7 @@ takes the gateway for unreachable and stops its sweep of the store.
 | Status | Meaning | Cases |
 |---|---|---|
 | 204 | Settled | Delivered. Or there is nothing to deliver: the checkout named no webhook, or the link is lost (see below) |
-| 503 | Try again later | Redis, Django or the store's key failed. The store does not resolve, for example while suspended. The post got no answer. The platform answered 408, 429 or 5xx, whose `Retry-After` is passed on. Another request stored the checkout meanwhile (`ErrSessionChanged`) |
+| 503 | Try again later | Redis, Django or the store's key failed. The store does not resolve, for example while suspended. The post got no answer. The platform answered 408, 429 or 5xx, whose `Retry-After` is passed on. Another request stored the checkout meanwhile (`ErrSessionChanged`), which asks for the outbox's shortest wait |
 | 422 | Failed for good | Any other answer of the platform, a redirect included. A target that is not a public address. A store domain that is another store's. An order that Django no longer serves |
 | 400 | A bad event | The body lacks its store, its order, an event id that is a UUID, or an RFC 3339 time |
 

@@ -136,7 +136,11 @@ go run ./cmd/plan-eval run -cases testdata/planeval -catalogues <folder of block
 
 `plan-eval fetch` makes cases from published pages, with the Playwright CLI for the screenshots:
 
-- Its targets file is a list of `{name, url, api, pageKey, locale, catalogue}`.
+```bash
+go run ./cmd/plan-eval fetch -targets <targets.json> -catalogues <folder of block catalogues> -out <folder>
+```
+
+- The targets file is a list of `{name, url, api, pageKey, locale, catalogue}`.
 - Pass `-load-storage` with an answered cookie consent, or the banner covers the page.
 - It refuses to write inside a git work tree, links followed, because such a case holds a real store's page.
 - An image over `BUILDER_REFERENCE_MAX_IMAGE_BYTES` fails the fetch.

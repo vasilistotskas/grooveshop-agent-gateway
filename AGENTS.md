@@ -125,8 +125,9 @@ config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront
 
 ### Answers
 
-- A tool's business failure is a `mcptool.ToolError`, never a `*jsonrpc.Error`. UCP's checkout tools answer a
-  refusal with a result.
+- A tool's business failure is a `mcptool.ToolError`, never a `*jsonrpc.Error`. The only exceptions are the spec's
+  own: UCP discovery, and an idempotency key used again with other arguments.
+- UCP's checkout tools answer a refusal with a result, not with a tool error.
 - Every error on `/acp/*` has the spec's shape.
 - Mark text that someone else wrote with `mcptool.Untrusted`.
 
@@ -182,6 +183,7 @@ config  httpmw → obs  room → obs  httphdr  httpsig  media  money  storefront
 - Without an ACP token, ACP is off for the store, and every bearer gets 401.
 - `/chat` needs agent commerce, whose 404 is the generic one. With it on and no AI profile, the chat's own 404 is
   in the store's language.
+- `/mcp/admin` needs the store's `staffAiAccess` feature, not agent commerce.
 
 ### Where a cart came from
 

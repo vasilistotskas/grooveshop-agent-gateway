@@ -63,6 +63,8 @@ or a restore, or been stored under another key version.
   any caller of that surface reaches.
 - Read with `Store.Load` and lock with `Store.LockSession`. A session the caller may not reach is
   `ErrNotFound`, so it gets the missing-session answer.
+- A request that already holds a session checks with `Store.Current` that it is still the stored one, before it writes
+  anything elsewhere for it.
 - `LockSession` reads the session before it writes the lock. The lock is keyed by the id alone, so a caller
   that may not reach the session must take none.
 - Use `Store.LoadAnyProtocol` only where a record of the gateway's own leads to the session: an order event
